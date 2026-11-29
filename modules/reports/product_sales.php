@@ -138,21 +138,32 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <div class="btn-group btn-group-sm" role="group">
                             <a href="product_sales.php?from_date=<?= urlencode($fromDate) ?>&to_date=<?= urlencode($toDate) ?>&category_id=<?= $categoryId ?>&supplier_id=0" 
                                class="btn <?= empty($supplierId) ? 'btn-primary fw-bold' : 'btn-outline-secondary' ?>">
-                                <i class="bi bi-collection me-1"></i> دونوں اکٹھا (Both Combined)
+                                <i class="bi bi-collection me-1"></i> تمام کمپنیاں اکٹھا (Combined)
                             </a>
-                            <a href="product_sales.php?from_date=<?= urlencode($fromDate) ?>&to_date=<?= urlencode($toDate) ?>&category_id=<?= $categoryId ?>&supplier_id=1" 
-                               class="btn <?= $supplierId === 1 ? 'btn-success fw-bold' : 'btn-outline-secondary' ?>">
-                                <i class="bi bi-box-seam me-1"></i> اجاب انٹرپرائزز (Ujab)
-                            </a>
-                            <a href="product_sales.php?from_date=<?= urlencode($fromDate) ?>&to_date=<?= urlencode($toDate) ?>&category_id=<?= $categoryId ?>&supplier_id=2" 
-                               class="btn <?= $supplierId === 2 ? 'btn-info text-white fw-bold' : 'btn-outline-secondary' ?>">
-                                <i class="bi bi-building me-1"></i> ایس ایم ایس (SMS / کنافہ / جج)
-                            </a>
+                            <?php 
+                            $palette = ['success', 'info', 'warning', 'dark', 'secondary', 'primary'];
+                            foreach ($suppliers as $sIdx => $s): 
+                                $btnColor = $palette[$sIdx % count($palette)];
+                                $isBtnActive = ($supplierId === (int)$s['id']);
+                            ?>
+                                <a href="product_sales.php?from_date=<?= urlencode($fromDate) ?>&to_date=<?= urlencode($toDate) ?>&category_id=<?= $categoryId ?>&supplier_id=<?= $s['id'] ?>" 
+                                   class="btn <?= $isBtnActive ? "btn-{$btnColor} text-white fw-bold" : 'btn-outline-secondary' ?>">
+                                    <i class="bi bi-box-seam me-1"></i> <?= htmlspecialchars($s['supplier_name']) ?>
+                                </a>
+                            <?php endforeach; ?>
                         </div>
                     </div>
-                    <?php if ($supplierId > 0): ?>
+                    <?php if ($supplierId > 0): 
+                        $activeSupName = '';
+                        foreach ($suppliers as $s) {
+                            if ((int)$s['id'] === $supplierId) {
+                                $activeSupName = $s['supplier_name'];
+                                break;
+                            }
+                        }
+                    ?>
                         <span class="badge bg-warning text-dark px-3 py-2 border fs-7">
-                            <i class="bi bi-funnel-fill me-1"></i> فلٹر چالو ہے: <strong><?= $supplierId === 1 ? 'Ujab Enterprises' : 'SMS' ?></strong>
+                            <i class="bi bi-funnel-fill me-1"></i> فلٹر چالو ہے: <strong><?= htmlspecialchars($activeSupName ?: "Company #{$supplierId}") ?></strong>
                         </span>
                     <?php endif; ?>
                 </div>
@@ -169,10 +180,10 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <div class="col-md-3 col-sm-6">
                         <label class="form-label small text-muted mb-1">Company / Supplier (کمپنی)</label>
                         <select name="supplier_id" class="form-select form-select-sm">
-                            <option value="">-- All Companies (دونوں اکٹھا) --</option>
+                            <option value="">-- All Companies (تمام کمپنیاں اکٹھا) --</option>
                             <?php foreach ($suppliers as $s): ?>
                                 <option value="<?= $s['id'] ?>" <?= $supplierId === (int)$s['id'] ? 'selected' : '' ?>>
-                                    <?= htmlspecialchars($s['supplier_name']) ?> (<?= (int)$s['id'] === 1 ? 'Ujab' : 'SMS' ?>)
+                                    <?= htmlspecialchars($s['supplier_name']) ?>
                                 </option>
                             <?php endforeach; ?>
                         </select>
@@ -244,13 +255,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         <td class="fw-bold text-navy"><?= htmlspecialchars($row['product_code']) ?></td>
                                         <td class="fw-semibold"><?= htmlspecialchars($row['product_name']) ?></td>
                                         <td>
-                                            <?php if ((int)$row['supplier_id'] === 1): ?>
-                                                <span class="badge bg-success-subtle text-success border border-success-subtle">Ujab Enterprises</span>
-                                            <?php elseif ((int)$row['supplier_id'] === 2): ?>
-                                                <span class="badge bg-info-subtle text-info border border-info-subtle">SMS Agency</span>
-                                            <?php else: ?>
-                                                <span class="badge bg-light text-dark border"><?= htmlspecialchars($row['supplier_name']) ?></span>
-                                            <?php endif; ?>
+                                            <span class="badge bg-light text-dark border border-secondary-subtle"><?= htmlspecialchars($row['supplier_name'] ?? 'Direct') ?></span>
                                         </td>
                                         <td class="small text-muted"><?= htmlspecialchars($row['category_name']) ?></td>
                                         <td class="text-center small"><?= (int)$row['ratio'] ?> pcs</td>

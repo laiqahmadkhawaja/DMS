@@ -48,9 +48,30 @@ function get_account_period_net(int $accountId, string $from, string $to): float
     }
 }
 
-// Company-specific sales, cogs, profit summaries
-$ujabPnl = get_partner_sales_profit_summary(1, $fromDate, $toDate);
-$smsPnl  = get_partner_sales_profit_summary(2, $fromDate, $toDate);
+// Fetch dynamic company summaries for all active suppliers
+$suppliersPnl = [];
+$totalSupplierNetSales = 0.0;
+$totalSupplierGrossSales = 0.0;
+$totalSupplierReturns = 0.0;
+$totalSupplierCogs = 0.0;
+
+foreach ($suppliers as $s) {
+    $sId = (int)$s['id'];
+    $linkedPartner = db_fetch_one("SELECT id FROM partners WHERE is_active = 1 AND supplier_id = ? LIMIT 1", [$sId]);
+    $pIdToQuery = $linkedPartner ? (int)$linkedPartner['id'] : $sId;
+    $pnl = get_partner_sales_profit_summary($pIdToQuery, $fromDate, $toDate);
+    $pnl['supplier_name'] = $s['supplier_name'];
+    $pnl['company_name']  = $s['company_name'];
+    $suppliersPnl[$sId] = $pnl;
+    $totalSupplierNetSales   += $pnl['net_sales'];
+    $totalSupplierGrossSales += $pnl['gross_sales'];
+    $totalSupplierReturns    += $pnl['return_amount'];
+    $totalSupplierCogs       += $pnl['cogs'];
+}
+
+// Backward compatibility:
+$ujabPnl = $suppliersPnl[1] ?? get_partner_sales_profit_summary(1, $fromDate, $toDate);
+$smsPnl  = $suppliersPnl[2] ?? get_partner_sales_profit_summary(2, $fromDate, $toDate);
 
 // Base Operating Expenses from GL
 $fuelExp   = get_account_period_net(6010, $fromDate, $toDate);
@@ -60,36 +81,17 @@ $maintExp  = get_account_period_net(6040, $fromDate, $toDate);
 $officeExp = get_account_period_net(6050, $fromDate, $toDate);
 $totalExpenses = $fuelExp + $salaryExp + $rentExp + $maintExp + $officeExp;
 
-if ($supplierFilter === 1) { // Ujab
-    $grossSales  = $ujabPnl['gross_sales'];
+if ($supplierFilter > 0 && isset($suppliersPnl[$supplierFilter])) {
+    $curPnl = $suppliersPnl[$supplierFilter];
+    $grossSales  = $curPnl['gross_sales'];
     $discounts   = 0.0;
-    $returns     = $ujabPnl['return_amount'];
-    $netSales    = $ujabPnl['net_sales'];
-    $cogs        = $ujabPnl['cogs'];
-    $grossProfit = $ujabPnl['gross_profit'];
-    $grossMargin = $ujabPnl['profit_margin'];
+    $returns     = $curPnl['return_amount'];
+    $netSales    = $curPnl['net_sales'];
+    $cogs        = $curPnl['cogs'];
+    $grossProfit = $curPnl['gross_profit'];
+    $grossMargin = $curPnl['profit_margin'];
 
-    $combSales = ($ujabPnl['net_sales'] + $smsPnl['net_sales']);
-    $expShareRatio = $combSales > 0 ? ($ujabPnl['net_sales'] / $combSales) : 0.5;
-    $fuelExp   = round($fuelExp * $expShareRatio, 2);
-    $salaryExp = round($salaryExp * $expShareRatio, 2);
-    $rentExp   = round($rentExp * $expShareRatio, 2);
-    $maintExp  = round($maintExp * $expShareRatio, 2);
-    $officeExp = round($officeExp * $expShareRatio, 2);
-    $totalExpenses = $fuelExp + $salaryExp + $rentExp + $maintExp + $officeExp;
-    $netProfit = $grossProfit - $totalExpenses;
-    $netMargin = $netSales > 0 ? round(($netProfit / $netSales) * 100, 1) : 0;
-} elseif ($supplierFilter === 2) { // SMS
-    $grossSales  = $smsPnl['gross_sales'];
-    $discounts   = 0.0;
-    $returns     = $smsPnl['return_amount'];
-    $netSales    = $smsPnl['net_sales'];
-    $cogs        = $smsPnl['cogs'];
-    $grossProfit = $smsPnl['gross_profit'];
-    $grossMargin = $smsPnl['profit_margin'];
-
-    $combSales = ($ujabPnl['net_sales'] + $smsPnl['net_sales']);
-    $expShareRatio = $combSales > 0 ? ($smsPnl['net_sales'] / $combSales) : 0.5;
+    $expShareRatio = $totalSupplierNetSales > 0 ? ($curPnl['net_sales'] / $totalSupplierNetSales) : (1.0 / max(1, count($suppliers)));
     $fuelExp   = round($fuelExp * $expShareRatio, 2);
     $salaryExp = round($salaryExp * $expShareRatio, 2);
     $rentExp   = round($rentExp * $expShareRatio, 2);
@@ -105,16 +107,16 @@ if ($supplierFilter === 1) { // Ujab
     $returns     = get_account_period_net(ACC_RETURNS, $fromDate, $toDate);
     $netSales    = $grossSales - $discounts - $returns;
 
-    if ($netSales <= 0 && ($ujabPnl['net_sales'] + $smsPnl['net_sales']) > 0) {
-        $grossSales = $ujabPnl['gross_sales'] + $smsPnl['gross_sales'];
-        $returns    = $ujabPnl['return_amount'] + $smsPnl['return_amount'];
-        $netSales   = $ujabPnl['net_sales'] + $smsPnl['net_sales'];
+    if ($netSales <= 0 && $totalSupplierNetSales > 0) {
+        $grossSales = $totalSupplierGrossSales;
+        $returns    = $totalSupplierReturns;
+        $netSales   = $totalSupplierNetSales;
     }
 
     // 2. Cost of Goods Sold
     $cogs = get_account_period_net(ACC_COGS, $fromDate, $toDate);
-    if ($cogs <= 0 && ($ujabPnl['cogs'] + $smsPnl['cogs']) > 0) {
-        $cogs = $ujabPnl['cogs'] + $smsPnl['cogs'];
+    if ($cogs <= 0 && $totalSupplierCogs > 0) {
+        $cogs = $totalSupplierCogs;
     }
 
     $grossProfit = $netSales - $cogs;
@@ -148,6 +150,17 @@ require_once INCLUDES_PATH . '/topbar.php';
         </div>
 
         <!-- Filter Bar -->
+        <?php
+        $activeSupName = '';
+        if ($supplierFilter > 0) {
+            foreach ($suppliers as $s) {
+                if ((int)$s['id'] === $supplierFilter) {
+                    $activeSupName = $s['supplier_name'];
+                    break;
+                }
+            }
+        }
+        ?>
         <div class="card border-0 shadow-sm mb-4 no-print">
             <div class="card-body py-3">
                 <!-- Quick Company Switcher Pills -->
@@ -157,21 +170,24 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <div class="btn-group btn-group-sm" role="group">
                             <a href="profit_loss.php?from_date=<?= urlencode($fromDate) ?>&to_date=<?= urlencode($toDate) ?>&supplier_id=0" 
                                class="btn <?= $supplierFilter === 0 ? 'btn-primary fw-bold' : 'btn-outline-secondary' ?>">
-                                <i class="bi bi-collection me-1"></i> دونوں اکٹھا (Both Combined)
+                                <i class="bi bi-collection me-1"></i> تمام کمپنیاں اکٹھا (Combined)
                             </a>
-                            <a href="profit_loss.php?from_date=<?= urlencode($fromDate) ?>&to_date=<?= urlencode($toDate) ?>&supplier_id=1" 
-                               class="btn <?= $supplierFilter === 1 ? 'btn-success fw-bold' : 'btn-outline-secondary' ?>">
-                                <i class="bi bi-box-seam me-1"></i> اجاب انٹرپرائزز (Ujab)
-                            </a>
-                            <a href="profit_loss.php?from_date=<?= urlencode($fromDate) ?>&to_date=<?= urlencode($toDate) ?>&supplier_id=2" 
-                               class="btn <?= $supplierFilter === 2 ? 'btn-info text-white fw-bold' : 'btn-outline-secondary' ?>">
-                                <i class="bi bi-building me-1"></i> ایس ایم ایس (SMS / کنافہ / جج)
-                            </a>
+                            <?php 
+                            $palette = ['success', 'info', 'warning', 'dark', 'secondary', 'primary'];
+                            foreach ($suppliers as $sIdx => $s): 
+                                $btnColor = $palette[$sIdx % count($palette)];
+                                $isBtnActive = ($supplierFilter === (int)$s['id']);
+                            ?>
+                                <a href="profit_loss.php?from_date=<?= urlencode($fromDate) ?>&to_date=<?= urlencode($toDate) ?>&supplier_id=<?= $s['id'] ?>" 
+                                   class="btn <?= $isBtnActive ? "btn-{$btnColor} text-white fw-bold" : 'btn-outline-secondary' ?>">
+                                    <i class="bi bi-box-seam me-1"></i> <?= htmlspecialchars($s['supplier_name']) ?>
+                                </a>
+                            <?php endforeach; ?>
                         </div>
                     </div>
                     <?php if ($supplierFilter > 0): ?>
                         <span class="badge bg-warning text-dark px-3 py-2 border fs-7">
-                            <i class="bi bi-funnel-fill me-1"></i> فلٹر چالو ہے: <strong><?= $supplierFilter === 1 ? 'Ujab Enterprises Only' : 'SMS Agency Only' ?></strong>
+                            <i class="bi bi-funnel-fill me-1"></i> فلٹر چالو ہے: <strong><?= htmlspecialchars($activeSupName ?: "Company #{$supplierFilter}") ?></strong>
                         </span>
                     <?php endif; ?>
                 </div>
@@ -180,10 +196,10 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <div class="col-md-3 col-sm-6">
                         <label class="form-label small text-muted mb-1">Company / Supplier (کمپنی)</label>
                         <select name="supplier_id" class="form-select form-select-sm">
-                            <option value="0">-- All Companies (دونوں اکٹھا) --</option>
+                            <option value="0">-- All Companies (تمام کمپنیاں اکٹھا) --</option>
                             <?php foreach ($suppliers as $s): ?>
                                 <option value="<?= $s['id'] ?>" <?= $supplierFilter === (int)$s['id'] ? 'selected' : '' ?>>
-                                    <?= htmlspecialchars($s['supplier_name']) ?> (<?= (int)$s['id'] === 1 ? 'Ujab' : 'SMS' ?>)
+                                    <?= htmlspecialchars($s['supplier_name']) ?>
                                 </option>
                             <?php endforeach; ?>
                         </select>
@@ -208,59 +224,44 @@ require_once INCLUDES_PATH . '/topbar.php';
             </div>
         </div>
 
-        <!-- Comparative Company Gross Margins Cards (موازنہ اجاب بمقابلہ ایس ایم ایس) -->
+        <!-- Comparative Company Gross Margins Cards -->
+        <?php 
+        $cardPalette = ['success', 'info', 'warning', 'dark', 'secondary', 'primary'];
+        $numCards = count($suppliersPnl) + 1;
+        $cardColClass = ($numCards <= 3) ? 'col-md-4' : 'col-md-3 col-sm-6';
+        ?>
         <div class="row g-3 mb-4 no-print">
-            <div class="col-md-4">
-                <div class="card border-0 shadow-sm border-start border-4 border-success bg-white h-100">
-                    <div class="card-body p-3">
-                        <div class="d-flex justify-content-between align-items-center mb-2">
-                            <span class="badge bg-success-subtle text-success border border-success-subtle fw-bold">Ujab Enterprises</span>
-                            <span class="badge bg-light text-dark border">Margin: <?= $ujabPnl['profit_margin'] ?>%</span>
-                        </div>
-                        <div class="row g-1 text-center">
-                            <div class="col-4 border-end">
-                                <div class="text-muted small">Net Sales</div>
-                                <div class="fw-bold fs-7 text-dark"><?= format_currency($ujabPnl['net_sales']) ?></div>
+            <?php foreach ($suppliersPnl as $sId => $sp): 
+                $cardIdx = array_search($sId, array_keys($suppliersPnl));
+                $cTheme = $cardPalette[$cardIdx % count($cardPalette)];
+            ?>
+                <div class="<?= $cardColClass ?>">
+                    <div class="card border-0 shadow-sm border-start border-4 border-<?= $cTheme ?> bg-white h-100">
+                        <div class="card-body p-3">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <span class="badge bg-<?= $cTheme ?>-subtle text-<?= $cTheme ?> border border-<?= $cTheme ?>-subtle fw-bold"><?= htmlspecialchars($sp['supplier_name']) ?></span>
+                                <span class="badge bg-light text-dark border">Margin: <?= $sp['profit_margin'] ?>%</span>
                             </div>
-                            <div class="col-4 border-end">
-                                <div class="text-muted small">COGS</div>
-                                <div class="fw-bold fs-7 text-muted"><?= format_currency($ujabPnl['cogs']) ?></div>
-                            </div>
-                            <div class="col-4">
-                                <div class="text-muted small">Gross Profit</div>
-                                <div class="fw-bold fs-7 text-success"><?= format_currency($ujabPnl['gross_profit']) ?></div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="col-md-4">
-                <div class="card border-0 shadow-sm border-start border-4 border-info bg-white h-100">
-                    <div class="card-body p-3">
-                        <div class="d-flex justify-content-between align-items-center mb-2">
-                            <span class="badge bg-info-subtle text-info border border-info-subtle fw-bold">SMS Agency (Kunafa/Jaj)</span>
-                            <span class="badge bg-light text-dark border">Margin: <?= $smsPnl['profit_margin'] ?>%</span>
-                        </div>
-                        <div class="row g-1 text-center">
-                            <div class="col-4 border-end">
-                                <div class="text-muted small">Net Sales</div>
-                                <div class="fw-bold fs-7 text-dark"><?= format_currency($smsPnl['net_sales']) ?></div>
-                            </div>
-                            <div class="col-4 border-end">
-                                <div class="text-muted small">COGS</div>
-                                <div class="fw-bold fs-7 text-muted"><?= format_currency($smsPnl['cogs']) ?></div>
-                            </div>
-                            <div class="col-4">
-                                <div class="text-muted small">Gross Profit</div>
-                                <div class="fw-bold fs-7 text-info"><?= format_currency($smsPnl['gross_profit']) ?></div>
+                            <div class="row g-1 text-center">
+                                <div class="col-4 border-end">
+                                    <div class="text-muted small">Net Sales</div>
+                                    <div class="fw-bold fs-7 text-dark"><?= format_currency($sp['net_sales']) ?></div>
+                                </div>
+                                <div class="col-4 border-end">
+                                    <div class="text-muted small">COGS</div>
+                                    <div class="fw-bold fs-7 text-muted"><?= format_currency($sp['cogs']) ?></div>
+                                </div>
+                                <div class="col-4">
+                                    <div class="text-muted small">Gross Profit</div>
+                                    <div class="fw-bold fs-7 text-<?= $cTheme ?>"><?= format_currency($sp['gross_profit']) ?></div>
+                                </div>
                             </div>
                         </div>
                     </div>
                 </div>
-            </div>
+            <?php endforeach; ?>
 
-            <div class="col-md-4">
+            <div class="<?= $cardColClass ?>">
                 <div class="card border-0 shadow-sm border-start border-4 border-primary bg-white h-100">
                     <div class="card-body p-3">
                         <div class="d-flex justify-content-between align-items-center mb-2">
@@ -291,7 +292,7 @@ require_once INCLUDES_PATH . '/topbar.php';
             <div class="col-md-3 col-sm-6">
                 <div class="card border-0 shadow-sm bg-white p-3 h-100 border-start border-4 border-primary">
                     <div class="text-muted small fw-semibold text-uppercase">
-                        <?= $supplierFilter === 1 ? 'Ujab Net Sales' : ($supplierFilter === 2 ? 'SMS Net Sales' : 'Net Sales Revenue') ?>
+                        <?= $supplierFilter > 0 ? htmlspecialchars($activeSupName) . ' Net Sales' : 'Net Sales Revenue' ?>
                     </div>
                     <div class="h5 fw-bold text-navy mt-1 mb-0"><?= format_currency($netSales) ?></div>
                 </div>
@@ -330,13 +331,13 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <div class="text-muted small">Wholesale & FMCG Distribution • Gujranwala</div>
                         <div class="mt-2">
                             <span class="badge bg-success text-white px-3 py-1 fs-6 text-uppercase">
-                                STATEMENT OF PROFIT & LOSS <?= $supplierFilter === 1 ? '- UJAB ENTERPRISES' : ($supplierFilter === 2 ? '- SMS AGENCY' : '(COMBINED OPERATIONS)') ?>
+                                STATEMENT OF PROFIT & LOSS <?= $supplierFilter > 0 ? ('- ' . strtoupper(htmlspecialchars($activeSupName))) : '(COMBINED OPERATIONS)' ?>
                             </span>
                         </div>
                         <div class="small text-muted mt-1">
                             For the Period: <strong><?= format_date($fromDate) ?></strong> to <strong><?= format_date($toDate) ?></strong>
                             <?php if ($supplierFilter > 0): ?>
-                                | Filter: <strong><?= $supplierFilter === 1 ? 'Ujab Enterprises' : 'SMS Agency' ?></strong>
+                                | Filter: <strong><?= htmlspecialchars($activeSupName) ?></strong>
                             <?php endif; ?>
                         </div>
                     </div>

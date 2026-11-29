@@ -43,6 +43,14 @@ echo "  [PASS] Zero pending migrations detected when schema is synchronized\n\n"
 // 5. Test Automatic Detection & Execution of a New Migration File
 echo "5. Testing Automatic Execution of New Migration File (Simulating update/pull):\n";
 $mockFile = DMS_MIGRATIONS_PATH . DIRECTORY_SEPARATOR . '2099_12_31_test_auto_migration_mock.php';
+
+// Clean up any lingering artifacts from previous runs first
+$db->exec("DELETE FROM `migrations` WHERE `migration` = '2099_12_31_test_auto_migration_mock.php'");
+$db->exec("DROP TABLE IF EXISTS `_test_auto_migration_log`");
+if (file_exists($mockFile)) {
+    @unlink($mockFile);
+}
+
 $mockContent = <<<'PHP'
 <?php
 define('DMS_RUNNING', true);

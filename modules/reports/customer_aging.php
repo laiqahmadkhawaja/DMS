@@ -29,28 +29,49 @@ $openInvoicesRaw = db_fetch_all("
         si.customer_id,
         si.invoice_date,
         (si.net_amount - si.paid_amount - si.return_amount) as total_outstanding,
-        COALESCE(SUM(CASE WHEN p.supplier_id = 1 THEN (sii.line_total / NULLIF(si.gross_amount, 0)) * (si.net_amount - si.paid_amount - si.return_amount) ELSE 0 END), 0) as ujab_credit,
-        COALESCE(SUM(CASE WHEN p.supplier_id = 2 THEN (sii.line_total / NULLIF(si.gross_amount, 0)) * (si.net_amount - si.paid_amount - si.return_amount) ELSE 0 END), 0) as sms_credit
+        p.supplier_id,
+        COALESCE(SUM((sii.line_total / NULLIF(si.gross_amount, 0)) * (si.net_amount - si.paid_amount - si.return_amount)), 0) as supplier_credit
     FROM sales_invoices si
     JOIN sales_invoice_items sii ON si.id = sii.invoice_id
     JOIN products p ON sii.product_id = p.id
     WHERE si.status != 'cancelled' AND (si.net_amount - si.paid_amount - si.return_amount) > 0.01
-    GROUP BY si.id, si.customer_id, si.invoice_date, si.net_amount, si.paid_amount, si.return_amount
+    GROUP BY si.id, si.customer_id, si.invoice_date, si.net_amount, si.paid_amount, si.return_amount, p.supplier_id
     ORDER BY si.invoice_date DESC
 ");
 
 $customerInvoicesMap = [];
 $customerSupplierTotals = [];
 
-foreach ($openInvoicesRaw as $inv) {
-    $cid = (int)$inv['customer_id'];
-    $customerInvoicesMap[$cid][] = $inv;
-    if (!isset($customerSupplierTotals[$cid])) {
-        $customerSupplierTotals[$cid] = ['sms' => 0.0, 'ujab' => 0.0, 'total' => 0.0];
+foreach ($openInvoicesRaw as $row) {
+    $cid = (int)$row['customer_id'];
+    $invId = (int)$row['id'];
+    $supId = (int)$row['supplier_id'];
+    $supCredit = (float)$row['supplier_credit'];
+    
+    if (!isset($customerInvoicesMap[$cid][$invId])) {
+        $customerInvoicesMap[$cid][$invId] = [
+            'id' => $invId,
+            'customer_id' => $cid,
+            'invoice_date' => $row['invoice_date'],
+            'total_outstanding' => (float)$row['total_outstanding'],
+            'supplier_credits' => []
+        ];
     }
-    $customerSupplierTotals[$cid]['sms']   += (float)$inv['sms_credit'];
-    $customerSupplierTotals[$cid]['ujab']  += (float)$inv['ujab_credit'];
-    $customerSupplierTotals[$cid]['total'] += (float)$inv['total_outstanding'];
+    $customerInvoicesMap[$cid][$invId]['supplier_credits'][$supId] = $supCredit;
+    
+    if (!isset($customerSupplierTotals[$cid])) {
+        $customerSupplierTotals[$cid] = ['suppliers' => [], 'total' => 0.0];
+    }
+    if (!isset($customerSupplierTotals[$cid]['suppliers'][$supId])) {
+        $customerSupplierTotals[$cid]['suppliers'][$supId] = 0.0;
+    }
+    $customerSupplierTotals[$cid]['suppliers'][$supId] += $supCredit;
+}
+
+foreach ($customerInvoicesMap as $cid => $invs) {
+    foreach ($invs as $inv) {
+        $customerSupplierTotals[$cid]['total'] += (float)$inv['total_outstanding'];
+    }
 }
 
 $params = [];
@@ -95,6 +116,7 @@ $today = date('Y-m-d');
 $todayTs = strtotime($today);
 
 $grandTotals = [
+    'suppliers'     => [],
     'sms_total'     => 0.0,
     'ujab_total'    => 0.0,
     'current_15'    => 0.0,
@@ -103,22 +125,28 @@ $grandTotals = [
     'days_60_plus'  => 0.0,
     'total_balance' => 0.0
 ];
+foreach ($suppliers as $s) {
+    $grandTotals['suppliers'][(int)$s['id']] = 0.0;
+}
 
 $customers = [];
 
 foreach ($customersRaw as $c) {
     $cid = (int)$c['customer_id'];
-    $supTotals = $customerSupplierTotals[$cid] ?? ['sms' => 0.0, 'ujab' => 0.0, 'total' => 0.0];
-    $c['sms_balance']  = round($supTotals['sms'], 2);
-    $c['ujab_balance'] = round($supTotals['ujab'], 2);
+    $c['supplier_balances'] = [];
+    foreach ($suppliers as $s) {
+        $sId = (int)$s['id'];
+        $sBal = round($customerSupplierTotals[$cid]['suppliers'][$sId] ?? 0.0, 2);
+        $c['supplier_balances'][$sId] = $sBal;
+        $grandTotals['suppliers'][$sId] = ($grandTotals['suppliers'][$sId] ?? 0.0) + $sBal;
+    }
+    // Backward compatibility keys
+    $c['sms_balance']  = $c['supplier_balances'][2] ?? 0.0;
+    $c['ujab_balance'] = $c['supplier_balances'][1] ?? 0.0;
 
     // If filtering by specific company
-    if ($supplierFilter == 1) { // Ujab
-        $activeBal = $c['ujab_balance'];
-        if ($activeBal < $minBal) continue;
-        $c['display_balance'] = $activeBal;
-    } elseif ($supplierFilter == 2) { // SMS
-        $activeBal = $c['sms_balance'];
+    if ($supplierFilter > 0) {
+        $activeBal = $c['supplier_balances'][$supplierFilter] ?? 0.0;
         if ($activeBal < $minBal) continue;
         $c['display_balance'] = $activeBal;
     } else {
@@ -142,10 +170,8 @@ foreach ($customersRaw as $c) {
         $invTs = strtotime($inv['invoice_date']);
         $days = max(0, (int)floor(($todayTs - $invTs) / 86400));
         
-        if ($supplierFilter == 1) {
-            $amt = (float)$inv['ujab_credit'];
-        } elseif ($supplierFilter == 2) {
-            $amt = (float)$inv['sms_credit'];
+        if ($supplierFilter > 0) {
+            $amt = (float)($inv['supplier_credits'][$supplierFilter] ?? 0.0);
         } else {
             $amt = (float)$inv['total_outstanding'];
         }
@@ -216,6 +242,17 @@ require_once INCLUDES_PATH . '/topbar.php';
         </div>
 
         <!-- Filter Bar -->
+        <?php
+        $activeSupName = '';
+        if ($supplierFilter > 0) {
+            foreach ($suppliers as $s) {
+                if ((int)$s['id'] === $supplierFilter) {
+                    $activeSupName = $s['supplier_name'];
+                    break;
+                }
+            }
+        }
+        ?>
         <div class="card border-0 shadow-sm mb-4 no-print">
             <div class="card-body py-3">
                 <!-- Quick Company Switcher Pills -->
@@ -225,21 +262,24 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <div class="btn-group btn-group-sm" role="group">
                             <a href="customer_aging.php?area_id=<?= $areaId ?>&booker_id=<?= $bookerId ?>&min_balance=<?= $minBal ?>&supplier_id=0" 
                                class="btn <?= $supplierFilter === 0 ? 'btn-primary fw-bold' : 'btn-outline-secondary' ?>">
-                                <i class="bi bi-collection me-1"></i> دونوں اکٹھا (Both Combined)
+                                <i class="bi bi-collection me-1"></i> تمام کمپنیاں اکٹھا (Combined)
                             </a>
-                            <a href="customer_aging.php?area_id=<?= $areaId ?>&booker_id=<?= $bookerId ?>&min_balance=<?= $minBal ?>&supplier_id=1" 
-                               class="btn <?= $supplierFilter === 1 ? 'btn-success fw-bold' : 'btn-outline-secondary' ?>">
-                                <i class="bi bi-box-seam me-1"></i> اجاب انٹرپرائزز (Ujab)
-                            </a>
-                            <a href="customer_aging.php?area_id=<?= $areaId ?>&booker_id=<?= $bookerId ?>&min_balance=<?= $minBal ?>&supplier_id=2" 
-                               class="btn <?= $supplierFilter === 2 ? 'btn-info text-white fw-bold' : 'btn-outline-secondary' ?>">
-                                <i class="bi bi-building me-1"></i> ایس ایم ایس (SMS / کنافہ / جج)
-                            </a>
+                            <?php 
+                            $palette = ['success', 'info', 'warning', 'dark', 'secondary', 'primary'];
+                            foreach ($suppliers as $sIdx => $s): 
+                                $btnColor = $palette[$sIdx % count($palette)];
+                                $isBtnActive = ($supplierFilter === (int)$s['id']);
+                            ?>
+                                <a href="customer_aging.php?area_id=<?= $areaId ?>&booker_id=<?= $bookerId ?>&min_balance=<?= $minBal ?>&supplier_id=<?= $s['id'] ?>" 
+                                   class="btn <?= $isBtnActive ? "btn-{$btnColor} text-white fw-bold" : 'btn-outline-secondary' ?>">
+                                    <i class="bi bi-box-seam me-1"></i> <?= htmlspecialchars($s['supplier_name']) ?>
+                                </a>
+                            <?php endforeach; ?>
                         </div>
                     </div>
                     <?php if ($supplierFilter > 0): ?>
                         <span class="badge bg-warning text-dark px-3 py-2 border fs-7">
-                            <i class="bi bi-funnel-fill me-1"></i> صرف <strong><?= $supplierFilter === 1 ? 'Ujab Enterprises' : 'SMS' ?></strong> کے بلز کا ادھار دکھایا جا رہا ہے
+                            <i class="bi bi-funnel-fill me-1"></i> صرف <strong><?= htmlspecialchars($activeSupName ?: "Company #{$supplierFilter}") ?></strong> کے بلز کا ادھار دکھایا جا رہا ہے
                         </span>
                     <?php endif; ?>
                 </div>
@@ -248,10 +288,10 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <div class="col-md-3 col-sm-6">
                         <label class="form-label small text-muted mb-1">Company / Supplier (کمپنی)</label>
                         <select name="supplier_id" class="form-select form-select-sm">
-                            <option value="0">-- All Companies (دونوں اکٹھا) --</option>
+                            <option value="0">-- All Companies (تمام کمپنیاں اکٹھا) --</option>
                             <?php foreach ($suppliers as $s): ?>
                                 <option value="<?= $s['id'] ?>" <?= $supplierFilter === (int)$s['id'] ? 'selected' : '' ?>>
-                                    <?= htmlspecialchars($s['supplier_name']) ?> (<?= (int)$s['id'] === 1 ? 'Ujab' : 'SMS' ?>)
+                                    <?= htmlspecialchars($s['supplier_name']) ?>
                                 </option>
                             <?php endforeach; ?>
                         </select>
@@ -299,26 +339,29 @@ require_once INCLUDES_PATH . '/topbar.php';
             <div class="col-md-3 col-sm-6">
                 <div class="card border-0 shadow-sm bg-white p-3 h-100 border-start border-4 border-warning">
                     <div class="text-muted small fw-semibold text-uppercase">
-                        <?= $supplierFilter === 1 ? 'Ujab Market Credit' : ($supplierFilter === 2 ? 'SMS Market Credit' : 'Total Market Credit (کل ادھار)') ?>
+                        <?= $supplierFilter > 0 ? htmlspecialchars($activeSupName) . ' Market Credit' : 'Total Market Credit (کل ادھار)' ?>
                     </div>
                     <div class="h5 fw-bold text-navy mt-1 mb-0"><?= format_currency($grandTotals['total_balance']) ?></div>
                     <div class="small text-muted mt-1"><?= count($customers) ?> parties with balances</div>
                 </div>
             </div>
-            <div class="col-md-3 col-sm-6">
-                <div class="card border-0 shadow-sm bg-white p-3 h-100 border-start border-4 border-info">
-                    <div class="text-muted small fw-semibold text-uppercase">SMS Credit Share (ایس ایم ایس)</div>
-                    <div class="h5 fw-bold text-info mt-1 mb-0"><?= format_currency($grandTotals['sms_total']) ?></div>
-                    <div class="small text-muted mt-1">Dubai Kunafa & Jaj Enterprises</div>
-                </div>
-            </div>
-            <div class="col-md-3 col-sm-6">
-                <div class="card border-0 shadow-sm bg-white p-3 h-100 border-start border-4 border-success">
-                    <div class="text-muted small fw-semibold text-uppercase">Ujab Credit Share (اجاب)</div>
-                    <div class="h5 fw-bold text-success mt-1 mb-0"><?= format_currency($grandTotals['ujab_total']) ?></div>
-                    <div class="small text-muted mt-1">Ujab Enterprises Range</div>
-                </div>
-            </div>
+            <?php if ($supplierFilter === 0 && !empty($suppliers)): ?>
+                <?php 
+                $cardColors = ['info', 'success', 'primary', 'dark', 'secondary'];
+                $displaySups = array_slice($suppliers, 0, 2);
+                foreach ($displaySups as $cIdx => $s):
+                    $cColor = $cardColors[$cIdx % count($cardColors)];
+                    $sTotal = $grandTotals['suppliers'][(int)$s['id']] ?? 0.0;
+                ?>
+                    <div class="col-md-3 col-sm-6">
+                        <div class="card border-0 shadow-sm bg-white p-3 h-100 border-start border-4 border-<?= $cColor ?>">
+                            <div class="text-muted small fw-semibold text-uppercase"><?= htmlspecialchars($s['supplier_name']) ?> Share</div>
+                            <div class="h5 fw-bold text-<?= $cColor ?> mt-1 mb-0"><?= format_currency($sTotal) ?></div>
+                            <div class="small text-muted mt-1"><?= htmlspecialchars($s['company_name'] ?: $s['supplier_name']) ?></div>
+                        </div>
+                    </div>
+                <?php endforeach; ?>
+            <?php endif; ?>
             <div class="col-md-3 col-sm-6">
                 <div class="card border-0 shadow-sm bg-white p-3 h-100 border-start border-4 border-danger">
                     <div class="text-muted small fw-semibold text-uppercase">Overdue (31+ Days رسک)</div>
@@ -337,11 +380,11 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <div class="text-muted small">Wholesale & FMCG Distribution • Gujranwala</div>
                     <div class="mt-2">
                         <span class="badge bg-secondary text-white px-3 py-1 fs-6 text-uppercase fw-bold">
-                            Parties Credit & Aging Register <?= $supplierFilter === 1 ? '- Ujab Enterprises' : ($supplierFilter === 2 ? '- SMS Agency' : '(Combined / دونوں کمپنیاں)') ?>
+                            Parties Credit & Aging Register <?= $supplierFilter > 0 ? ('- ' . htmlspecialchars($activeSupName)) : '(Combined / تمام کمپنیاں)' ?>
                         </span>
                     </div>
                     <div class="small text-muted mt-1">
-                        Report Date: <strong><?= date('d-m-Y') ?></strong> | Filter: <strong><?= $supplierFilter === 1 ? 'Ujab Enterprises Only' : ($supplierFilter === 2 ? 'SMS Agency Only' : 'All Companies Combined') ?></strong>
+                        Report Date: <strong><?= date('d-m-Y') ?></strong> | Filter: <strong><?= $supplierFilter > 0 ? htmlspecialchars($activeSupName . ' Only') : 'All Companies Combined' ?></strong>
                     </div>
                 </div>
 
@@ -353,8 +396,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <th>Booker / Shop Name</th>
                                 <th>Address / Route</th>
                                 <?php if ($supplierFilter === 0): ?>
-                                    <th class="text-end bg-info-subtle text-dark" style="width: 110px;">SMS Udhar</th>
-                                    <th class="text-end bg-success-subtle text-dark" style="width: 110px;">Ujab Udhar</th>
+                                    <?php foreach ($suppliers as $s): ?>
+                                        <th class="text-end bg-light text-dark" style="width: 105px;"><?= htmlspecialchars($s['supplier_name']) ?> Udhar</th>
+                                    <?php endforeach; ?>
                                 <?php endif; ?>
                                 <th class="text-end">0 - 15 Days</th>
                                 <th class="text-end">16 - 30 Days</th>
@@ -366,7 +410,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <tbody>
                             <?php if (empty($customers)): ?>
                                 <tr>
-                                    <td colspan="<?= $supplierFilter === 0 ? 10 : 8 ?>" class="text-center py-4 text-muted">No parties found with outstanding balances.</td>
+                                    <td colspan="<?= $supplierFilter === 0 ? (7 + count($suppliers)) : 7 ?>" class="text-center py-4 text-muted">No parties found with outstanding balances.</td>
                                 </tr>
                             <?php else: ?>
                                 <?php $sn = 1; foreach ($customers as $row): ?>
@@ -380,12 +424,13 @@ require_once INCLUDES_PATH . '/topbar.php';
                                             <?= htmlspecialchars($row['address'] ?: $row['area_name']) ?>
                                         </td>
                                         <?php if ($supplierFilter === 0): ?>
-                                            <td class="text-end text-info fw-semibold small bg-info-subtle">
-                                                <?= $row['sms_balance'] > 0 ? number_format($row['sms_balance'], 0) : '—' ?>
-                                            </td>
-                                            <td class="text-end text-success fw-semibold small bg-success-subtle">
-                                                <?= $row['ujab_balance'] > 0 ? number_format($row['ujab_balance'], 0) : '—' ?>
-                                            </td>
+                                            <?php foreach ($suppliers as $s): 
+                                                $sBal = $row['supplier_balances'][(int)$s['id']] ?? 0.0;
+                                            ?>
+                                                <td class="text-end fw-semibold small">
+                                                    <?= $sBal > 0 ? number_format($sBal, 0) : '—' ?>
+                                                </td>
+                                            <?php endforeach; ?>
                                         <?php endif; ?>
                                         <td class="text-end text-muted small">
                                             <?= $row['b_15'] > 0 ? number_format($row['b_15'], 0) : '—' ?>
@@ -410,18 +455,12 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <tr style="background-color: #d49a00; color: #000;">
                                 <td colspan="3" class="text-center text-uppercase fs-6">Total Parties Credit:</td>
                                 <?php if ($supplierFilter === 0): ?>
-                                    <td class="text-end"><?= number_format($grandTotals['sms_total'], 0) ?></td>
-                                    <td class="text-end"><?= number_format($grandTotals['ujab_total'], 0) ?></td>
+                                    <?php foreach ($suppliers as $s): ?>
+                                        <td class="text-end"><?= number_format($grandTotals['suppliers'][(int)$s['id']] ?? 0.0, 0) ?></td>
+                                    <?php endforeach; ?>
                                 <?php endif; ?>
                                 <td class="text-end"><?= number_format($grandTotals['current_15'], 0) ?></td>
                                 <td class="text-end"><?= number_format($grandTotals['days_16_30'], 0) ?></td>
-                                <td class="text-end"><?= number_format($grandTotals['days_31_60'], 0) ?></td>
-                                <td class="text-end text-danger"><?= number_format($grandTotals['days_60_plus'], 0) ?></td>
-                                <td class="text-end fs-5" style="background-color: #e5b800; color: #000;">
-                                    <?= number_format($grandTotals['total_balance'], 0) ?>
-                                </td>
-                            </tr>
-                        </tfoot>
                                 <td class="text-end"><?= number_format($grandTotals['days_31_60'], 0) ?></td>
                                 <td class="text-end text-danger"><?= number_format($grandTotals['days_60_plus'], 0) ?></td>
                                 <td class="text-end fs-5" style="background-color: #e5b800; color: #000;">

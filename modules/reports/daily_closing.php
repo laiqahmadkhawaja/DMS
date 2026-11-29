@@ -546,25 +546,38 @@ require_once INCLUDES_PATH . '/topbar.php';
                 </form>
 
                 <!-- Company Quick Switcher Pills -->
+                <?php
+                $activeSupplierName = '';
+                if ($supplierFilter > 0) {
+                    foreach ($suppliers as $s) {
+                        if ((int)$s['id'] === $supplierFilter) {
+                            $activeSupplierName = $s['supplier_name'];
+                            break;
+                        }
+                    }
+                }
+                $palette = ['primary', 'success', 'info', 'warning', 'dark', 'secondary'];
+                ?>
                 <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 pt-2 mt-2 border-top">
                     <div class="d-flex align-items-center flex-wrap gap-1">
                         <span class="small fw-bold text-secondary me-1"><i class="bi bi-building me-1 text-primary"></i> Company Filter (کمپنی وائز فلٹر):</span>
                         <a href="daily_closing.php?period=<?= $period ?>&from_date=<?= $fromDate ?>&to_date=<?= $toDate ?>&area_id=<?= $areaFilter ?>&supplier_id=0&tab=<?= $activeTab ?>" 
                            class="btn btn-xs rounded-pill px-3 <?= $supplierFilter === 0 ? 'btn-navy fw-bold shadow-sm' : 'btn-outline-secondary bg-white' ?>">
-                            <i class="bi bi-grid-fill me-1"></i> Both Combined (دونوں اکٹھا)
+                            <i class="bi bi-grid-fill me-1"></i> All Companies / Combined (تمام کمپنیاں / اکٹھا)
                         </a>
-                        <a href="daily_closing.php?period=<?= $period ?>&from_date=<?= $fromDate ?>&to_date=<?= $toDate ?>&area_id=<?= $areaFilter ?>&supplier_id=1&tab=<?= $activeTab ?>" 
-                           class="btn btn-xs rounded-pill px-3 <?= $supplierFilter === 1 ? 'btn-success fw-bold shadow-sm' : 'btn-outline-success bg-white' ?>">
-                            <i class="bi bi-box-seam me-1"></i> Ujab Enterprises (اجاب)
-                        </a>
-                        <a href="daily_closing.php?period=<?= $period ?>&from_date=<?= $fromDate ?>&to_date=<?= $toDate ?>&area_id=<?= $areaFilter ?>&supplier_id=2&tab=<?= $activeTab ?>" 
-                           class="btn btn-xs rounded-pill px-3 <?= $supplierFilter === 2 ? 'btn-primary fw-bold shadow-sm' : 'btn-outline-primary bg-white' ?>">
-                            <i class="bi bi-box-seam me-1"></i> SMS Supplier (ایس ایم ایس)
-                        </a>
+                        <?php foreach ($suppliers as $sIdx => $s): 
+                            $btnColor = $palette[$sIdx % count($palette)];
+                            $isBtnActive = ($supplierFilter === (int)$s['id']);
+                        ?>
+                            <a href="daily_closing.php?period=<?= $period ?>&from_date=<?= $fromDate ?>&to_date=<?= $toDate ?>&area_id=<?= $areaFilter ?>&supplier_id=<?= $s['id'] ?>&tab=<?= $activeTab ?>" 
+                               class="btn btn-xs rounded-pill px-3 <?= $isBtnActive ? 'btn-' . $btnColor . ' fw-bold shadow-sm text-white' : 'btn-outline-' . $btnColor . ' bg-white' ?>">
+                                <i class="bi bi-box-seam me-1"></i> <?= htmlspecialchars($s['supplier_name']) ?>
+                            </a>
+                        <?php endforeach; ?>
                     </div>
                     <?php if ($supplierFilter > 0): ?>
                         <span class="badge bg-warning text-dark px-3 py-1 border shadow-xs">
-                            <i class="bi bi-funnel-fill me-1"></i> Showing records filtered for: <strong><?= $supplierFilter === 1 ? 'Ujab Enterprises' : 'SMS' ?></strong>
+                            <i class="bi bi-funnel-fill me-1"></i> Showing records filtered for: <strong><?= htmlspecialchars($activeSupplierName ?: "Company #{$supplierFilter}") ?></strong>
                         </span>
                     <?php endif; ?>
                 </div>
@@ -674,8 +687,11 @@ require_once INCLUDES_PATH . '/topbar.php';
             </div>
         </div>
 
-        <!-- COMPANY BREAKDOWN COMPARISON WIDGET (SMS vs Ujab Enterprises) -->
-        <?php if (!empty($companyBreakdown)): ?>
+        <!-- COMPANY BREAKDOWN COMPARISON WIDGET -->
+        <?php if (!empty($companyBreakdown)): 
+            $cbCount = count($companyBreakdown);
+            $cbColClass = ($cbCount === 1) ? 'col-12' : (($cbCount === 3) ? 'col-lg-4 col-md-6' : 'col-md-6');
+        ?>
             <div class="card border-0 shadow-sm mb-4">
                 <div class="card-header bg-white py-2 d-flex justify-content-between align-items-center">
                     <span class="fw-bold text-navy"><i class="bi bi-buildings-fill text-primary me-2"></i>Company-Wise Sales & Market Udhar (کمپنی وائز سیلز اور ادھار سمری)</span>
@@ -685,12 +701,11 @@ require_once INCLUDES_PATH . '/topbar.php';
                 </div>
                 <div class="card-body p-3">
                     <div class="row g-3">
-                        <?php foreach ($companyBreakdown as $cb): 
-                            $isSMS = ((int)$cb['supplier_id'] === 2 || stripos($cb['supplier_name'], 'SMS') !== false);
-                            $badgeColor = $isSMS ? 'primary' : 'success';
-                            $borderClass = $isSMS ? 'border-primary' : 'border-success';
+                        <?php foreach ($companyBreakdown as $cbIdx => $cb): 
+                            $badgeColor = $palette[$cbIdx % count($palette)];
+                            $borderClass = 'border-' . $badgeColor;
                         ?>
-                            <div class="col-md-6">
+                            <div class="<?= $cbColClass ?>">
                                 <div class="p-3 rounded border border-2 <?= $borderClass ?> bg-light h-100 position-relative">
                                     <div class="d-flex justify-content-between align-items-start mb-2">
                                         <div>
@@ -700,7 +715,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                             <h6 class="fw-bold text-dark mb-0"><?= htmlspecialchars($cb['company_name'] ?: $cb['supplier_name']) ?></h6>
                                         </div>
                                         <a href="daily_closing.php?period=<?= $period ?>&from_date=<?= $fromDate ?>&to_date=<?= $toDate ?>&area_id=<?= $areaFilter ?>&supplier_id=<?= $cb['supplier_id'] ?>&tab=<?= $activeTab ?>" 
-                                           class="btn btn-xs btn-<?= $badgeColor ?> shadow-xs">
+                                           class="btn btn-xs btn-<?= $badgeColor ?> shadow-xs text-white">
                                             <i class="bi bi-filter me-1"></i> View Only <?= htmlspecialchars($cb['supplier_name']) ?>
                                         </a>
                                     </div>
@@ -1033,14 +1048,15 @@ require_once INCLUDES_PATH . '/topbar.php';
                                             $cbTotalDisc  += (float)$c['discount_amount'];
                                         }
                                         ?>
-                                        <?php foreach ($companyBreakdown as $c): 
-                                            $isSMS = ((int)$c['supplier_id'] === 2 || stripos($c['supplier_name'], 'SMS') !== false);
+                                        <?php foreach ($companyBreakdown as $cIdx => $c): 
+                                            $cColor = $palette[$cIdx % count($palette)];
+                                            $cCode = !empty($c['supplier_code']) ? $c['supplier_code'] : strtoupper(substr(preg_replace('/[^A-Za-z0-9]/', '', $c['supplier_name']), 0, 4));
                                             $pct = $cbTotalSales > 0 ? round(((float)$c['sales_amount'] / $cbTotalSales) * 100, 1) : 0;
                                         ?>
                                             <tr>
                                                 <td class="fw-bold font-sans">
-                                                    <span class="badge bg-<?= $isSMS ? 'primary' : 'success' ?> text-white me-1">
-                                                        <?= $isSMS ? 'SMS' : 'UJAB' ?>
+                                                    <span class="badge bg-<?= $cColor ?> text-white me-1">
+                                                        <?= htmlspecialchars($cCode ?: 'CO') ?>
                                                     </span>
                                                     <?= htmlspecialchars($c['supplier_name']) ?>
                                                 </td>
@@ -1054,7 +1070,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                     <div class="d-flex align-items-center justify-content-end gap-1">
                                                         <span class="fw-bold"><?= $pct ?>%</span>
                                                         <div class="progress" style="width: 45px; height: 6px;">
-                                                            <div class="progress-bar bg-<?= $isSMS ? 'primary' : 'success' ?>" style="width: <?= $pct ?>%"></div>
+                                                            <div class="progress-bar bg-<?= $cColor ?>" style="width: <?= $pct ?>%"></div>
                                                         </div>
                                                     </div>
                                                 </td>
@@ -1124,14 +1140,13 @@ require_once INCLUDES_PATH . '/topbar.php';
                                             $totSale += (float)$row['total_sale_amount'];
                                             $totCogs += (float)$row['cogs'];
                                             $totProfit += (float)$row['profit'];
-                                            $isSMS = ((int)$row['supplier_id'] === 2 || stripos($row['supplier_name'] ?? '', 'SMS') !== false);
                                             ?>
                                             <tr>
                                                 <td><span class="badge bg-light text-dark border"><?= htmlspecialchars($row['product_code']) ?></span></td>
                                                 <td class="fw-bold font-sans"><?= htmlspecialchars($row['product_name']) ?></td>
                                                 <td>
-                                                    <span class="badge bg-<?= $isSMS ? 'primary' : 'success' ?>-subtle text-<?= $isSMS ? 'primary' : 'success' ?> border border-<?= $isSMS ? 'primary' : 'success' ?>-subtle">
-                                                        <?= htmlspecialchars($row['supplier_name'] ?? 'Ujab') ?>
+                                                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle">
+                                                        <?= htmlspecialchars($row['supplier_name'] ?? 'Direct') ?>
                                                     </span>
                                                 </td>
                                                 <td><?= htmlspecialchars($row['category_name'] ?? 'General') ?></td>

@@ -138,7 +138,8 @@ function execute_migration_file(string $filename): array {
             2 => ['pipe', 'w']
         ];
         $cmd = escapeshellarg($phpBinary) . ' ' . escapeshellarg($filePath);
-        $process = @proc_open($cmd, $descriptors, $pipes, dirname($filePath));
+        $childEnv = array_merge($_SERVER, $_ENV, ['DMS_MIGRATION_RUNNING' => '1']);
+        $process = @proc_open($cmd, $descriptors, $pipes, dirname($filePath), $childEnv);
         if (is_resource($process)) {
             fclose($pipes[0]);
             $stdout = stream_get_contents($pipes[1]);
@@ -302,6 +303,10 @@ function run_pending_migrations(?callable $progressCallback = null): array {
  * @return bool True if migrations were applied, False if already up to date
  */
 function auto_run_pending_migrations(bool $force = false): bool {
+    if (defined('DMS_MIGRATION_RUNNING') || !empty($_ENV['DMS_MIGRATION_RUNNING']) || !empty($_SERVER['DMS_MIGRATION_RUNNING']) || getenv('DMS_MIGRATION_RUNNING') === '1') {
+        return false;
+    }
+
     static $hasRun = false;
     if ($hasRun && !$force) {
         return false;
@@ -311,17 +316,8 @@ function auto_run_pending_migrations(bool $force = false): bool {
     try {
         ensure_migrations_table();
 
-        // Fast count comparison
-        $availableFiles = glob(DMS_MIGRATIONS_PATH . DIRECTORY_SEPARATOR . '*.php');
-        $availableCount = $availableFiles ? count($availableFiles) : 0;
-        if ($availableCount === 0) {
-            return false;
-        }
-
-        $appliedCount = (int)db_fetch_val("SELECT COUNT(*) FROM migrations WHERE status = 'success'");
-
-        // If file count equals applied count, database is already 100% synchronized!
-        if ($availableCount <= $appliedCount) {
+        $pending = get_pending_migrations();
+        if (empty($pending)) {
             return false;
         }
 

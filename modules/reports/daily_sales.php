@@ -26,6 +26,9 @@ $salesmanId = !empty($_GET['salesman_id']) ? (int)$_GET['salesman_id'] : null;
 $supplierId = !empty($_GET['supplier_id']) ? (int)$_GET['supplier_id'] : null;
 $viewMode   = clean_input($_GET['view_mode'] ?? 'summary'); // 'summary' (Photo 8) or 'detailed' (Photo 1)
 
+// Fetch active suppliers first for dynamic partitioning
+$suppliers = db_fetch_all("SELECT id, supplier_code, supplier_name FROM suppliers WHERE is_deleted = 0 ORDER BY id ASC");
+
 // Summary Query: Grouped by Date with multi-brand Company attribution
 $params = [$fromDate, $toDate];
 $whereInvoices = "si.invoice_date >= ? AND si.invoice_date <= ? AND si.status != 'cancelled'";
@@ -46,14 +49,12 @@ if ($supplierId) {
     $paramsItems[] = $supplierId;
 }
 
-// Fetch Daily Grouped Summary with Brand partition (SMS vs Ujab)
+// Fetch Daily Grouped Summary
 $dailySummary = db_fetch_all("
     SELECT 
         si.invoice_date,
         COUNT(DISTINCT si.id) as total_bills,
         COALESCE(SUM(sii.line_total), 0) as total_invoices,
-        COALESCE(SUM(CASE WHEN p.supplier_id = 2 THEN sii.line_total ELSE 0 END), 0) as sms_sales,
-        COALESCE(SUM(CASE WHEN p.supplier_id = 1 THEN sii.line_total ELSE 0 END), 0) as ujab_sales,
         COALESCE(SUM(
             CASE 
                 WHEN si.gross_amount > 0 AND si.paid_amount > 0 
@@ -83,20 +84,59 @@ $dailySummary = db_fetch_all("
     ORDER BY si.invoice_date DESC
 ", $paramsItems);
 
+// Fetch dynamic supplier sales by date
+$dateSupplierSales = db_fetch_all("
+    SELECT 
+        si.invoice_date,
+        p.supplier_id,
+        COALESCE(SUM(sii.line_total), 0) as supplier_sales
+    FROM sales_invoice_items sii
+    JOIN sales_invoices si ON sii.invoice_id = si.id
+    JOIN products p ON sii.product_id = p.id
+    WHERE {$whereItems}
+    GROUP BY si.invoice_date, p.supplier_id
+", $paramsItems);
+
+$dateSupplierMap = [];
+foreach ($dateSupplierSales as $dss) {
+    $dateSupplierMap[$dss['invoice_date']][(int)$dss['supplier_id']] = (float)$dss['supplier_sales'];
+}
+
+// Attach dynamic supplier breakdown to dailySummary
+foreach ($dailySummary as &$ds) {
+    $ds['supplier_sales'] = [];
+    foreach ($suppliers as $s) {
+        $sId = (int)$s['id'];
+        $ds['supplier_sales'][$sId] = $dateSupplierMap[$ds['invoice_date']][$sId] ?? 0.0;
+    }
+    // Backward compatibility keys
+    $ds['sms_sales']  = $ds['supplier_sales'][2] ?? 0.0;
+    $ds['ujab_sales'] = $ds['supplier_sales'][1] ?? 0.0;
+}
+unset($ds);
+
 // Fetch Overall Totals
 $grandTotals = [
-    'bills'    => 0,
-    'invoices' => 0.0,
-    'sms'      => 0.0,
-    'ujab'     => 0.0,
-    'cash'     => 0.0,
-    'credit'   => 0.0,
-    'returns'  => 0.0
+    'bills'       => 0,
+    'invoices'    => 0.0,
+    'suppliers'   => [],
+    'sms'         => 0.0,
+    'ujab'        => 0.0,
+    'cash'        => 0.0,
+    'credit'      => 0.0,
+    'returns'     => 0.0
 ];
+foreach ($suppliers as $s) {
+    $grandTotals['suppliers'][(int)$s['id']] = 0.0;
+}
 
 foreach ($dailySummary as $ds) {
     $grandTotals['bills']    += (int)$ds['total_bills'];
     $grandTotals['invoices'] += (float)$ds['total_invoices'];
+    foreach ($suppliers as $s) {
+        $sId = (int)$s['id'];
+        $grandTotals['suppliers'][$sId] += ($ds['supplier_sales'][$sId] ?? 0.0);
+    }
     $grandTotals['sms']      += (float)$ds['sms_sales'];
     $grandTotals['ujab']     += (float)$ds['ujab_sales'];
     $grandTotals['cash']     += (float)$ds['cash_received'];
@@ -113,8 +153,6 @@ if ($viewMode === 'detailed') {
             si.invoice_number,
             si.invoice_date,
             COALESCE(SUM(sii.line_total), 0) as total_amount,
-            COALESCE(SUM(CASE WHEN p.supplier_id = 2 THEN sii.line_total ELSE 0 END), 0) as sms_amount,
-            COALESCE(SUM(CASE WHEN p.supplier_id = 1 THEN sii.line_total ELSE 0 END), 0) as ujab_amount,
             COALESCE(SUM(
                 CASE 
                     WHEN si.gross_amount > 0 AND si.paid_amount > 0 
@@ -150,10 +188,36 @@ if ($viewMode === 'detailed') {
         GROUP BY si.id, si.invoice_number, si.invoice_date, c.shop_name, c.owner_name, b.booker_name, sm.salesman_name
         ORDER BY si.invoice_date DESC, si.id ASC
     ", $paramsItems);
-}
 
-// Suppliers, Bookers & Salesmen for filters
-$suppliers = db_fetch_all("SELECT id, supplier_code, supplier_name FROM suppliers WHERE is_deleted = 0 ORDER BY id ASC");
+    $invoiceSupplierSales = db_fetch_all("
+        SELECT 
+            si.id as invoice_id,
+            p.supplier_id,
+            COALESCE(SUM(sii.line_total), 0) as supplier_amount
+        FROM sales_invoice_items sii
+        JOIN sales_invoices si ON sii.invoice_id = si.id
+        JOIN products p ON sii.product_id = p.id
+        WHERE {$whereItems}
+        GROUP BY si.id, p.supplier_id
+    ", $paramsItems);
+
+    $invoiceSupplierMap = [];
+    foreach ($invoiceSupplierSales as $iss) {
+        $invoiceSupplierMap[(int)$iss['invoice_id']][(int)$iss['supplier_id']] = (float)$iss['supplier_amount'];
+    }
+
+    foreach ($detailedRows as &$row) {
+        $row['supplier_parts'] = [];
+        foreach ($suppliers as $s) {
+            $sId = (int)$s['id'];
+            $row['supplier_parts'][$sId] = $invoiceSupplierMap[(int)$row['id']][$sId] ?? 0.0;
+        }
+        // Backward compatibility keys
+        $row['sms_amount']  = $row['supplier_parts'][2] ?? 0.0;
+        $row['ujab_amount'] = $row['supplier_parts'][1] ?? 0.0;
+    }
+    unset($row);
+}
 
 // Bookers & Salesmen for filters
 $bookers = db_fetch_all("SELECT id, booker_name FROM bookers WHERE is_active = 1 AND is_deleted = 0 ORDER BY booker_name ASC");
@@ -242,30 +306,41 @@ require_once INCLUDES_PATH . '/topbar.php';
                 </form>
 
                 <!-- Quick Company Filter Pills -->
+                <?php
+                $activeSupName = '';
+                if ($supplierId > 0) {
+                    foreach ($suppliers as $s) {
+                        if ((int)$s['id'] === $supplierId) {
+                            $activeSupName = $s['supplier_name'];
+                            break;
+                        }
+                    }
+                }
+                $palette = ['success', 'info', 'warning', 'dark', 'secondary', 'primary'];
+                ?>
                 <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 pt-2 mt-2 border-top">
                     <div class="d-flex align-items-center flex-wrap gap-1">
                         <span class="small fw-bold text-secondary me-1"><i class="bi bi-buildings me-1 text-primary"></i> Company Filter:</span>
                         <a href="daily_sales.php?from_date=<?= $fromDate ?>&to_date=<?= $toDate ?>&booker_id=<?= $bookerId ?>&salesman_id=<?= $salesmanId ?>&view_mode=<?= $viewMode ?>&supplier_id=" 
                            class="btn btn-xs rounded-pill px-3 <?= empty($supplierId) ? 'btn-navy fw-bold shadow-sm' : 'btn-outline-secondary bg-white' ?>">
-                            <i class="bi bi-grid-fill me-1"></i> Both Combined (دونوں اکٹھا)
+                            <i class="bi bi-grid-fill me-1"></i> All Companies / Combined (تمام کمپنیاں / اکٹھا)
                         </a>
-                        <a href="daily_sales.php?from_date=<?= $fromDate ?>&to_date=<?= $toDate ?>&booker_id=<?= $bookerId ?>&salesman_id=<?= $salesmanId ?>&view_mode=<?= $viewMode ?>&supplier_id=1" 
-                           class="btn btn-xs rounded-pill px-3 <?= $supplierId === 1 ? 'btn-success fw-bold shadow-sm' : 'btn-outline-success bg-white' ?>">
-                            <i class="bi bi-box-seam me-1"></i> Ujab Enterprises (اجاب)
-                        </a>
-                        <a href="daily_sales.php?from_date=<?= $fromDate ?>&to_date=<?= $toDate ?>&booker_id=<?= $bookerId ?>&salesman_id=<?= $salesmanId ?>&view_mode=<?= $viewMode ?>&supplier_id=2" 
-                           class="btn btn-xs rounded-pill px-3 <?= $supplierId === 2 ? 'btn-primary fw-bold shadow-sm' : 'btn-outline-primary bg-white' ?>">
-                            <i class="bi bi-box-seam me-1"></i> SMS Supplier (ایس ایم ایس)
-                        </a>
+                        <?php foreach ($suppliers as $sIdx => $s): 
+                            $btnColor = $palette[$sIdx % count($palette)];
+                            $isBtnActive = ($supplierId === (int)$s['id']);
+                        ?>
+                            <a href="daily_sales.php?from_date=<?= $fromDate ?>&to_date=<?= $toDate ?>&booker_id=<?= $bookerId ?>&salesman_id=<?= $salesmanId ?>&view_mode=<?= $viewMode ?>&supplier_id=<?= $s['id'] ?>" 
+                               class="btn btn-xs rounded-pill px-3 <?= $isBtnActive ? "btn-{$btnColor} fw-bold shadow-sm text-white" : "btn-outline-{$btnColor} bg-white" ?>">
+                                <i class="bi bi-box-seam me-1"></i> <?= htmlspecialchars($s['supplier_name']) ?>
+                            </a>
+                        <?php endforeach; ?>
                     </div>
                     <?php if ($supplierId > 0): ?>
                         <span class="badge bg-warning text-dark px-3 py-1 border shadow-xs">
-                            <i class="bi bi-funnel-fill me-1"></i> Showing records filtered for: <strong><?= $supplierId === 1 ? 'Ujab Enterprises' : 'SMS' ?></strong>
+                            <i class="bi bi-funnel-fill me-1"></i> Showing records filtered for: <strong><?= htmlspecialchars($activeSupName ?: "Company #{$supplierId}") ?></strong>
                         </span>
                     <?php endif; ?>
                 </div>
-                    </div>
-                </form>
             </div>
         </div>
 
@@ -331,8 +406,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     <th class="text-center">Bills</th>
                                     <th class="text-end" style="background-color: #e5b800; color: #000;">Total Invoices</th>
                                     <?php if (empty($supplierId)): ?>
-                                        <th class="text-end text-primary" style="background-color: #e8f0fe;">SMS Sales</th>
-                                        <th class="text-end text-success" style="background-color: #e6f4ea;">Ujab Sales</th>
+                                        <?php foreach ($suppliers as $s): ?>
+                                            <th class="text-end bg-light text-dark"><?= htmlspecialchars($s['supplier_name']) ?> Sales</th>
+                                        <?php endforeach; ?>
                                     <?php endif; ?>
                                     <th class="text-end">Cash Received</th>
                                     <th class="text-end">Credit (ادھار)</th>
@@ -343,7 +419,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <tbody>
                                 <?php if (empty($dailySummary)): ?>
                                     <tr>
-                                        <td colspan="<?= empty($supplierId) ? '10' : '8' ?>" class="text-center py-4 text-muted">No sales records found for this period.</td>
+                                        <td colspan="<?= empty($supplierId) ? (8 + count($suppliers)) : 8 ?>" class="text-center py-4 text-muted">No sales records found for this period.</td>
                                     </tr>
                                 <?php else: ?>
                                     <?php $sn = 1; foreach ($dailySummary as $row): ?>
@@ -355,12 +431,13 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 <?= number_format($row['total_invoices'], 0) ?>
                                             </td>
                                             <?php if (empty($supplierId)): ?>
-                                                <td class="text-end fw-bold text-primary" style="background-color: #f8fbff;">
-                                                    <?= (float)$row['sms_sales'] > 0 ? number_format($row['sms_sales'], 0) : '-' ?>
-                                                </td>
-                                                <td class="text-end fw-bold text-success" style="background-color: #f6fcf8;">
-                                                    <?= (float)$row['ujab_sales'] > 0 ? number_format($row['ujab_sales'], 0) : '-' ?>
-                                                </td>
+                                                <?php foreach ($suppliers as $s): 
+                                                    $sSales = $row['supplier_sales'][(int)$s['id']] ?? 0.0;
+                                                ?>
+                                                    <td class="text-end fw-bold">
+                                                        <?= $sSales > 0 ? number_format($sSales, 0) : '-' ?>
+                                                    </td>
+                                                <?php endforeach; ?>
                                             <?php endif; ?>
                                             <td class="text-end fw-semibold text-success">
                                                 <?= $row['cash_received'] > 0 ? number_format($row['cash_received'], 0) : '' ?>
@@ -388,8 +465,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         <?= number_format($grandTotals['invoices'], 0) ?>
                                     </td>
                                     <?php if (empty($supplierId)): ?>
-                                        <td class="text-end text-primary" style="background-color: #d4e3fc;"><?= number_format($grandTotals['sms'], 0) ?></td>
-                                        <td class="text-end text-success" style="background-color: #ceead6;"><?= number_format($grandTotals['ujab'], 0) ?></td>
+                                        <?php foreach ($suppliers as $s): ?>
+                                            <td class="text-end fw-bold" style="background-color: #f1f3f4;"><?= number_format($grandTotals['suppliers'][(int)$s['id']] ?? 0.0, 0) ?></td>
+                                        <?php endforeach; ?>
                                     <?php endif; ?>
                                     <td class="text-end" style="font-size: 1.05rem;"><?= number_format($grandTotals['cash'], 0) ?></td>
                                     <td class="text-end" style="font-size: 1.05rem;"><?= number_format($grandTotals['credit'], 0) ?></td>
@@ -412,8 +490,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     <th class="text-center">Bill No.</th>
                                     <th class="text-end" style="background-color: #e5b800; color: #000;">Total Amount</th>
                                     <?php if (empty($supplierId)): ?>
-                                        <th class="text-end text-primary" style="background-color: #e8f0fe;">SMS Part</th>
-                                        <th class="text-end text-success" style="background-color: #e6f4ea;">Ujab Part</th>
+                                        <?php foreach ($suppliers as $s): ?>
+                                            <th class="text-end bg-light text-dark"><?= htmlspecialchars($s['supplier_name']) ?> Part</th>
+                                        <?php endforeach; ?>
                                     <?php endif; ?>
                                     <th class="text-end">Credit (ادھار)</th>
                                     <th class="text-end">Return</th>
@@ -424,7 +503,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <tbody>
                                 <?php if (empty($detailedRows)): ?>
                                     <tr>
-                                        <td colspan="<?= empty($supplierId) ? '10' : '8' ?>" class="text-center py-4 text-muted">No bill records found for this period.</td>
+                                        <td colspan="<?= empty($supplierId) ? (8 + count($suppliers)) : 8 ?>" class="text-center py-4 text-muted">No bill records found for this period.</td>
                                     </tr>
                                 <?php else: ?>
                                     <?php $sn = 1; foreach ($detailedRows as $row): ?>
@@ -441,12 +520,13 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 <?= number_format($row['total_amount'], 0) ?>
                                             </td>
                                             <?php if (empty($supplierId)): ?>
-                                                <td class="text-end text-primary fw-semibold" style="background-color: #f8fbff;">
-                                                    <?= (float)$row['sms_amount'] > 0 ? number_format($row['sms_amount'], 0) : '-' ?>
-                                                </td>
-                                                <td class="text-end text-success fw-semibold" style="background-color: #f6fcf8;">
-                                                    <?= (float)$row['ujab_amount'] > 0 ? number_format($row['ujab_amount'], 0) : '-' ?>
-                                                </td>
+                                                <?php foreach ($suppliers as $s): 
+                                                    $sPart = $row['supplier_parts'][(int)$s['id']] ?? 0.0;
+                                                ?>
+                                                    <td class="text-end fw-semibold">
+                                                        <?= $sPart > 0 ? number_format($sPart, 0) : '-' ?>
+                                                    </td>
+                                                <?php endforeach; ?>
                                             <?php endif; ?>
                                             <td class="text-end fw-semibold text-primary">
                                                 <?= $row['credit_amount'] > 0 ? number_format($row['credit_amount'], 0) : '' ?>
@@ -469,8 +549,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         <?= number_format($grandTotals['invoices'], 0) ?>
                                     </td>
                                     <?php if (empty($supplierId)): ?>
-                                        <td class="text-end text-primary" style="background-color: #d4e3fc;"><?= number_format($grandTotals['sms'], 0) ?></td>
-                                        <td class="text-end text-success" style="background-color: #ceead6;"><?= number_format($grandTotals['ujab'], 0) ?></td>
+                                        <?php foreach ($suppliers as $s): ?>
+                                            <td class="text-end fw-bold" style="background-color: #f1f3f4;"><?= number_format($grandTotals['suppliers'][(int)$s['id']] ?? 0.0, 0) ?></td>
+                                        <?php endforeach; ?>
                                     <?php endif; ?>
                                     <td class="text-end" style="font-size: 1.05rem;"><?= number_format($grandTotals['credit'], 0) ?></td>
                                     <td class="text-end" style="font-size: 1.05rem;"><?= number_format($grandTotals['returns'], 0) ?></td>
