@@ -62,7 +62,7 @@ $journalEntry = db_fetch_one("
 ", [$id]);
 
 $pageTitle = 'GRN ' . $grn['grn_number'];
-$activeMenu = 'purchases';
+$activeMenu = 'goods_receiving';
 $breadcrumbs = [
     ['label' => 'Dashboard', 'url' => APP_URL . '/dashboard.php'],
     ['label' => 'Goods Receiving', 'url' => 'index.php'],

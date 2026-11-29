@@ -117,6 +117,49 @@
         }
     };
 
+    // 3.1 Universal Multi-Token Smart Search Matcher
+    // Matches search terms in any order, case-insensitive, ignoring punctuation/parentheses/brackets/dashes,
+    // and normalizing unit spacing (e.g. '9mm' <-> '9 mm', '2kg' <-> '2 kg', '10gm' <-> '10 gm').
+    window.dmsMatchSearchTokens = function (targetText, query) {
+        if (!query) return true;
+        if (!targetText) return false;
+
+        const rawTarget = String(targetText).toLowerCase();
+        // Clean punctuation/brackets/parentheses with spaces for flexible substring matching
+        const cleanTarget = rawTarget.replace(/[\(\)\[\]\{\}\-_,\.\/\\*#]/g, ' ').replace(/\s+/g, ' ');
+
+        // Extract all distinct search tokens
+        const tokens = String(query).toLowerCase().trim().split(/\s+/).filter(Boolean);
+        if (tokens.length === 0) return true;
+
+        // Every token in query must be found somewhere in targetText
+        return tokens.every(token => {
+            const cleanToken = token.replace(/[\(\)\[\]\{\}\-_,\.\/\\*#]/g, '').trim();
+
+            // 1. Direct substring in raw target
+            if (rawTarget.includes(token)) return true;
+
+            // 2. Cleaned substring without punctuation
+            if (cleanToken && cleanTarget.includes(cleanToken)) return true;
+
+            // 3. Unit spacing normalization: e.g. "9mm" matches "9 mm"
+            const unitMatch = cleanToken.match(/^(\d+)(mm|kg|gm|g|l|ml|ctn|pcs|pack|s)$/);
+            if (unitMatch) {
+                const spaced = unitMatch[1] + ' ' + unitMatch[2];
+                if (rawTarget.includes(spaced) || cleanTarget.includes(spaced)) return true;
+            }
+
+            // 4. Reverse unit spacing: e.g. "9 mm" matches "9mm"
+            const reverseUnitMatch = token.match(/^(\d+)\s+(mm|kg|gm|g|l|ml|ctn|pcs|pack|s)$/);
+            if (reverseUnitMatch) {
+                const joined = reverseUnitMatch[1] + reverseUnitMatch[2];
+                if (rawTarget.includes(joined) || cleanTarget.includes(joined)) return true;
+            }
+
+            return false;
+        });
+    };
+
     // 4. Centralized Fetch / AJAX Handler
     window.dmsFetch = async function (url, options = {}) {
         options.headers = options.headers || {};
@@ -590,7 +633,7 @@
             let visibleCount = 0;
 
             optionsData.forEach((item) => {
-                const matches = !cleanQuery || item.searchTokens.includes(cleanQuery);
+                const matches = window.dmsMatchSearchTokens(item.searchTokens, query);
                 if (!matches) return;
 
                 visibleCount++;

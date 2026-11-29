@@ -91,7 +91,10 @@ $orders = db_fetch_all("
         po.net_amount,
         po.status,
         po.created_at,
-        u.full_name as creator_name
+        u.full_name as creator_name,
+        (SELECT COUNT(*) FROM goods_receipts gr WHERE gr.purchase_order_id = po.id AND gr.status = 'posted') AS posted_grn_count,
+        (SELECT COUNT(*) FROM goods_receipts gr WHERE gr.purchase_order_id = po.id) AS any_grn_count,
+        (SELECT COALESCE(SUM(poi.received_quantity), 0) FROM purchase_order_items poi WHERE poi.purchase_order_id = po.id) AS total_received_qty
     FROM purchase_orders po
     JOIN suppliers s ON po.supplier_id = s.id
     LEFT JOIN users u ON po.created_by = u.id
@@ -231,7 +234,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     </td>
                                 </tr>
                             <?php else: ?>
-                                <?php foreach ($orders as $po): ?>
+                                <?php foreach ($orders as $po): 
+                                    $isGrnPosted = ((int)($po['posted_grn_count'] ?? 0) > 0 || (int)($po['any_grn_count'] ?? 0) > 0 || (float)($po['total_received_qty'] ?? 0) > 0 || in_array($po['status'], ['partially_received', 'received'], true));
+                                ?>
                                     <tr>
                                         <td class="ps-3 fw-bold text-navy">
                                             <a href="view.php?id=<?= $po['id'] ?>" class="text-decoration-none">
@@ -261,9 +266,14 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 <a href="view.php?id=<?= $po['id'] ?>" class="btn btn-outline-primary" title="View PO">
                                                     <i class="bi bi-eye"></i>
                                                 </a>
-                                                <?php if ($po['status'] !== 'cancelled' && $po['status'] !== 'received' && (has_permission('purchases_edit') || has_permission('purchases_create'))): ?>
+                                                <?php if (!$isGrnPosted && $po['status'] !== 'cancelled' && (has_permission('purchases_edit') || has_permission('purchases_create'))): ?>
                                                     <a href="edit.php?id=<?= $po['id'] ?>" class="btn btn-outline-warning" title="Edit Purchase Order">
                                                         <i class="bi bi-pencil"></i>
+                                                    </a>
+                                                <?php endif; ?>
+                                                <?php if (!$isGrnPosted && (has_permission('purchases_delete') || has_permission('purchases_create') || has_role('admin'))): ?>
+                                                    <a href="javascript:void(0)" onclick="dmsConfirm('Are you sure you want to permanently delete Purchase Order <?= htmlspecialchars(addslashes($po['purchase_number'])) ?>? This cannot be undone.', function(){ window.location.href='delete.php?id=<?= $po['id'] ?>'; })" class="btn btn-outline-danger" title="Delete Purchase Order">
+                                                        <i class="bi bi-trash"></i>
                                                     </a>
                                                 <?php endif; ?>
                                                 <?php if (in_array($po['status'], ['ordered', 'partially_received'], true) && has_permission('purchases_receive')): ?>

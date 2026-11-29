@@ -59,6 +59,26 @@ $grns = db_fetch_all("
     ORDER BY grn_date DESC, id DESC
 ", [$id]);
 
+$postedGrnCount = (int)db_fetch_val("
+    SELECT COUNT(*) 
+    FROM goods_receipts 
+    WHERE purchase_order_id = ? AND status = 'posted'
+", [$id]);
+
+$anyGrnCount = (int)db_fetch_val("
+    SELECT COUNT(*) 
+    FROM goods_receipts 
+    WHERE purchase_order_id = ?
+", [$id]);
+
+$totalReceivedQty = (float)db_fetch_val("
+    SELECT COALESCE(SUM(received_quantity), 0) 
+    FROM purchase_order_items 
+    WHERE purchase_order_id = ?
+", [$id]);
+
+$isGrnPosted = ($postedGrnCount > 0 || $anyGrnCount > 0 || $totalReceivedQty > 0 || in_array($po['status'], ['partially_received', 'received'], true));
+
 $pageTitle = 'PO ' . $po['purchase_number'];
 $activeMenu = 'purchases';
 $breadcrumbs = [
@@ -104,10 +124,15 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <a href="print.php?id=<?= $po['id'] ?>" class="btn btn-outline-primary btn-sm">
                     <i class="bi bi-printer me-1"></i> Print PO
                 </a>
-                <?php if ($po['status'] !== 'cancelled' && $po['status'] !== 'received' && (has_permission('purchases_edit') || has_permission('purchases_create'))): ?>
+                <?php if (!$isGrnPosted && $po['status'] !== 'cancelled' && (has_permission('purchases_edit') || has_permission('purchases_create'))): ?>
                     <a href="edit.php?id=<?= $po['id'] ?>" class="btn btn-warning btn-sm shadow-sm fw-bold">
                         <i class="bi bi-pencil me-1"></i> Edit Order
                     </a>
+                <?php endif; ?>
+                <?php if (!$isGrnPosted && (has_permission('purchases_delete') || has_permission('purchases_create') || has_role('admin'))): ?>
+                    <button type="button" class="btn btn-outline-danger btn-sm shadow-sm fw-bold" onclick="dmsConfirm('Are you sure you want to permanently delete Purchase Order <?= htmlspecialchars(addslashes($po['purchase_number'])) ?>? This cannot be undone.', function(){ window.location.href='delete.php?id=<?= $po['id'] ?>'; })">
+                        <i class="bi bi-trash me-1"></i> Delete Order
+                    </button>
                 <?php endif; ?>
                 <?php if (in_array($po['status'], ['ordered', 'partially_received'], true) && has_permission('purchases_receive')): ?>
                     <a href="../goods_receiving/create.php?po_id=<?= $po['id'] ?>" class="btn btn-success btn-sm shadow-sm fw-bold">

@@ -441,6 +441,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                      data-code="<?= htmlspecialchars($p['product_code']) ?>"
                                      data-cat="<?= $p['category_id'] ?>"
                                      data-supplier-id="<?= (int)($p['supplier_id'] ?? 0) ?>"
+                                     data-search="<?= htmlspecialchars(strtolower($p['product_name'] . ' ' . $p['product_code'] . ' ' . ($p['barcode'] ?? '') . ' ' . ($p['packing_description'] ?? '') . ' ' . ($p['brand_name'] ?? '') . ' ' . ($p['category_name'] ?? ''))) ?>"
                                      data-cost-ctn="<?= $costCtn ?>"
                                      data-cost-piece="<?= $costPiece ?>"
                                      data-carton-rate="<?= (float)$p['carton_rate'] ?>"
@@ -684,18 +685,23 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     function filterProductCards() {
-        const query = (productSearch.value || '').trim().toLowerCase();
+        const query = (productSearch.value || '').trim();
         const activePill = document.querySelector('.pos-category-pill.active');
         const selectedCat = activePill ? activePill.getAttribute('data-cat') : '';
         const selectedSup = companyFilter ? companyFilter.value : '';
 
         document.querySelectorAll('.pos-product-card').forEach(card => {
-            const name = (card.getAttribute('data-name') || '').toLowerCase();
-            const code = (card.getAttribute('data-code') || '').toLowerCase();
+            const searchTarget = (card.getAttribute('data-search') || 
+                (card.getAttribute('data-name') || '') + ' ' + 
+                (card.getAttribute('data-code') || '')).toLowerCase();
+
+            const matchesText = typeof window.dmsMatchSearchTokens === 'function'
+                ? window.dmsMatchSearchTokens(searchTarget, query)
+                : (!query || searchTarget.includes(query.toLowerCase()));
+
             const cat  = card.getAttribute('data-cat') || '';
             const sup  = card.getAttribute('data-supplier-id') || '';
 
-            const matchesText = !query || name.includes(query) || code.includes(query);
             const matchesCat  = !selectedCat || cat === selectedCat;
             const matchesSup  = !selectedSup || sup === selectedSup;
 
@@ -714,7 +720,14 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 
-    productSearch.addEventListener('input', filterProductCards);
+    productSearch.addEventListener('input', function () {
+        if (this.value.trim().length > 0) {
+            document.querySelectorAll('.pos-category-pill').forEach(b => b.classList.remove('active'));
+            const allPill = document.querySelector('.pos-category-pill[data-cat=""]');
+            if (allPill) allPill.classList.add('active');
+        }
+        filterProductCards();
+    });
     if (companyFilter) {
         companyFilter.addEventListener('change', filterProductCards);
     }

@@ -24,6 +24,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $redirectUrl = APP_URL . "/modules/reports/daily_closing.php?period={$period}&from_date={$fromDate}&to_date={$toDate}&tab=overview";
 
     if ($action === 'partner_cash_handover') {
+        if (!is_partner_expense_sharing_enabled()) {
+            set_flash('danger', 'Partner cash operations are disabled in Standard Business Mode.');
+            redirect($redirectUrl);
+        }
         $partnerId         = (int)($_POST['partner_id'] ?? 0);
         $amount            = (float)($_POST['amount'] ?? 0);
         $transactionDate   = sanitize_input($_POST['transaction_date'] ?? date('Y-m-d'));
@@ -53,6 +57,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             redirect($redirectUrl);
         }
     } elseif ($action === 'partner_cash_return') {
+        if (!is_partner_expense_sharing_enabled()) {
+            set_flash('danger', 'Partner cash operations are disabled in Standard Business Mode.');
+            redirect($redirectUrl);
+        }
         $partnerId          = (int)($_POST['partner_id'] ?? 0);
         $amount             = (float)($_POST['amount'] ?? 0);
         $transactionDate    = sanitize_input($_POST['transaction_date'] ?? date('Y-m-d'));
@@ -790,6 +798,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <div class="p-4">
                             <div class="d-flex justify-content-between align-items-center mb-3">
                                 <h6 class="fw-bold text-navy mb-0"><i class="bi bi-cash-coin text-success me-2"></i>Day End Cash Reconciliation (یومیہ کیش روزنامچہ)</h6>
+                                <?php if (is_partner_expense_sharing_enabled()): ?>
                                 <div class="d-flex gap-2 no-print">
                                     <button type="button" class="btn btn-sm btn-danger shadow-xs" data-bs-toggle="modal" data-bs-target="#handoverCashModal">
                                         <i class="bi bi-box-arrow-up-right me-1"></i> Handover Cash to Partner (مینجنگ پارٹنر کو کیش سپردگی)
@@ -798,6 +807,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         <i class="bi bi-box-arrow-in-left me-1"></i> Receive Cash from Partner (پارٹنر سے کیش واپسی)
                                     </button>
                                 </div>
+                                <?php endif; ?>
                             </div>
                             <div class="table-responsive">
                                 <table class="table table-bordered table-striped align-middle mb-0 font-monospace">
@@ -857,8 +867,8 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         </tr>
                                         <?php endif; ?>
                                         <?php 
-                                        $totalDayInflow = (float)$salesSummary['spot_cash_paid'] + (float)$recoverySummary['cash_recovered'] + (float)$partnerCashSummary['total_returned'];
-                                        $totalDayOutflow = (float)$expenseSummary['cash_expenses'] + (float)$supplierPaymentSummary['cash_supplier_paid'] + (float)$partnerCashSummary['total_handover'];
+                                        $totalDayInflow = (float)$salesSummary['spot_cash_paid'] + (float)$recoverySummary['cash_recovered'] + (is_partner_expense_sharing_enabled() ? (float)$partnerCashSummary['total_returned'] : 0);
+                                        $totalDayOutflow = (float)$expenseSummary['cash_expenses'] + (float)$supplierPaymentSummary['cash_supplier_paid'] + (is_partner_expense_sharing_enabled() ? (float)$partnerCashSummary['total_handover'] : 0);
                                         $netCashDrawerMovement = $totalDayInflow - $totalDayOutflow;
                                         ?>
                                         <tr class="table-warning fw-bold fs-6">
@@ -1335,6 +1345,7 @@ require_once INCLUDES_PATH . '/topbar.php';
     </div>
 </div>
 
+<?php if (is_partner_expense_sharing_enabled()): ?>
 <!-- MODAL: HANDOVER CASH TO MANAGING PARTNER -->
 <div class="modal fade" id="handoverCashModal" tabindex="-1" aria-labelledby="handoverCashModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
@@ -1486,6 +1497,7 @@ require_once INCLUDES_PATH . '/topbar.php';
         </div>
     </div>
 </div>
+<?php endif; ?>
 
 <script>
 document.addEventListener('DOMContentLoaded', function() {

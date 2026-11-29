@@ -239,11 +239,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             // 4. Update Financial Balances & General Ledger
+            $discountTotal = min($grossTotal, round($itemDiscount + $extraDiscount, 2));
+
             if ($paymentType === 'credit') {
                 // Customer ledger balance increases
                 update_customer_balance($customerId, $netTotal, 'add');
 
-                // General Ledger: Debit Accounts Receivable (1020), Credit Sales Revenue (4010)
+                // General Ledger: Debit Accounts Receivable (1020), Debit Sales Discounts Allowed (4020), Credit Sales Revenue (4010)
                 $glLines = [
                     [
                         'account_id'  => 1020, // Accounts Receivable
@@ -252,16 +254,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'party_type'  => 'customer',
                         'party_id'    => $customerId,
                         'description' => "Credit sale invoice #{$invoiceNumber}"
-                    ],
-                    [
-                        'account_id'  => 4010, // Sales Revenue
-                        'debit'       => 0,
-                        'credit'      => $netTotal,
-                        'party_type'  => null,
-                        'party_id'    => null,
-                        'description' => "Gross sales invoice #{$invoiceNumber}"
                     ]
                 ];
+                if ($discountTotal > 0) {
+                    $glLines[] = [
+                        'account_id'  => 4020, // Sales Discounts Allowed
+                        'debit'       => $discountTotal,
+                        'credit'      => 0,
+                        'party_type'  => 'customer',
+                        'party_id'    => $customerId,
+                        'description' => "Sales discount allowed on credit invoice #{$invoiceNumber}"
+                    ];
+                }
+                $glLines[] = [
+                    'account_id'  => 4010, // Sales Revenue
+                    'debit'       => 0,
+                    'credit'      => $grossTotal,
+                    'party_type'  => null,
+                    'party_id'    => null,
+                    'description' => "Gross sales invoice #{$invoiceNumber}"
+                ];
+
                 post_journal_entry([
                     'entry_date'     => $invoiceDate,
                     'reference_type' => 'invoice',
@@ -271,21 +284,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ], $glLines);
 
             } else {
-                // Spot payment sale: Debit Chosen Liquid Account (Cash, Bank, Wallet), Credit Sales Revenue (4010)
+                // Spot payment sale: Debit Chosen Liquid Account (Cash, Bank, Wallet), Debit Sales Discounts Allowed (4020), Credit Sales Revenue (4010)
                 $glLines = [
                     [
                         'account_id'  => $depositAccountId,
                         'debit'       => $netTotal,
                         'credit'      => 0,
                         'description' => "Spot payment received for invoice #{$invoiceNumber}"
-                    ],
-                    [
-                        'account_id'  => 4010, // Sales Revenue
-                        'debit'       => 0,
-                        'credit'      => $netTotal,
-                        'description' => "Direct spot sale #{$invoiceNumber}"
                     ]
                 ];
+                if ($discountTotal > 0) {
+                    $glLines[] = [
+                        'account_id'  => 4020, // Sales Discounts Allowed
+                        'debit'       => $discountTotal,
+                        'credit'      => 0,
+                        'description' => "Sales discount allowed on spot invoice #{$invoiceNumber}"
+                    ];
+                }
+                $glLines[] = [
+                    'account_id'  => 4010, // Sales Revenue
+                    'debit'       => 0,
+                    'credit'      => $grossTotal,
+                    'description' => "Gross sales invoice #{$invoiceNumber}"
+                ];
+
                 post_journal_entry([
                     'entry_date'     => $invoiceDate,
                     'reference_type' => 'sales_invoice',
@@ -562,6 +584,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                      data-code="<?= htmlspecialchars($p['product_code']) ?>"
                                      data-cat="<?= $p['category_id'] ?>"
                                      data-supplier-id="<?= (int)($p['supplier_id'] ?? 0) ?>"
+                                     data-search="<?= htmlspecialchars(strtolower($p['product_name'] . ' ' . $p['product_code'] . ' ' . ($p['barcode'] ?? '') . ' ' . ($p['packing_description'] ?? '') . ' ' . ($p['brand_name'] ?? '') . ' ' . ($p['category_name'] ?? ''))) ?>"
                                      data-rate="<?= (float)$p['carton_rate'] ?>"
                                      data-carton-rate="<?= (float)$p['carton_rate'] ?>"
                                      data-piece-rate="<?= (float)$p['piece_rate'] ?>"
@@ -778,6 +801,12 @@ document.addEventListener('DOMContentLoaded', function () {
 
     // Real-time Product Search Filter
     productSearch.addEventListener('input', function () {
+        if (this.value.trim().length > 0) {
+            // When user types a search query, reset active category pills to 'All Products' so all matching items show
+            document.querySelectorAll('.pos-category-pill').forEach(b => b.classList.remove('active'));
+            const allPill = document.querySelector('.pos-category-pill[data-cat=""]');
+            if (allPill) allPill.classList.add('active');
+        }
         filterProductCards();
     });
 
@@ -798,21 +827,26 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 
     function filterProductCards() {
-        const query = productSearch.value.trim().toLowerCase();
+        const query = (productSearch.value || '').trim();
         const activeCatEl = document.querySelector('.pos-category-pill.active');
         const activeCat = activeCatEl ? activeCatEl.getAttribute('data-cat') : '';
         const companyFilter = document.getElementById('companyFilter');
         const activeSup = companyFilter ? companyFilter.value : '';
 
         document.querySelectorAll('.pos-product-card').forEach(card => {
-            const name = card.getAttribute('data-name').toLowerCase();
-            const code = card.getAttribute('data-code').toLowerCase();
-            const cat  = card.getAttribute('data-cat');
-            const sup  = card.getAttribute('data-supplier-id');
+            const searchTarget = (card.getAttribute('data-search') || 
+                (card.getAttribute('data-name') || '') + ' ' + 
+                (card.getAttribute('data-code') || '')).toLowerCase();
 
-            const matchQuery = !query || name.includes(query) || code.includes(query);
-            const matchCat   = !activeCat || cat === activeCat;
-            const matchSup   = !activeSup || sup === activeSup;
+            const matchQuery = typeof window.dmsMatchSearchTokens === 'function' 
+                ? window.dmsMatchSearchTokens(searchTarget, query)
+                : (!query || searchTarget.includes(query.toLowerCase()));
+
+            const cat = card.getAttribute('data-cat');
+            const sup = card.getAttribute('data-supplier-id');
+
+            const matchCat = !activeCat || cat === activeCat;
+            const matchSup = !activeSup || sup === activeSup;
 
             if (matchQuery && matchCat && matchSup) {
                 card.classList.remove('d-none');
@@ -1137,60 +1171,47 @@ function addProductToInvoice(productId) {
     }
 }
 
-function onInvoiceUnitChange(productId) {
+function onInvoiceUnitChange(productId, unit) {
     const item = invoiceItems[productId];
     if (!item) return;
 
     const unitSel = document.getElementById('inv_unit_' + productId);
-    const unit = unitSel ? unitSel.value : 'ctn';
+    unit = unit || (unitSel ? unitSel.value : 'ctn');
     item.unit = unit;
 
     const packsPerCtn = item.packs_per_ctn > 0 ? item.packs_per_ctn : 1;
     const pcsPerPack  = item.pcs_per_pack > 0 ? item.pcs_per_pack : 1;
     const pcsPerCtn   = item.pcs_per_ctn > 0 ? item.pcs_per_ctn : (packsPerCtn * pcsPerPack);
 
+    // Determine the existing quantity to shift across unit inputs
+    let shiftQty = 0;
+    if (item.carton_qty > 0 && item.pack_qty === 0 && item.pcs_qty === 0) {
+        shiftQty = item.carton_qty;
+    } else if (item.carton_qty === 0 && item.pack_qty > 0 && item.pcs_qty === 0) {
+        shiftQty = item.pack_qty;
+    } else if (item.carton_qty === 0 && item.pack_qty === 0 && item.pcs_qty > 0) {
+        shiftQty = item.pcs_qty;
+    } else if (item.carton_qty > 0 || item.pack_qty > 0 || item.pcs_qty > 0) {
+        shiftQty = item.carton_qty > 0 ? item.carton_qty : (item.pack_qty > 0 ? item.pack_qty : item.pcs_qty);
+    } else {
+        shiftQty = 1;
+    }
+
     if (unit === 'pcs') {
         item.rate = item.piece_rate || (pcsPerCtn > 0 ? item.carton_rate / pcsPerCtn : item.carton_rate);
-        if ((item.carton_qty === 1 && item.pack_qty === 0 && item.pcs_qty === 0) ||
-            (item.carton_qty === 0 && item.pack_qty === 1 && item.pcs_qty === 0)) {
-            item.carton_qty = 0;
-            item.pack_qty = 0;
-            item.pcs_qty = 1;
-            const inputCarton = document.getElementById('inv_carton_' + productId);
-            const inputPack = document.getElementById('inv_pack_' + productId);
-            const inputPcs = document.getElementById('inv_pcs_' + productId);
-            if (inputCarton) inputCarton.value = 0;
-            if (inputPack) inputPack.value = 0;
-            if (inputPcs) inputPcs.value = 1;
-        }
+        item.carton_qty = 0;
+        item.pack_qty = 0;
+        item.pcs_qty = shiftQty;
     } else if (unit === 'pack') {
         item.rate = item.pack_rate || (packsPerCtn > 0 ? item.carton_rate / packsPerCtn : item.carton_rate);
-        if ((item.carton_qty === 1 && item.pack_qty === 0 && item.pcs_qty === 0) ||
-            (item.carton_qty === 0 && item.pack_qty === 0 && item.pcs_qty === 1)) {
-            item.carton_qty = 0;
-            item.pack_qty = 1;
-            item.pcs_qty = 0;
-            const inputCarton = document.getElementById('inv_carton_' + productId);
-            const inputPack = document.getElementById('inv_pack_' + productId);
-            const inputPcs = document.getElementById('inv_pcs_' + productId);
-            if (inputCarton) inputCarton.value = 0;
-            if (inputPack) inputPack.value = 1;
-            if (inputPcs) inputPcs.value = 0;
-        }
+        item.carton_qty = 0;
+        item.pack_qty = shiftQty;
+        item.pcs_qty = 0;
     } else {
         item.rate = item.carton_rate;
-        if ((item.carton_qty === 0 && item.pack_qty === 1 && item.pcs_qty === 0) ||
-            (item.carton_qty === 0 && item.pack_qty === 0 && item.pcs_qty === 1)) {
-            item.carton_qty = 1;
-            item.pack_qty = 0;
-            item.pcs_qty = 0;
-            const inputCarton = document.getElementById('inv_carton_' + productId);
-            const inputPack = document.getElementById('inv_pack_' + productId);
-            const inputPcs = document.getElementById('inv_pcs_' + productId);
-            if (inputCarton) inputCarton.value = 1;
-            if (inputPack) inputPack.value = 0;
-            if (inputPcs) inputPcs.value = 0;
-        }
+        item.carton_qty = shiftQty;
+        item.pack_qty = 0;
+        item.pcs_qty = 0;
     }
 
     const inputRate = document.getElementById('inv_rate_' + productId);
@@ -1200,6 +1221,7 @@ function onInvoiceUnitChange(productId) {
     if (lblRateUnit) lblRateUnit.innerText = '/ ' + (unit === 'pcs' ? 'Piece' : (unit === 'pack' ? 'Pack' : 'Carton'));
 
     updateInvoiceRow(productId);
+    updateCardBadge(productId);
     recalculateInvoiceSummary();
 }
 
@@ -1225,7 +1247,7 @@ function renderNewInvoiceRow(productId) {
             <small class="text-muted">Pack: ${ratioText} &bull; ${item.product_code}</small>
         </td>
         <td class="text-center">
-            <select name="items[${idx}][unit]" id="inv_unit_${productId}" class="form-select form-select-sm text-center py-0 px-1" onchange="onInvoiceUnitChange(${productId})">
+            <select name="items[${idx}][unit]" id="inv_unit_${productId}" class="form-select form-select-sm text-center py-0 px-1" onchange="onInvoiceUnitChange(${productId}, this.value)">
                 <option value="ctn" ${item.unit === 'ctn' ? 'selected' : ''}>Ctn</option>
                 <option value="pack" ${item.unit === 'pack' ? 'selected' : ''}>Pack</option>
                 <option value="pcs" ${item.unit === 'pcs' ? 'selected' : ''}>Pcs</option>

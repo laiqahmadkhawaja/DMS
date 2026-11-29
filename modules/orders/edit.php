@@ -466,6 +466,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                      data-code="<?= htmlspecialchars($p['product_code']) ?>"
                                      data-cat="<?= $p['category_id'] ?>"
                                      data-supplier-id="<?= (int)($p['supplier_id'] ?? 0) ?>"
+                                     data-search="<?= htmlspecialchars(strtolower($p['product_name'] . ' ' . $p['product_code'] . ' ' . ($p['barcode'] ?? '') . ' ' . ($p['packing_description'] ?? '') . ' ' . ($p['brand_name'] ?? '') . ' ' . ($p['category_name'] ?? ''))) ?>"
                                      data-rate="<?= (float)$p['carton_rate'] ?>"
                                      data-carton-rate="<?= (float)$p['carton_rate'] ?>"
                                      data-piece-rate="<?= (float)$p['piece_rate'] ?>"
@@ -688,6 +689,11 @@ document.addEventListener('DOMContentLoaded', function () {
 
     // Real-time Product Search Filter
     productSearch.addEventListener('input', function () {
+        if (this.value.trim().length > 0) {
+            document.querySelectorAll('.pos-category-pill').forEach(b => b.classList.remove('active'));
+            const allPill = document.querySelector('.pos-category-pill[data-cat=""]');
+            if (allPill) allPill.classList.add('active');
+        }
         filterProductCards();
     });
 
@@ -966,7 +972,7 @@ function highlightCard(index) {
 
 function filterProductCards() {
     const productSearch = document.getElementById('productSearch');
-    const query = productSearch ? productSearch.value.trim().toLowerCase() : '';
+    const query = productSearch ? productSearch.value.trim() : '';
     const activeCatEl = document.querySelector('.pos-category-pill.active');
     const activeCat = activeCatEl ? activeCatEl.getAttribute('data-cat') : '';
     const companyFilter = document.getElementById('companyFilter');
@@ -974,12 +980,17 @@ function filterProductCards() {
 
     let visibleCount = 0;
     document.querySelectorAll('.pos-product-card').forEach(card => {
-        const name = (card.getAttribute('data-name') || '').toLowerCase();
-        const code = (card.getAttribute('data-code') || '').toLowerCase();
+        const searchTarget = (card.getAttribute('data-search') || 
+            (card.getAttribute('data-name') || '') + ' ' + 
+            (card.getAttribute('data-code') || '')).toLowerCase();
+
+        const matchQuery = typeof window.dmsMatchSearchTokens === 'function'
+            ? window.dmsMatchSearchTokens(searchTarget, query)
+            : (!query || searchTarget.includes(query.toLowerCase()));
+
         const cat  = card.getAttribute('data-cat');
         const sup  = card.getAttribute('data-supplier-id');
 
-        const matchQuery = !query || name.includes(query) || code.includes(query);
         const matchCat   = !activeCat || cat === activeCat;
         const matchSup   = !activeSup || sup === activeSup;
 
@@ -1400,48 +1411,35 @@ function onCartUnitChange(productId, unit) {
     const pcsPerPack  = item.pcs_per_pack > 0 ? item.pcs_per_pack : 1;
     const pcsPerCtn   = item.pcs_per_ctn > 0 ? item.pcs_per_ctn : (packsPerCtn * pcsPerPack);
 
+    // Determine the existing quantity to shift across unit inputs
+    let shiftQty = 0;
+    if (item.carton_qty > 0 && item.pack_qty === 0 && item.pcs_qty === 0) {
+        shiftQty = item.carton_qty;
+    } else if (item.carton_qty === 0 && item.pack_qty > 0 && item.pcs_qty === 0) {
+        shiftQty = item.pack_qty;
+    } else if (item.carton_qty === 0 && item.pack_qty === 0 && item.pcs_qty > 0) {
+        shiftQty = item.pcs_qty;
+    } else if (item.carton_qty > 0 || item.pack_qty > 0 || item.pcs_qty > 0) {
+        shiftQty = item.carton_qty > 0 ? item.carton_qty : (item.pack_qty > 0 ? item.pack_qty : item.pcs_qty);
+    } else {
+        shiftQty = 1;
+    }
+
     if (unit === 'pcs') {
         item.rate = item.piece_rate || (pcsPerCtn > 0 ? item.carton_rate / pcsPerCtn : item.carton_rate);
-        if ((item.carton_qty === 1 && item.pack_qty === 0 && item.pcs_qty === 0) ||
-            (item.carton_qty === 0 && item.pack_qty === 1 && item.pcs_qty === 0)) {
-            item.carton_qty = 0;
-            item.pack_qty = 0;
-            item.pcs_qty = 1;
-            const inputCtn = document.getElementById('input_carton_' + productId);
-            const inputPack = document.getElementById('input_pack_' + productId);
-            const inputPcs = document.getElementById('input_pcs_' + productId);
-            if (inputCtn) inputCtn.value = 0;
-            if (inputPack) inputPack.value = 0;
-            if (inputPcs) inputPcs.value = 1;
-        }
+        item.carton_qty = 0;
+        item.pack_qty = 0;
+        item.pcs_qty = shiftQty;
     } else if (unit === 'pack') {
         item.rate = item.pack_rate || (packsPerCtn > 0 ? item.carton_rate / packsPerCtn : item.carton_rate);
-        if ((item.carton_qty === 1 && item.pack_qty === 0 && item.pcs_qty === 0) ||
-            (item.carton_qty === 0 && item.pack_qty === 0 && item.pcs_qty === 1)) {
-            item.carton_qty = 0;
-            item.pack_qty = 1;
-            item.pcs_qty = 0;
-            const inputCtn = document.getElementById('input_carton_' + productId);
-            const inputPack = document.getElementById('input_pack_' + productId);
-            const inputPcs = document.getElementById('input_pcs_' + productId);
-            if (inputCtn) inputCtn.value = 0;
-            if (inputPack) inputPack.value = 1;
-            if (inputPcs) inputPcs.value = 0;
-        }
+        item.carton_qty = 0;
+        item.pack_qty = shiftQty;
+        item.pcs_qty = 0;
     } else {
         item.rate = item.carton_rate;
-        if ((item.carton_qty === 0 && item.pack_qty === 1 && item.pcs_qty === 0) ||
-            (item.carton_qty === 0 && item.pack_qty === 0 && item.pcs_qty === 1)) {
-            item.carton_qty = 1;
-            item.pack_qty = 0;
-            item.pcs_qty = 0;
-            const inputCtn = document.getElementById('input_carton_' + productId);
-            const inputPack = document.getElementById('input_pack_' + productId);
-            const inputPcs = document.getElementById('input_pcs_' + productId);
-            if (inputCtn) inputCtn.value = 1;
-            if (inputPack) inputPack.value = 0;
-            if (inputPcs) inputPcs.value = 0;
-        }
+        item.carton_qty = shiftQty;
+        item.pack_qty = 0;
+        item.pcs_qty = 0;
     }
 
     const inputRate = document.getElementById('input_rate_' + productId);
@@ -1451,6 +1449,7 @@ function onCartUnitChange(productId, unit) {
     if (lblRateUnit) lblRateUnit.innerText = '/ ' + (unit === 'pcs' ? 'Piece' : (unit === 'pack' ? 'Pack' : 'Carton'));
 
     updateCartRow(productId);
+    updateCardBadge(productId);
     recalculateCartSummary();
 }
 

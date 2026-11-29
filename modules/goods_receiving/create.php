@@ -15,7 +15,7 @@ require_login();
 require_permission('purchases_receive');
 
 $pageTitle = 'Receive Goods (GRN)';
-$activeMenu = 'purchases';
+$activeMenu = 'goods_receiving';
 $breadcrumbs = [
     ['label' => 'Dashboard', 'url' => APP_URL . '/dashboard.php'],
     ['label' => 'Goods Receiving', 'url' => 'index.php'],

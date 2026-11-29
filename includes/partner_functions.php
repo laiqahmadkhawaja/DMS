@@ -722,30 +722,53 @@ function get_partner_statement(int $partnerId, string $fromDate, string $toDate)
  */
 function get_partner_sales_profit_summary(int $partnerId, string $fromDate, string $toDate): array {
     $partner = get_partner_by_id($partnerId);
-    if (!$partner || empty($partner['supplier_id'])) {
-        return [
-            'gross_sales'        => 0.0,
-            'return_amount'      => 0.0,
-            'net_sales'          => 0.0,
-            'cogs'               => 0.0,
-            'gross_profit'       => 0.0,
-            'profit_margin'      => 0.0,
-            'market_receivables' => 0.0,
-            'cartons_sold'       => 0.0,
-            'pieces_sold'        => 0.0
-        ];
+    if ($partner && !empty($partner['supplier_id'])) {
+        $supId = (int)$partner['supplier_id'];
+    } else {
+        // Fallback: check if $partnerId is directly a valid supplier_id
+        $supCheck = db_fetch_one("SELECT id, supplier_name, company_name FROM suppliers WHERE id = ?", [$partnerId]);
+        if ($supCheck) {
+            $supId = (int)$supCheck['id'];
+            $partner = [
+                'id' => 0,
+                'partner_name' => $supCheck['supplier_name'],
+                'supplier_id' => $supId,
+                'supplier_name' => $supCheck['supplier_name'],
+                'supplier_company' => $supCheck['company_name']
+            ];
+        } else {
+            return [
+                'partner'            => null,
+                'supplier_id'        => 0,
+                'gross_sales'        => 0.0,
+                'discount_amount'    => 0.0,
+                'return_amount'      => 0.0,
+                'net_sales'          => 0.0,
+                'cogs'               => 0.0,
+                'gross_profit'       => 0.0,
+                'profit_margin'      => 0.0,
+                'market_receivables' => 0.0,
+                'cartons_sold'       => 0.0,
+                'pieces_sold'        => 0.0
+            ];
+        }
     }
 
-    $supId = (int)$partner['supplier_id'];
-
-    // 1. Sales
+    // 1. Sales & Discounts (Item-level discounts + Proportional extra discount on bill)
     $sales = db_fetch_one("
         SELECT 
             COALESCE(SUM(sii.carton_qty), 0) as cartons_sold,
             COALESCE(SUM(sii.pack_qty), 0) as packs_sold,
             COALESCE(SUM(sii.pcs_qty), 0) as pcs_sold,
             COALESCE(SUM(sii.line_total), 0) as gross_amount,
-            COALESCE(SUM(sii.discount_amount), 0) as discount_amount,
+            COALESCE(SUM(sii.discount_amount), 0) as item_discount,
+            COALESCE(SUM(
+                CASE 
+                    WHEN si.gross_amount > 0 
+                    THEN (sii.line_total / si.gross_amount) * LEAST(si.gross_amount, si.extra_discount_amount)
+                    ELSE 0 
+                END
+            ), 0) as extra_discount_share,
             COALESCE(SUM(
                 CASE 
                     WHEN si.gross_amount > 0 AND si.credit_amount > 0 
@@ -761,7 +784,7 @@ function get_partner_sales_profit_summary(int $partnerId, string $fromDate, stri
           AND si.status != 'cancelled'
     ", [$supId, $fromDate, $toDate]) ?: [];
 
-    // 2. Returns
+    // 2. Returns (From formal sales returns + route settlement invoice returns)
     $returns = db_fetch_one("
         SELECT COALESCE(SUM(sri.amount), 0) as return_amount
         FROM sales_return_items sri
@@ -770,6 +793,23 @@ function get_partner_sales_profit_summary(int $partnerId, string $fromDate, stri
         WHERE p.supplier_id = ? 
           AND sr.return_date >= ? AND sr.return_date <= ? 
           AND sr.status != 'rejected'
+    ", [$supId, $fromDate, $toDate]) ?: [];
+
+    $invReturns = db_fetch_one("
+        SELECT COALESCE(SUM(
+            CASE 
+                WHEN si.gross_amount > 0 
+                THEN (sii.line_total / si.gross_amount) * si.return_amount 
+                ELSE 0 
+            END
+        ), 0) as inv_return_amount
+        FROM sales_invoice_items sii
+        JOIN sales_invoices si ON sii.invoice_id = si.id
+        JOIN products p ON sii.product_id = p.id
+        WHERE p.supplier_id = ? 
+          AND si.invoice_date >= ? AND si.invoice_date <= ? 
+          AND si.status != 'cancelled'
+          AND si.return_amount > 0
     ", [$supId, $fromDate, $toDate]) ?: [];
 
     // 3. Cost of Goods Sold (COGS)
@@ -793,23 +833,27 @@ function get_partner_sales_profit_summary(int $partnerId, string $fromDate, stri
           AND si.status != 'cancelled'
     ", [$supId, $fromDate, $toDate]) ?: [];
 
-    $grossSales = (float)($sales['gross_amount'] ?? 0);
-    $retAmount  = (float)($returns['return_amount'] ?? 0);
-    $netSales   = max(0, $grossSales - $retAmount);
-    $cogs       = (float)($cogsRow['total_cogs'] ?? 0);
-    $grossProfit = $netSales - $cogs;
-    $margin     = $netSales > 0 ? ($grossProfit / $netSales) * 100 : 0.0;
+    $grossSales     = round((float)($sales['gross_amount'] ?? 0), 2);
+    $itemDisc       = (float)($sales['item_discount'] ?? 0);
+    $extraDisc      = (float)($sales['extra_discount_share'] ?? 0);
+    $discountAmount = round($itemDisc + $extraDisc, 2);
+    $retAmount      = round((float)($returns['return_amount'] ?? 0) + (float)($invReturns['inv_return_amount'] ?? 0), 2);
+    $netSales       = max(0.0, round($grossSales - $discountAmount - $retAmount, 2));
+    $cogs           = round((float)($cogsRow['total_cogs'] ?? 0), 2);
+    $grossProfit    = round($netSales - $cogs, 2);
+    $margin         = $netSales > 0 ? round(($grossProfit / $netSales) * 100, 2) : 0.0;
 
     return [
         'partner'            => $partner,
         'supplier_id'        => $supId,
         'gross_sales'        => $grossSales,
+        'discount_amount'    => $discountAmount,
         'return_amount'      => $retAmount,
         'net_sales'          => $netSales,
         'cogs'               => $cogs,
         'gross_profit'       => $grossProfit,
-        'profit_margin'      => round($margin, 2),
-        'market_receivables' => (float)($sales['market_receivables'] ?? 0),
+        'profit_margin'      => $margin,
+        'market_receivables' => round((float)($sales['market_receivables'] ?? 0), 2),
         'cartons_sold'       => (float)($sales['cartons_sold'] ?? 0),
         'pieces_sold'        => (float)($sales['pcs_sold'] ?? 0)
     ];

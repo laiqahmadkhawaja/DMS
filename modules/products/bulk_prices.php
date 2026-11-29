@@ -315,10 +315,20 @@ $where = ["p.is_deleted = 0", "p.is_active = 1"];
 $params = [];
 
 if ($search !== '') {
-    $where[] = "(p.product_name LIKE ? OR p.product_code LIKE ? OR p.barcode LIKE ?)";
-    $params[] = "%{$search}%";
-    $params[] = "%{$search}%";
-    $params[] = "%{$search}%";
+    $rawTokens = preg_split('/\s+/', trim($search));
+    $tokens = array_filter(array_unique($rawTokens));
+    foreach ($tokens as $token) {
+        $cleanToken = trim($token, "()[]{}.,-_#");
+        if ($cleanToken === '') {
+            $cleanToken = $token;
+        }
+        $where[] = "(p.product_name LIKE ? OR p.product_code LIKE ? OR p.barcode LIKE ? OR p.packing_description LIKE ?)";
+        $like = "%{$cleanToken}%";
+        $params[] = $like;
+        $params[] = $like;
+        $params[] = $like;
+        $params[] = $like;
+    }
 }
 
 if ($categoryFilter > 0) {

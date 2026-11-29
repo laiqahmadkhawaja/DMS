@@ -38,10 +38,21 @@ if ($po['status'] === 'cancelled') {
     redirect(APP_URL . '/modules/purchases/view.php?id=' . $id);
 }
 
-// Check related Goods Receipts (GRNs)
-$grnCount = (int)db_fetch_val("SELECT COUNT(*) FROM goods_receipts WHERE purchase_order_id = ?", [$id]);
-if ($po['status'] === 'received' && $grnCount > 0) {
-    set_flash('warning', 'Purchase order <strong>' . htmlspecialchars($po['purchase_number']) . '</strong> has already been received at the warehouse (GRN posted). Modifying received orders is locked to preserve inventory and supplier ledger integrity.');
+// Check if any Goods Receipts (GRNs) have been posted or stock received
+$postedGrnCount = (int)db_fetch_val("
+    SELECT COUNT(*) 
+    FROM goods_receipts 
+    WHERE purchase_order_id = ? AND status = 'posted'
+", [$id]);
+
+$totalReceivedQty = (float)db_fetch_val("
+    SELECT COALESCE(SUM(received_quantity), 0) 
+    FROM purchase_order_items 
+    WHERE purchase_order_id = ?
+", [$id]);
+
+if ($postedGrnCount > 0 || $totalReceivedQty > 0 || in_array($po['status'], ['partially_received', 'received'], true)) {
+    set_flash('warning', 'Purchase order <strong>' . htmlspecialchars($po['purchase_number']) . '</strong> cannot be edited because a Goods Received Note (GRN) has already been posted against it.');
     redirect(APP_URL . '/modules/purchases/view.php?id=' . $id);
 }
 
@@ -488,6 +499,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                      data-code="<?= htmlspecialchars($p['product_code']) ?>"
                                      data-cat="<?= $p['category_id'] ?>"
                                      data-supplier-id="<?= (int)($p['supplier_id'] ?? 0) ?>"
+                                     data-search="<?= htmlspecialchars(strtolower($p['product_name'] . ' ' . $p['product_code'] . ' ' . ($p['barcode'] ?? '') . ' ' . ($p['packing_description'] ?? '') . ' ' . ($p['brand_name'] ?? '') . ' ' . ($p['category_name'] ?? ''))) ?>"
                                      data-rate="<?= $purchaseCartonRate ?>"
                                      data-carton-rate="<?= $purchaseCartonRate ?>"
                                      data-piece-rate="<?= $purchasePieceRate ?>"
@@ -702,6 +714,11 @@ document.addEventListener('DOMContentLoaded', function () {
 
     // Real-time Product Search Filter
     productSearch.addEventListener('input', function () {
+        if (this.value.trim().length > 0) {
+            document.querySelectorAll('.pos-category-pill').forEach(b => b.classList.remove('active'));
+            const allPill = document.querySelector('.pos-category-pill[data-cat=""]');
+            if (allPill) allPill.classList.add('active');
+        }
         filterProductCards();
     });
 
@@ -896,7 +913,7 @@ function highlightCard(index) {
 
 function filterProductCards() {
     const productSearch = document.getElementById('productSearch');
-    const query = productSearch ? productSearch.value.trim().toLowerCase() : '';
+    const query = productSearch ? productSearch.value.trim() : '';
     const activeCatEl = document.querySelector('.pos-category-pill.active');
     const activeCat = activeCatEl ? activeCatEl.getAttribute('data-cat') : '';
     const catalogSupplierFilter = document.getElementById('catalogSupplierFilter');
@@ -905,12 +922,17 @@ function filterProductCards() {
 
     let visibleCount = 0;
     document.querySelectorAll('.pos-product-card').forEach(card => {
-        const name = (card.getAttribute('data-name') || '').toLowerCase();
-        const code = (card.getAttribute('data-code') || '').toLowerCase();
+        const searchTarget = (card.getAttribute('data-search') || 
+            (card.getAttribute('data-name') || '') + ' ' + 
+            (card.getAttribute('data-code') || '')).toLowerCase();
+
+        const matchQuery = typeof window.dmsMatchSearchTokens === 'function'
+            ? window.dmsMatchSearchTokens(searchTarget, query)
+            : (!query || searchTarget.includes(query.toLowerCase()));
+
         const cat  = card.getAttribute('data-cat');
         const sup  = card.getAttribute('data-supplier-id');
 
-        const matchQuery = !query || name.includes(query) || code.includes(query);
         const matchCat   = !activeCat || cat === activeCat;
         const matchSup   = !selectedSupplier || sup === selectedSupplier;
 
@@ -1147,60 +1169,47 @@ function addProductToCart(productId) {
     }
 }
 
-function onPurchaseUnitChange(productId) {
+function onPurchaseUnitChange(productId, unit) {
     const item = cartItems[productId];
     if (!item) return;
 
     const unitSel = document.getElementById('input_unit_' + productId);
-    const unit = unitSel ? unitSel.value : 'ctn';
+    unit = unit || (unitSel ? unitSel.value : 'ctn');
     item.unit = unit;
 
     const packsPerCtn = item.packs_per_ctn > 0 ? item.packs_per_ctn : 1;
     const pcsPerPack  = item.pcs_per_pack > 0 ? item.pcs_per_pack : 1;
     const pcsPerCtn   = item.pcs_per_ctn > 0 ? item.pcs_per_ctn : (packsPerCtn * pcsPerPack);
 
+    // Determine the existing quantity to shift across unit inputs
+    let shiftQty = 0;
+    if (item.carton_qty > 0 && item.pack_qty === 0 && item.pcs_qty === 0) {
+        shiftQty = item.carton_qty;
+    } else if (item.carton_qty === 0 && item.pack_qty > 0 && item.pcs_qty === 0) {
+        shiftQty = item.pack_qty;
+    } else if (item.carton_qty === 0 && item.pack_qty === 0 && item.pcs_qty > 0) {
+        shiftQty = item.pcs_qty;
+    } else if (item.carton_qty > 0 || item.pack_qty > 0 || item.pcs_qty > 0) {
+        shiftQty = item.carton_qty > 0 ? item.carton_qty : (item.pack_qty > 0 ? item.pack_qty : item.pcs_qty);
+    } else {
+        shiftQty = 1;
+    }
+
     if (unit === 'pcs') {
         item.rate = item.piece_rate || (pcsPerCtn > 0 ? item.carton_rate / pcsPerCtn : item.carton_rate);
-        if ((item.carton_qty === 1 && item.pack_qty === 0 && item.pcs_qty === 0) ||
-            (item.carton_qty === 0 && item.pack_qty === 1 && item.pcs_qty === 0)) {
-            item.carton_qty = 0;
-            item.pack_qty = 0;
-            item.pcs_qty = 1;
-            const inputCarton = document.getElementById('input_carton_' + productId);
-            const inputPack = document.getElementById('input_pack_' + productId);
-            const inputPcs = document.getElementById('input_pcs_' + productId);
-            if (inputCarton) inputCarton.value = 0;
-            if (inputPack) inputPack.value = 0;
-            if (inputPcs) inputPcs.value = 1;
-        }
+        item.carton_qty = 0;
+        item.pack_qty = 0;
+        item.pcs_qty = shiftQty;
     } else if (unit === 'pack') {
         item.rate = item.pack_rate || (packsPerCtn > 0 ? item.carton_rate / packsPerCtn : item.carton_rate);
-        if ((item.carton_qty === 1 && item.pack_qty === 0 && item.pcs_qty === 0) ||
-            (item.carton_qty === 0 && item.pack_qty === 0 && item.pcs_qty === 1)) {
-            item.carton_qty = 0;
-            item.pack_qty = 1;
-            item.pcs_qty = 0;
-            const inputCarton = document.getElementById('input_carton_' + productId);
-            const inputPack = document.getElementById('input_pack_' + productId);
-            const inputPcs = document.getElementById('input_pcs_' + productId);
-            if (inputCarton) inputCarton.value = 0;
-            if (inputPack) inputPack.value = 1;
-            if (inputPcs) inputPcs.value = 0;
-        }
+        item.carton_qty = 0;
+        item.pack_qty = shiftQty;
+        item.pcs_qty = 0;
     } else {
         item.rate = item.carton_rate;
-        if ((item.carton_qty === 0 && item.pack_qty === 1 && item.pcs_qty === 0) ||
-            (item.carton_qty === 0 && item.pack_qty === 0 && item.pcs_qty === 1)) {
-            item.carton_qty = 1;
-            item.pack_qty = 0;
-            item.pcs_qty = 0;
-            const inputCarton = document.getElementById('input_carton_' + productId);
-            const inputPack = document.getElementById('input_pack_' + productId);
-            const inputPcs = document.getElementById('input_pcs_' + productId);
-            if (inputCarton) inputCarton.value = 1;
-            if (inputPack) inputPack.value = 0;
-            if (inputPcs) inputPcs.value = 0;
-        }
+        item.carton_qty = shiftQty;
+        item.pack_qty = 0;
+        item.pcs_qty = 0;
     }
 
     const inputRate = document.getElementById('input_rate_' + productId);
@@ -1210,6 +1219,7 @@ function onPurchaseUnitChange(productId) {
     if (lblRateUnit) lblRateUnit.innerText = '/ ' + (unit === 'pcs' ? 'Piece' : (unit === 'pack' ? 'Pack' : 'Carton'));
 
     updateCartRow(productId);
+    updateCardBadge(productId);
     recalculateCartSummary();
 }
 
@@ -1239,7 +1249,7 @@ function renderNewCartRow(productId) {
             <small class="text-muted">Pack: ${ratioText} &bull; ${item.product_code}</small>
         </td>
         <td class="text-center">
-            <select name="item_unit[]" id="input_unit_${productId}" class="form-select form-select-sm text-center py-0 px-1" onchange="onPurchaseUnitChange(${productId})">
+            <select name="item_unit[]" id="input_unit_${productId}" class="form-select form-select-sm text-center py-0 px-1" onchange="onPurchaseUnitChange(${productId}, this.value)">
                 <option value="ctn" ${item.unit === 'ctn' ? 'selected' : ''}>Ctn</option>
                 <option value="pack" ${item.unit === 'pack' ? 'selected' : ''}>Pack</option>
                 <option value="pcs" ${item.unit === 'pcs' ? 'selected' : ''}>Pcs</option>

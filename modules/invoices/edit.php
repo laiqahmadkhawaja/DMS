@@ -256,6 +256,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $subtotalDiscountPercent, $netTotal, $remarks, $id
             ]);
 
+            // Synchronize General Ledger journal entry if posted
+            $allowedDiscount = min($grossTotal, round($itemDiscount + $extraDiscount, 2));
+            $je = db_fetch_one("SELECT id FROM journal_entries WHERE reference_type IN ('invoice', 'sales_invoice') AND reference_id = ? LIMIT 1", [$id]);
+            if ($je) {
+                $jeId = (int)$je['id'];
+
+                // Update 4010 line
+                db()->prepare("UPDATE journal_entry_lines SET credit = ?, debit = 0.00 WHERE journal_entry_id = ? AND account_id = 4010")
+                    ->execute([$grossTotal, $jeId]);
+
+                // Update 1020 / Cash line
+                db()->prepare("UPDATE journal_entry_lines SET debit = ?, credit = 0.00 WHERE journal_entry_id = ? AND account_id != 4010 AND account_id != 4020")
+                    ->execute([$netTotal, $jeId]);
+
+                // Update, insert, or delete 4020 line
+                $line4020 = db_fetch_one("SELECT id FROM journal_entry_lines WHERE journal_entry_id = ? AND account_id = 4020 LIMIT 1", [$jeId]);
+                if ($allowedDiscount > 0) {
+                    if ($line4020) {
+                        db()->prepare("UPDATE journal_entry_lines SET debit = ?, credit = 0.00 WHERE id = ?")
+                            ->execute([$allowedDiscount, $line4020['id']]);
+                    } else {
+                        db()->prepare("INSERT INTO journal_entry_lines (journal_entry_id, account_id, debit, credit, description, created_at) VALUES (?, 4020, ?, 0.00, ?, NOW())")
+                            ->execute([$jeId, $allowedDiscount, "Sales discount allowed on invoice #{$invoice['invoice_number']}"]);
+                    }
+                } else {
+                    if ($line4020) {
+                        db()->prepare("DELETE FROM journal_entry_lines WHERE id = ?")->execute([$line4020['id']]);
+                    }
+                }
+
+                db()->prepare("UPDATE journal_entries SET total_debit = ?, total_credit = ? WHERE id = ?")
+                    ->execute([$grossTotal, $grossTotal, $jeId]);
+            }
+
             db()->commit();
 
             if (function_exists('audit_log')) {
@@ -389,6 +423,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                      data-code="<?= htmlspecialchars($p['product_code']) ?>"
                                      data-cat="<?= $p['category_id'] ?>"
                                      data-supplier-id="<?= (int)($p['supplier_id'] ?? 0) ?>"
+                                     data-search="<?= htmlspecialchars(strtolower($p['product_name'] . ' ' . $p['product_code'] . ' ' . ($p['barcode'] ?? '') . ' ' . ($p['packing_description'] ?? '') . ' ' . ($p['brand_name'] ?? '') . ' ' . ($p['category_name'] ?? ''))) ?>"
                                      data-rate="<?= (float)$p['carton_rate'] ?>"
                                      data-carton-rate="<?= (float)$p['carton_rate'] ?>"
                                      data-piece-rate="<?= (float)$p['piece_rate'] ?>"
@@ -946,12 +981,35 @@ function onCartUnitChange(productId, unit) {
     const pcsPerPack  = item.pcs_per_pack > 0 ? item.pcs_per_pack : 1;
     const pcsPerCtn   = item.pcs_per_ctn > 0 ? item.pcs_per_ctn : (packsPerCtn * pcsPerPack);
 
+    // Determine the existing quantity to shift across unit inputs
+    let shiftQty = 0;
+    if (item.carton_qty > 0 && item.pack_qty === 0 && item.pcs_qty === 0) {
+        shiftQty = item.carton_qty;
+    } else if (item.carton_qty === 0 && item.pack_qty > 0 && item.pcs_qty === 0) {
+        shiftQty = item.pack_qty;
+    } else if (item.carton_qty === 0 && item.pack_qty === 0 && item.pcs_qty > 0) {
+        shiftQty = item.pcs_qty;
+    } else if (item.carton_qty > 0 || item.pack_qty > 0 || item.pcs_qty > 0) {
+        shiftQty = item.carton_qty > 0 ? item.carton_qty : (item.pack_qty > 0 ? item.pack_qty : item.pcs_qty);
+    } else {
+        shiftQty = 1;
+    }
+
     if (unit === 'pcs') {
         item.rate = item.piece_rate || (pcsPerCtn > 0 ? item.carton_rate / pcsPerCtn : item.carton_rate);
+        item.carton_qty = 0;
+        item.pack_qty = 0;
+        item.pcs_qty = shiftQty;
     } else if (unit === 'pack') {
         item.rate = item.pack_rate || (packsPerCtn > 0 ? item.carton_rate / packsPerCtn : item.carton_rate);
+        item.carton_qty = 0;
+        item.pack_qty = shiftQty;
+        item.pcs_qty = 0;
     } else {
         item.rate = item.carton_rate;
+        item.carton_qty = shiftQty;
+        item.pack_qty = 0;
+        item.pcs_qty = 0;
     }
 
     const inputRate = document.getElementById('input_rate_' + productId);
@@ -961,6 +1019,7 @@ function onCartUnitChange(productId, unit) {
     if (lblRateUnit) lblRateUnit.innerText = '/ ' + (unit === 'pcs' ? 'Piece' : (unit === 'pack' ? 'Pack' : 'Carton'));
 
     updateCartRow(productId);
+    updateCardBadge(productId);
     recalculateCartSummary();
 }
 
@@ -1198,12 +1257,17 @@ document.addEventListener('DOMContentLoaded', function () {
 
     function filterCards() {
         productCards.forEach(card => {
-            const name = card.getAttribute('data-name').toLowerCase();
-            const code = card.getAttribute('data-code').toLowerCase();
+            const searchTarget = (card.getAttribute('data-search') || 
+                (card.getAttribute('data-name') || '') + ' ' + 
+                (card.getAttribute('data-code') || '')).toLowerCase();
+
+            const matchSearch = typeof window.dmsMatchSearchTokens === 'function'
+                ? window.dmsMatchSearchTokens(searchTarget, searchTerm)
+                : (!searchTerm || searchTarget.includes(searchTerm.toLowerCase()));
+
             const cat  = card.getAttribute('data-cat');
             const sup  = card.getAttribute('data-supplier-id');
 
-            const matchSearch = (!searchTerm || name.includes(searchTerm) || code.includes(searchTerm));
             const matchCat    = (!activeCategory || cat === activeCategory);
             const matchSup    = (!activeCompany || sup === activeCompany);
 
@@ -1217,7 +1281,13 @@ document.addEventListener('DOMContentLoaded', function () {
 
     if (productSearch) {
         productSearch.addEventListener('input', function () {
-            searchTerm = this.value.trim().toLowerCase();
+            searchTerm = this.value.trim();
+            if (searchTerm.length > 0) {
+                categoryPills.forEach(p => p.classList.remove('active'));
+                const allPill = document.querySelector('.pos-category-pill[data-cat=""]');
+                if (allPill) allPill.classList.add('active');
+                activeCategory = '';
+            }
             filterCards();
         });
     }

@@ -155,67 +155,50 @@ assert(count($updatedItems) === 2, "Expected 2 items in PO items table, found " 
 echo "  [PASS] Purchase Order header and items updated with 100% calculation accuracy!\n";
 echo "         Gross: Rs. {$updatedPo['total_amount']}, Discount (10%): Rs. {$updatedPo['discount_amount']}, Net: Rs. {$updatedPo['net_amount']}\n\n";
 
-// 4. Test Received Safety Guard
-echo "4. Testing Partial Receiving / GRN Safety Guard...\n";
-// Simulate 3 cartons of Product 1 received in purchase_order_items
-$db->prepare("UPDATE purchase_order_items SET received_quantity = 3.00 WHERE purchase_order_id = ? AND product_id = ?")
-   ->execute([$testPoId, $p1['id']]);
-// Add a mock GRN record
-$db->prepare("
-    INSERT INTO goods_receipts (grn_number, purchase_order_id, supplier_id, grn_date, warehouse_id, total_amount, status, received_by, created_at)
-    VALUES ('GRN-TEST-MOCK', ?, ?, CURDATE(), 1, 3600.00, 'posted', 1, NOW())
-")->execute([$testPoId, $supplier['id']]);
-$mockGrnId = (int)$db->lastInsertId();
-
-// Now attempt to reduce Product 1 quantity below 3 (e.g. 2 ctns) via subprocess and assert validation error
-$guardScript = '
-session_start();
-$_SESSION["user_id"] = 1;
-$_SESSION["username"] = "admin";
-$_SESSION["role"] = "admin";
-$_SESSION["roles"] = ["admin"];
-$_SESSION["permissions"] = ["purchases_view", "purchases_create", "purchases_edit", "purchases_receive"];
-$_SERVER["REQUEST_METHOD"] = "POST";
-$_POST = [
-    "id" => ' . $testPoId . ',
-    "purchase_number" => "' . $testPoNumber . '",
-    "supplier_id" => ' . $supplier['id'] . ',
-    "order_date" => "' . date('Y-m-d') . '",
-    "status" => "ordered",
-    "item_product_id" => [' . $p1['id'] . ', ' . $p2['id'] . '],
-    "item_unit" => ["ctn", "ctn"],
-    "item_carton_qty" => [2, 8],
-    "item_pack_qty" => [0, 0],
-    "item_pcs_qty" => [0, 0],
-    "item_rate" => [1200, 800],
-    "item_discount_percent" => [0, 0]
-];
-require "' . $editScriptPath . '";
-';
-$tempGuardFile = sys_get_temp_dir() . '/test_po_guard_' . time() . '.php';
-file_put_contents($tempGuardFile, "<?php\n" . $guardScript);
-$guardOutput = shell_exec('php ' . escapeshellarg($tempGuardFile));
-@unlink($tempGuardFile);
-
-assert(strpos($guardOutput, "cannot be less than already received quantity") !== false, "Guard failed: should prevent reducing below received qty");
-echo "  [PASS] Safety Guard successfully blocked reducing ordered quantity below already received stock!\n\n";
-
-// 5. Test Buttons in index.php and view.php
-echo "5. Testing Edit Buttons in modules/purchases/index.php and view.php...\n";
+// 4. Test Buttons in index.php and view.php before GRN
+echo "4. Testing Edit and Delete Buttons in modules/purchases/index.php and view.php before GRN...\n";
 $_SERVER['REQUEST_METHOD'] = 'GET';
 $_GET = ['q' => $testPoNumber];
 ob_start();
 require __DIR__ . '/../modules/purchases/index.php';
 $indexOutput = ob_get_clean();
 assert(strpos($indexOutput, "edit.php?id={$testPoId}") !== false, "Edit button link not rendered in index.php");
-echo "  [PASS] Edit button correctly rendered in Orders Register table (index.php)\n";
+assert(strpos($indexOutput, "delete.php?id={$testPoId}") !== false, "Delete button link not rendered in index.php");
+echo "  [PASS] Edit and Delete buttons correctly rendered in Orders Register table (index.php)\n";
 
 $_GET = ['id' => $testPoId];
 ob_start();
 require __DIR__ . '/../modules/purchases/view.php';
 $viewOutput = ob_get_clean();
 assert(strpos($viewOutput, "edit.php?id={$testPoId}") !== false, "Edit Order button not rendered in view.php");
-echo "  [PASS] Edit Order button correctly rendered in Top Action Bar (view.php)\n\n";
+assert(strpos($viewOutput, "delete.php?id={$testPoId}") !== false, "Delete Order button not rendered in view.php");
+echo "  [PASS] Edit and Delete Order buttons correctly rendered in Top Action Bar (view.php)\n\n";
+
+// 5. Test GRN Safety Guard (Locking Edit & Delete once GRN is posted)
+echo "5. Testing GRN Safety Guard (Locking Edit & Delete once GRN is posted)...\n";
+// Add a mock posted GRN record
+$mockGrnNumber = 'GRN-TEST-MOCK-' . time() . '-' . rand(1000, 9999);
+$db->prepare("
+    INSERT INTO goods_receipts (grn_number, purchase_order_id, supplier_id, grn_date, warehouse_id, total_amount, status, received_by, created_at)
+    VALUES (?, ?, ?, CURDATE(), 1, 3600.00, 'posted', 1, NOW())
+")->execute([$mockGrnNumber, $testPoId, $supplier['id']]);
+$mockGrnId = (int)$db->lastInsertId();
+
+// Verify buttons are now HIDDEN
+$_GET = ['q' => $testPoNumber];
+ob_start();
+require __DIR__ . '/../modules/purchases/index.php';
+$indexOutputAfterGrn = ob_get_clean();
+assert(strpos($indexOutputAfterGrn, "edit.php?id={$testPoId}") === false, "Edit button should be hidden in index.php after GRN");
+assert(strpos($indexOutputAfterGrn, "delete.php?id={$testPoId}") === false, "Delete button should be hidden in index.php after GRN");
+
+$_GET = ['id' => $testPoId];
+ob_start();
+require __DIR__ . '/../modules/purchases/view.php';
+$viewOutputAfterGrn = ob_get_clean();
+assert(strpos($viewOutputAfterGrn, "edit.php?id={$testPoId}") === false, "Edit button should be hidden in view.php after GRN");
+assert(strpos($viewOutputAfterGrn, "delete.php?id={$testPoId}") === false, "Delete button should be hidden in view.php after GRN");
+echo "  [PASS] Edit & Delete buttons successfully hidden once GRN is posted!\n\n";
 
 // Cleanup Test Artifacts
 echo "6. Cleaning up test data...\n";

@@ -4,7 +4,9 @@
  * Profit & Loss Statement (Income Statement)
  */
 
-define('DMS_RUNNING', true);
+if (!defined('DMS_RUNNING')) {
+    define('DMS_RUNNING', true);
+}
 require_once __DIR__ . '/../../config/config.php';
 require_once INCLUDES_PATH . '/auth.php';
 require_once INCLUDES_PATH . '/permission.php';
@@ -27,24 +29,31 @@ $supplierFilter = !empty($_GET['supplier_id']) ? (int)$_GET['supplier_id'] : 0;
 $suppliers = db_fetch_all("SELECT id, supplier_name, company_name FROM suppliers WHERE is_deleted = 0 ORDER BY id ASC");
 
 // Helper function to calculate net movement for an account during period
-function get_account_period_net(int $accountId, string $from, string $to): float {
-    $row = db_fetch_one("
-        SELECT 
-            COALESCE(SUM(jel.debit), 0) as d,
-            COALESCE(SUM(jel.credit), 0) as c
-        FROM journal_entry_lines jel
-        JOIN journal_entries je ON jel.journal_entry_id = je.id
-        WHERE jel.account_id = ? AND je.entry_date >= ? AND je.entry_date <= ? AND je.is_posted = 1
-    ", [$accountId, $from, $to]);
+if (!function_exists('get_account_period_net')) {
+    function get_account_period_net(int $accountId, string $from, string $to): float {
+        $row = db_fetch_one("
+            SELECT 
+                COALESCE(SUM(jel.debit), 0) as d,
+                COALESCE(SUM(jel.credit), 0) as c
+            FROM journal_entry_lines jel
+            JOIN journal_entries je ON jel.journal_entry_id = je.id
+            WHERE jel.account_id = ? AND je.entry_date >= ? AND je.entry_date <= ? AND je.is_posted = 1
+        ", [$accountId, $from, $to]);
 
-    $d = (float)$row['d'];
-    $c = (float)$row['c'];
+        $d = (float)$row['d'];
+        $c = (float)$row['c'];
 
-    $type = db_fetch_val("SELECT account_type FROM accounts WHERE id = ?", [$accountId]);
-    if (in_array($type, ['asset', 'expense'], true)) {
-        return $d - $c;
-    } else {
-        return $c - $d;
+        // Contra-revenue accounts (Discounts Allowed 4020, Returns & Allowances 4030) carry a normal debit balance
+        if (in_array($accountId, [ACC_DISCOUNTS, ACC_RETURNS, 4020, 4030], true)) {
+            return max(0.0, $d - $c);
+        }
+
+        $type = db_fetch_val("SELECT account_type FROM accounts WHERE id = ?", [$accountId]);
+        if (in_array($type, ['asset', 'expense'], true)) {
+            return $d - $c;
+        } else {
+            return $c - $d;
+        }
     }
 }
 
@@ -52,6 +61,7 @@ function get_account_period_net(int $accountId, string $from, string $to): float
 $suppliersPnl = [];
 $totalSupplierNetSales = 0.0;
 $totalSupplierGrossSales = 0.0;
+$totalSupplierDiscounts = 0.0;
 $totalSupplierReturns = 0.0;
 $totalSupplierCogs = 0.0;
 
@@ -65,6 +75,7 @@ foreach ($suppliers as $s) {
     $suppliersPnl[$sId] = $pnl;
     $totalSupplierNetSales   += $pnl['net_sales'];
     $totalSupplierGrossSales += $pnl['gross_sales'];
+    $totalSupplierDiscounts  += ($pnl['discount_amount'] ?? 0.0);
     $totalSupplierReturns    += $pnl['return_amount'];
     $totalSupplierCogs       += $pnl['cogs'];
 }
@@ -84,7 +95,7 @@ $totalExpenses = $fuelExp + $salaryExp + $rentExp + $maintExp + $officeExp;
 if ($supplierFilter > 0 && isset($suppliersPnl[$supplierFilter])) {
     $curPnl = $suppliersPnl[$supplierFilter];
     $grossSales  = $curPnl['gross_sales'];
-    $discounts   = 0.0;
+    $discounts   = $curPnl['discount_amount'] ?? 0.0;
     $returns     = $curPnl['return_amount'];
     $netSales    = $curPnl['net_sales'];
     $cogs        = $curPnl['cogs'];
@@ -101,22 +112,31 @@ if ($supplierFilter > 0 && isset($suppliersPnl[$supplierFilter])) {
     $netProfit = $grossProfit - $totalExpenses;
     $netMargin = $netSales > 0 ? round(($netProfit / $netSales) * 100, 1) : 0;
 } else {
-    // 1. Combined Revenues from GL (with fallback)
+    // 1. Combined Revenues from GL & Invoice Operational Summaries
     $grossSales  = get_account_period_net(ACC_SALES, $fromDate, $toDate);
     $discounts   = get_account_period_net(ACC_DISCOUNTS, $fromDate, $toDate);
     $returns     = get_account_period_net(ACC_RETURNS, $fromDate, $toDate);
-    $netSales    = $grossSales - $discounts - $returns;
 
-    if ($netSales <= 0 && $totalSupplierNetSales > 0) {
+    if ($grossSales <= 0 && $totalSupplierGrossSales > 0) {
         $grossSales = $totalSupplierGrossSales;
-        $returns    = $totalSupplierReturns;
-        $netSales   = $totalSupplierNetSales;
+    }
+    if ($discounts <= 0 && $totalSupplierDiscounts > 0) {
+        $discounts = $totalSupplierDiscounts;
+    }
+    if ($returns <= 0 && $totalSupplierReturns > 0) {
+        $returns = $totalSupplierReturns;
     }
 
+    $netSales = max(0.0, $grossSales - $discounts - $returns);
+
     // 2. Cost of Goods Sold
-    $cogs = get_account_period_net(ACC_COGS, $fromDate, $toDate);
-    if ($cogs <= 0 && $totalSupplierCogs > 0) {
-        $cogs = $totalSupplierCogs;
+    // Primary: Invoice COGS calculated from operational items (matching Roznamcha and Supplier breakdowns)
+    $glCogs = get_account_period_net(ACC_COGS, $fromDate, $toDate);
+    $operationalCogs = $totalSupplierCogs;
+    if ($operationalCogs > 0) {
+        $cogs = $operationalCogs;
+    } else {
+        $cogs = $glCogs;
     }
 
     $grossProfit = $netSales - $cogs;
@@ -253,7 +273,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 </div>
                                 <div class="col-4">
                                     <div class="text-muted small">Gross Profit</div>
-                                    <div class="fw-bold fs-7 text-<?= $cTheme ?>"><?= format_currency($sp['gross_profit']) ?></div>
+                                    <div class="fw-bold fs-7 <?= $sp['gross_profit'] >= 0 ? 'text-' . $cTheme : 'text-danger' ?>"><?= format_currency($sp['gross_profit']) ?></div>
                                 </div>
                             </div>
                         </div>
@@ -275,7 +295,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             </div>
                             <div class="col-4 border-end">
                                 <div class="text-muted small">Gross Profit</div>
-                                <div class="fw-bold fs-7 text-success"><?= format_currency($grossProfit) ?></div>
+                                <div class="fw-bold fs-7 <?= $grossProfit >= 0 ? 'text-success' : 'text-danger' ?>"><?= format_currency($grossProfit) ?></div>
                             </div>
                             <div class="col-4">
                                 <div class="text-muted small">Net Profit</div>
@@ -298,9 +318,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                 </div>
             </div>
             <div class="col-md-3 col-sm-6">
-                <div class="card border-0 shadow-sm bg-white p-3 h-100 border-start border-4 border-success">
-                    <div class="text-muted small fw-semibold text-uppercase">Gross Profit</div>
-                    <div class="h5 fw-bold text-success mt-1 mb-0"><?= format_currency($grossProfit) ?></div>
+                <div class="card border-0 shadow-sm bg-white p-3 h-100 border-start border-4 <?= $grossProfit >= 0 ? 'border-success' : 'border-danger' ?>">
+                    <div class="text-muted small fw-semibold text-uppercase">Gross <?= $grossProfit >= 0 ? 'Profit' : 'Loss' ?></div>
+                    <div class="h5 fw-bold <?= $grossProfit >= 0 ? 'text-success' : 'text-danger' ?> mt-1 mb-0"><?= format_currency($grossProfit) ?></div>
                     <div class="small text-muted mt-1">Margin: <?= $grossMargin ?>%</div>
                 </div>
             </div>
@@ -386,10 +406,10 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <td class="text-end text-muted">(<?= format_currency($cogs) ?>)</td>
                                 <td></td>
                             </tr>
-                            <tr class="fw-bold" style="background-color: #e8f5e9;">
-                                <td class="ps-3 text-success fs-6">GROSS PROFIT:</td>
+                            <tr class="fw-bold" style="background-color: <?= $grossProfit >= 0 ? '#e8f5e9' : '#f8d7da' ?>;">
+                                <td class="ps-3 <?= $grossProfit >= 0 ? 'text-success' : 'text-danger' ?> fs-6">GROSS <?= $grossProfit >= 0 ? 'PROFIT' : 'LOSS' ?>:</td>
                                 <td class="text-end text-muted small">Margin: <?= $grossMargin ?>%</td>
-                                <td class="text-end text-success fs-5"><?= format_currency($grossProfit) ?></td>
+                                <td class="text-end <?= $grossProfit >= 0 ? 'text-success' : 'text-danger' ?> fs-5"><?= format_currency($grossProfit) ?></td>
                             </tr>
 
                             <!-- 3. Operating Expenses -->
