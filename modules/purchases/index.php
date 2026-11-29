@@ -261,6 +261,11 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 <a href="view.php?id=<?= $po['id'] ?>" class="btn btn-outline-primary" title="View PO">
                                                     <i class="bi bi-eye"></i>
                                                 </a>
+                                                <?php if ($po['status'] !== 'cancelled' && $po['status'] !== 'received' && (has_permission('purchases_edit') || has_permission('purchases_create'))): ?>
+                                                    <a href="edit.php?id=<?= $po['id'] ?>" class="btn btn-outline-warning" title="Edit Purchase Order">
+                                                        <i class="bi bi-pencil"></i>
+                                                    </a>
+                                                <?php endif; ?>
                                                 <?php if (in_array($po['status'], ['ordered', 'partially_received'], true) && has_permission('purchases_receive')): ?>
                                                     <a href="../goods_receiving/create.php?po_id=<?= $po['id'] ?>" class="btn btn-success" title="Receive Goods at Warehouse">
                                                         <i class="bi bi-box-arrow-in-down"></i> Receive GRN

@@ -104,6 +104,11 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <a href="print.php?id=<?= $po['id'] ?>" class="btn btn-outline-primary btn-sm">
                     <i class="bi bi-printer me-1"></i> Print PO
                 </a>
+                <?php if ($po['status'] !== 'cancelled' && $po['status'] !== 'received' && (has_permission('purchases_edit') || has_permission('purchases_create'))): ?>
+                    <a href="edit.php?id=<?= $po['id'] ?>" class="btn btn-warning btn-sm shadow-sm fw-bold">
+                        <i class="bi bi-pencil me-1"></i> Edit Order
+                    </a>
+                <?php endif; ?>
                 <?php if (in_array($po['status'], ['ordered', 'partially_received'], true) && has_permission('purchases_receive')): ?>
                     <a href="../goods_receiving/create.php?po_id=<?= $po['id'] ?>" class="btn btn-success btn-sm shadow-sm fw-bold">
                         <i class="bi bi-box-arrow-in-down me-1"></i> Receive Goods at Warehouse (GRN)
