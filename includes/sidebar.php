@@ -83,6 +83,11 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'users', 'audit']);
                             <i class="bi bi-receipt"></i> Sales Invoices
                         </a>
                     </li>
+                    <li>
+                        <a href="<?= APP_URL ?>/modules/invoices/recovery.php" class="dms-menu-item <?= $activeMenu === 'direct_recovery' ? 'active' : '' ?>">
+                            <i class="bi bi-cash-coin"></i> Direct Recovery (شام وصولی)
+                        </a>
+                    </li>
                     <?php endif; ?>
 
                     <?php if (has_permission('delivery_view')): ?>

@@ -176,26 +176,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $invoiceNumber = generate_document_number(PREFIX_INVOICE, 'sales_invoices', 'invoice_number');
 
             // 2. Insert Invoice Record
-            $paymentStatus = ($paymentType === 'cash') ? 'paid' : 'unpaid';
-            $paidAmount    = ($paymentType === 'cash') ? $netTotal : 0.00;
+            $paymentStatus   = ($paymentType === 'cash') ? 'paid' : 'unpaid';
+            $paidAmount      = ($paymentType === 'cash') ? $netTotal : 0.00;
+            $creditAmount    = ($paymentType === 'credit') ? $netTotal : 0.00;
+            $invoiceStatus   = ($paymentType === 'cash') ? 'settled' : 'finalized';
+            $reconcileStatus = ($paymentType === 'cash') ? 'settled' : 'pending';
 
             $stmtInv = db()->prepare("
                 INSERT INTO sales_invoices (
                     invoice_number, invoice_date, customer_id, booker_id, salesman_id, area_id,
                     pricing_mode, discount_mode, free_loose_pieces, gross_amount, item_discount_amount, extra_discount_amount, subtotal_discount_percent,
-                    net_amount, paid_amount, status, reconciliation_status, payment_status,
+                    net_amount, paid_amount, credit_amount, status, reconciliation_status, payment_status,
                     remarks, created_by, finalized_at, created_at
                 ) VALUES (
                     ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, 'finalized', 'pending', ?,
+                    ?, ?, ?, ?, ?, ?,
                     ?, ?, NOW(), NOW()
                 )
             ");
             $stmtInv->execute([
                 $invoiceNumber, $invoiceDate, $customerId, $bookerId, $salesmanId, $areaId,
                 $pricingMode, $discountMode, $freeLoosePieces, $grossTotal, $itemDiscount, $extraDiscount, $subtotalDiscountPercent,
-                $netTotal, $paidAmount, $paymentStatus,
+                $netTotal, $paidAmount, $creditAmount, $invoiceStatus, $reconcileStatus, $paymentStatus,
                 $remarks, $userId
             ]);
             $invoiceId = (int)db()->lastInsertId();

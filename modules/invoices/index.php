@@ -157,6 +157,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <i class="bi bi-printer me-1"></i> Batch Print Date
                 </a>
                 <?php if (has_permission('invoices_create')): ?>
+                    <a href="recovery.php" class="btn btn-navy shadow-sm fw-bold">
+                        <i class="bi bi-cash-stack me-1"></i> Evening Recovery Sheet
+                    </a>
                     <a href="create.php" class="btn btn-primary shadow-sm">
                         <i class="bi bi-plus-circle me-1"></i> Direct Invoice <kbd class="bg-navy ms-1">F7</kbd>
                     </a>
