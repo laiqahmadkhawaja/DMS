@@ -243,20 +243,21 @@ foreach ($itemRows as $row) {
 
 $grandMargin = $grandTotals['net_amount'] > 0 ? ($grandTotals['gross_profit'] / $grandTotals['net_amount']) * 100 : 0.0;
 
-// Fetch Comparative Partner Stats for all active agency partners
-$agencyPartners = db_fetch_all("
-    SELECT id, partner_name, urdu_name, partner_code, supplier_id 
-    FROM partners 
-    WHERE is_active = 1 AND supplier_id IS NOT NULL 
-    ORDER BY id ASC
-");
+// Fetch Comparative Partner Stats for active agency partners linked to active suppliers
+$agencyPartners = [];
+if (is_partner_expense_sharing_enabled()) {
+    $agencyPartners = db_fetch_all("
+        SELECT p.id, p.partner_name, p.urdu_name, p.partner_code, p.supplier_id, s.supplier_name 
+        FROM partners p 
+        INNER JOIN suppliers s ON p.supplier_id = s.id 
+        WHERE p.is_active = 1 AND p.supplier_id IS NOT NULL AND s.is_active = 1 
+        ORDER BY p.id ASC
+    ");
+}
 $partnerSummaries = [];
 foreach ($agencyPartners as $ap) {
     $partnerSummaries[$ap['id']] = get_partner_sales_profit_summary($ap['id'], $fromDate, $toDate);
 }
-// Backward compatibility variables for existing tests:
-$moazzamStats = $partnerSummaries[1] ?? get_partner_sales_profit_summary(1, $fromDate, $toDate);
-$rehmanStats  = $partnerSummaries[2] ?? get_partner_sales_profit_summary(2, $fromDate, $toDate);
 
 require_once INCLUDES_PATH . '/header.php';
 require_once INCLUDES_PATH . '/sidebar.php';
@@ -382,7 +383,7 @@ require_once INCLUDES_PATH . '/topbar.php';
             </div>
         </div>
 
-        <?php if (!empty($partnerSummaries)): ?>
+        <?php if (is_partner_expense_sharing_enabled() && !empty($partnerSummaries)): ?>
         <!-- Comparative Partner Performance -->
         <div class="row g-3 mb-4 no-print">
             <?php 

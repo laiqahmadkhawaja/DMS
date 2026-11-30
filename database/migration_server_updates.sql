@@ -249,13 +249,31 @@ MODIFY COLUMN `party_type` ENUM(
 -- ------------------------------------------------------------------------------
 INSERT INTO `partners` (`partner_code`, `partner_name`, `urdu_name`, `role`, `supplier_id`, `notes`, `is_active`)
 VALUES 
-    ('PTR-MOAZZAM', 'Moazzam', 'معظم (ایس ایم ایس)', 'partner', 2, 'Partner owning and managing SMS Agency & products.', 1),
-    ('PTR-REHMAN', 'Abdur Rehman', 'عبدالرحمن (اوچاب)', 'partner', 1, 'Partner owning and managing Ujab Enterprises Agency & products.', 1),
-    ('PTR-CENTRAL', 'Managing Partner (Central Sales Pool)', 'تھرڈ پارٹنر (سیلز و کیش کسٹوڈین)', 'managing_partner', NULL, 'Managing partner overseeing total sales, recovery, and central operations cash pool.', 1)
+    ('PTR-001', 'Partner 1', NULL, 'partner', NULL, 'Agency / Equity Partner 1', 1),
+    ('PTR-002', 'Partner 2', NULL, 'partner', NULL, 'Agency / Equity Partner 2', 1),
+    ('PTR-003', 'Managing Partner', NULL, 'managing_partner', NULL, 'Central Operations & Cash Custodian', 1)
 ON DUPLICATE KEY UPDATE 
     `partner_name` = VALUES(`partner_name`),
     `urdu_name` = VALUES(`urdu_name`),
     `role` = VALUES(`role`);
+
+-- Universal SaaS cleanup: rename legacy demo names in existing partners table
+UPDATE `partners` 
+SET `partner_name` = 'Partner 1', `urdu_name` = NULL, `partner_code` = 'PTR-001'
+WHERE `partner_name` LIKE '%Moazzam%' OR `partner_code` = 'PTR-MOAZZAM';
+
+UPDATE `partners` 
+SET `partner_name` = 'Partner 2', `urdu_name` = NULL, `partner_code` = 'PTR-002'
+WHERE `partner_name` LIKE '%Rehman%' OR `partner_code` = 'PTR-REHMAN';
+
+UPDATE `partners` 
+SET `partner_name` = 'Managing Partner', `urdu_name` = NULL, `partner_code` = 'PTR-003'
+WHERE `partner_name` LIKE '%Managing Partner (Central Sales Pool)%' OR `partner_code` = 'PTR-CENTRAL';
+
+UPDATE `partners` p 
+LEFT JOIN `suppliers` s ON p.supplier_id = s.id 
+SET p.supplier_id = NULL 
+WHERE p.supplier_id IS NOT NULL AND s.id IS NULL;
 
 -- Ensure Admin Role has partner permissions
 INSERT IGNORE INTO `permissions` (`module`, `permission_code`, `permission_name`, `description`) 

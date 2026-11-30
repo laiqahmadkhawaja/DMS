@@ -80,9 +80,6 @@ foreach ($suppliers as $s) {
     $totalSupplierCogs       += $pnl['cogs'];
 }
 
-// Backward compatibility:
-$ujabPnl = $suppliersPnl[1] ?? get_partner_sales_profit_summary(1, $fromDate, $toDate);
-$smsPnl  = $suppliersPnl[2] ?? get_partner_sales_profit_summary(2, $fromDate, $toDate);
 
 // Base Operating Expenses from GL
 $fuelExp   = get_account_period_net(6010, $fromDate, $toDate);

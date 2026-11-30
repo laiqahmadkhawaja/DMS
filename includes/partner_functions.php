@@ -153,21 +153,19 @@ function calculate_expense_split(float $amount, string $splitType, ?array $custo
 
     $shares = [];
 
-    // 1. Direct Partner Assignments (Preserves backward compatibility & supports any only_{id})
-    if ($splitType === 'only_moazzam') {
-        $moazzam = db_fetch_one("SELECT id FROM partners WHERE partner_code = 'PTR-MOAZZAM' OR partner_name LIKE '%Moazzam%' LIMIT 1");
-        $mId = $moazzam ? (int)$moazzam['id'] : 1;
-        return [$mId => $amount];
-    }
-    if ($splitType === 'only_rehman') {
-        $rehman = db_fetch_one("SELECT id FROM partners WHERE partner_code = 'PTR-REHMAN' OR partner_name LIKE '%Rehman%' LIMIT 1");
-        $rId = $rehman ? (int)$rehman['id'] : 2;
-        return [$rId => $amount];
-    }
+    // 1. Direct Partner Assignments (Supports any only_{id} or legacy split keys)
     if (str_starts_with($splitType, 'only_')) {
-        $pId = (int)substr($splitType, 5);
-        if ($pId > 0) {
-            return [$pId => $amount];
+        $target = substr($splitType, 5);
+        if (is_numeric($target)) {
+            $pId = (int)$target;
+            if ($pId > 0) {
+                return [$pId => $amount];
+            }
+        }
+        // Fallback for legacy named keys if any old records exist
+        $legacy = db_fetch_one("SELECT id FROM partners WHERE partner_code = ? OR partner_name LIKE ? LIMIT 1", ['PTR-' . strtoupper($target), '%' . $target . '%']);
+        if ($legacy) {
+            return [(int)$legacy['id'] => $amount];
         }
     }
 

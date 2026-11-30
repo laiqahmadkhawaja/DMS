@@ -38,13 +38,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($isPartnerEnabled) {
         $rawPaidByType = clean_input($_POST['paid_by_type'] ?? 'central_cash');
-        if ($rawPaidByType === 'partner_moazzam') {
-            $paidByType = 'partner';
-            $paidByPid  = (int)db_fetch_val("SELECT id FROM partners WHERE partner_code = 'PTR-MOAZZAM' LIMIT 1") ?: 1;
-        } elseif ($rawPaidByType === 'partner_rehman') {
-            $paidByType = 'partner';
-            $paidByPid  = (int)db_fetch_val("SELECT id FROM partners WHERE partner_code = 'PTR-REHMAN' LIMIT 1") ?: 2;
-        } elseif (str_starts_with($rawPaidByType, 'partner_')) {
+        if (str_starts_with($rawPaidByType, 'partner_')) {
             $paidByType = 'partner';
             $pidVal     = (int)substr($rawPaidByType, 8);
             $paidByPid  = $pidVal > 0 ? $pidVal : null;
@@ -61,13 +55,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (isset($_POST[$pKey])) {
                     $customShares[$ap['id']] = (float)$_POST[$pKey];
                 }
-            }
-            if (empty($customShares)) {
-                $moazzamId = (int)db_fetch_val("SELECT id FROM partners WHERE partner_code = 'PTR-MOAZZAM' LIMIT 1") ?: 1;
-                $rehmanId  = (int)db_fetch_val("SELECT id FROM partners WHERE partner_code = 'PTR-REHMAN' LIMIT 1") ?: 2;
-                $mSplit    = (float)($_POST['custom_split_moazzam'] ?? 0);
-                $rSplit    = (float)($_POST['custom_split_rehman'] ?? 0);
-                $customShares = [$moazzamId => $mSplit, $rehmanId => $rSplit];
             }
             $customSplitJson = json_encode($customShares);
         }
@@ -356,11 +343,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 </option>
                                                 <?php foreach ($activePartners as $p): 
                                                     $pKey = 'partner_' . $p['id'];
-                                                    $isPSelected = (isset($_POST['paid_by_type']) && (
-                                                        $_POST['paid_by_type'] === $pKey ||
-                                                        ($p['partner_code'] === 'PTR-MOAZZAM' && $_POST['paid_by_type'] === 'partner_moazzam') ||
-                                                        ($p['partner_code'] === 'PTR-REHMAN' && $_POST['paid_by_type'] === 'partner_rehman')
-                                                    ));
+                                                    $isPSelected = (isset($_POST['paid_by_type']) && $_POST['paid_by_type'] === $pKey);
                                                 ?>
                                                     <option value="<?= $pKey ?>" <?= $isPSelected ? 'selected' : '' ?>>
                                                         👤 <?= htmlspecialchars($p['partner_name']) ?> <?= !empty($p['urdu_name']) ? '(' . htmlspecialchars($p['urdu_name']) . ')' : '' ?> (Paid Out of Pocket)
@@ -384,12 +367,10 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                     📊 By Configured Share % (Partnership Ratios)
                                                 </option>
                                                 <?php foreach ($activePartners as $p): 
-                                                    $optVal = ($p['partner_code'] === 'PTR-MOAZZAM') ? 'only_moazzam' : (($p['partner_code'] === 'PTR-REHMAN') ? 'only_rehman' : 'only_' . $p['id']);
+                                                    $optVal = 'only_' . $p['id'];
                                                     $isOnlySelected = (isset($_POST['split_type']) && (
                                                         $_POST['split_type'] === $optVal ||
-                                                        $_POST['split_type'] === 'only_' . $p['id'] ||
-                                                        ($p['partner_code'] === 'PTR-MOAZZAM' && $_POST['split_type'] === 'only_moazzam') ||
-                                                        ($p['partner_code'] === 'PTR-REHMAN' && $_POST['split_type'] === 'only_rehman')
+                                                        $_POST['split_type'] === 'only_' . $p['id']
                                                     ));
                                                 ?>
                                                     <option value="<?= $optVal ?>" <?= $isOnlySelected ? 'selected' : '' ?>>
