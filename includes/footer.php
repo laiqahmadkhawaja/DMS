@@ -335,7 +335,7 @@ function filterF1Guide() {
 <script src="<?= APP_URL ?>/assets/bootstrap/bootstrap.bundle.min.js"></script>
 <script src="<?= APP_URL ?>/assets/js/app.js"></script>
 <?php
-// Lightweight background fallback trigger for daily auto-backup if scheduled time has passed
+// Lightweight background fallback trigger for daily auto-backup
 if (function_exists('is_logged_in') && is_logged_in()
     && get_setting('backup_auto_enabled', '0') === '1'
     && get_setting('backup_pseudo_cron', '1') === '1'
@@ -351,20 +351,29 @@ if (function_exists('is_logged_in') && is_logged_in()
     $bSched = trim(get_setting('backup_schedule_time', '02:00'));
     if (get_setting('backup_last_run_date', '') !== $bToday
         && preg_match('/^([01]\d|2[0-3]):([0-5]\d)$/', $bSched)
-        && $bNow >= new DateTimeImmutable("{$bToday} {$bSched}:00", $bTz)
     ):
+        $bSchedDt = new DateTimeImmutable("{$bToday} {$bSched}:00", $bTz);
+        $msUntilDue = max(0, ($bSchedDt->getTimestamp() - $bNow->getTimestamp()) * 1000);
 ?>
 <script>
 (function() {
-    var key = 'dms_backup_ping_' + <?= json_encode($bToday) ?>;
-    var lastPing = parseInt(sessionStorage.getItem(key) || '0', 10);
-    if (Date.now() - lastPing < 300000) return;
-    sessionStorage.setItem(key, String(Date.now()));
-    fetch(window.DMS_APP_URL + '/ajax/settings/gdrive_backup.php?action=run_scheduled', {
-        method: 'POST',
-        headers: { 'X-Requested-With': 'XMLHttpRequest' },
-        keepalive: true
-    }).catch(function() {});
+    var key = 'dms_backup_ping_' + <?= json_encode($bToday . '_' . $bSched) ?>;
+    var trigger = function() {
+        var lastPing = parseInt(sessionStorage.getItem(key) || '0', 10);
+        if (Date.now() - lastPing < 300000) return;
+        sessionStorage.setItem(key, String(Date.now()));
+        fetch(window.DMS_APP_URL + '/ajax/settings/gdrive_backup.php?action=run_scheduled', {
+            method: 'POST',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            keepalive: true
+        }).catch(function() {});
+    };
+    var waitMs = <?= (int)$msUntilDue ?>;
+    if (waitMs <= 0) {
+        trigger();
+    } else if (waitMs <= 86400000) {
+        setTimeout(trigger, waitMs + 1000);
+    }
 })();
 </script>
 <?php

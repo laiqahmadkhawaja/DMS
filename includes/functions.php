@@ -450,3 +450,39 @@ function dms_get_product_family(string $name, string $category = ''): string {
 
     return $clean;
 }
+
+/**
+ * Master Switch for Google Drive Auto-Backup UI Page.
+ *
+ * Configurable via database `system_features` table:
+ * `feature_key` = 'google_drive_backup'
+ * `status` = ENUM('on', 'off')
+ *
+ * Defaults to false ('off') so the page stays hidden from clients.
+ * Enable temporarily in phpMyAdmin:
+ * UPDATE system_features SET status = 'on' WHERE feature_key = 'google_drive_backup';
+ *
+ * @param bool $forceFresh Bypass static cache
+ * @return bool True if 'on', False if 'off'
+ */
+function is_gdrive_backup_feature_enabled(bool $forceFresh = false): bool {
+    static $statusCache = null;
+    if ($statusCache !== null && !$forceFresh) {
+        return $statusCache;
+    }
+
+    try {
+        $stmt = db()->prepare("SELECT status FROM system_features WHERE feature_key = 'google_drive_backup' LIMIT 1");
+        $stmt->execute();
+        $row = $stmt->fetch();
+        if ($row && isset($row['status'])) {
+            $statusCache = (strtolower((string)$row['status']) === 'on');
+            return $statusCache;
+        }
+    } catch (Throwable $e) {
+        // Table may not exist yet; keep hidden by default
+    }
+
+    $statusCache = false;
+    return $statusCache;
+}

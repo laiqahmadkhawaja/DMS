@@ -17,10 +17,9 @@ $activeMenu = "customer_payments";
 
 // Filters
 $today = date('Y-m-d');
-$firstOfMonth = date('Y-m-01');
 
-$fromDate   = clean_input($_GET['from_date'] ?? $firstOfMonth);
-$toDate     = clean_input($_GET['to_date'] ?? $today);
+$fromDate   = !empty($_GET['from_date']) ? clean_input($_GET['from_date']) : $today;
+$toDate     = !empty($_GET['to_date']) ? clean_input($_GET['to_date']) : $today;
 $customerId = !empty($_GET['customer_id']) ? (int)$_GET['customer_id'] : null;
 $mode       = clean_input($_GET['mode'] ?? '');
 

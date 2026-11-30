@@ -99,9 +99,11 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <p class="text-muted small mb-0">Manage enterprise profile, document numbering prefixes, paper print configurations, and system defaults</p>
             </div>
             <div class="d-flex gap-2">
+                <?php if (function_exists('is_gdrive_backup_feature_enabled') && is_gdrive_backup_feature_enabled()): ?>
                 <a href="<?= APP_URL ?>/modules/settings/google_drive_backup.php" class="btn btn-outline-primary">
                     <i class="bi bi-cloud-arrow-up me-1"></i> Google Drive Auto-Backup
                 </a>
+                <?php endif; ?>
                 <a href="<?= APP_URL ?>/modules/settings/backup.php" class="btn btn-outline-secondary">
                     <i class="bi bi-database-down me-1"></i> Database Backup &amp; Restore
                 </a>

@@ -11,6 +11,10 @@ require_once INCLUDES_PATH . '/gdrive_backup_service.php';
 require_login();
 require_permission('settings_manage');
 
+if (!function_exists('is_gdrive_backup_feature_enabled') || !is_gdrive_backup_feature_enabled()) {
+    redirect(APP_URL . '/dashboard.php');
+}
+
 $action = $_GET['action'] ?? '';
 
 // 1. Start Google OAuth 2.0 Consent Flow
@@ -72,9 +76,12 @@ $breadcrumbs = [
     ['label' => 'Google Drive Auto-Backup', 'url' => '']
 ];
 
-$isConnected   = gdrive_is_connected();
-$driveEmail    = get_setting('backup_gdrive_email', '', true);
-$clientId      = get_setting('backup_gdrive_client_id', '', true);
+$gdriveMode     = gdrive_get_mode();
+$isConnected    = gdrive_is_connected();
+$driveEmail     = get_setting('backup_gdrive_email', '', true);
+$appsScriptUrl  = get_setting('backup_apps_script_url', '', true);
+$appsScriptCode = gdrive_get_apps_script_template();
+$clientId       = get_setting('backup_gdrive_client_id', '', true);
 $hasSecret     = trim(get_setting('backup_gdrive_client_secret', '', true)) !== '';
 $autoEnabled   = get_setting('backup_auto_enabled', '0', true) === '1';
 $scheduleTime  = get_setting('backup_schedule_time', '02:00', true);
@@ -82,6 +89,10 @@ $backupTz      = get_setting('backup_timezone', DEFAULT_TIMEZONE, true);
 $backupFormat  = get_setting('backup_format', 'zip', true);
 $folderId      = get_setting('backup_gdrive_folder_id', 'root', true) ?: 'root';
 $folderName    = get_setting('backup_gdrive_folder_name', 'My Drive (Root)', true) ?: 'My Drive (Root)';
+$useBizSub     = get_setting('backup_gdrive_use_business_subfolder', '1', true) === '1';
+$bizFolderName = backup_get_business_folder_name();
+$resolvedSubId = get_setting('backup_gdrive_resolved_subfolder_id', '', true);
+$resolvedSubUrl = get_setting('backup_gdrive_resolved_subfolder_url', '', true);
 $driveKeep     = (int)get_setting('backup_drive_keep_count', '30', true);
 $localKeep     = (int)get_setting('backup_local_keep_count', '3', true);
 $pseudoCron    = get_setting('backup_pseudo_cron', '1', true) === '1';
@@ -94,9 +105,11 @@ $cronToken     = backup_get_cron_token();
 $cronUrl       = rtrim(APP_URL, '/') . '/cron/gdrive_backup.php?token=' . $cronToken;
 $cronCliPath   = BASE_PATH . DIRECTORY_SEPARATOR . 'cron' . DIRECTORY_SEPARATOR . 'gdrive_backup.php';
 
-$folderWebUrl  = ($folderId === 'root')
-    ? 'https://drive.google.com/drive/my-drive'
-    : 'https://drive.google.com/drive/folders/' . rawurlencode($folderId);
+$folderWebUrl  = ($useBizSub && $resolvedSubUrl !== '')
+    ? $resolvedSubUrl
+    : (($folderId === 'root')
+        ? 'https://drive.google.com/drive/my-drive'
+        : 'https://drive.google.com/drive/folders/' . rawurlencode($folderId));
 
 $scheduleTimeDisplay = $scheduleTime;
 try {
@@ -192,7 +205,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <div class="fs-6 fw-bold text-navy mt-1 text-truncate" title="<?= e($driveEmail ?: 'Not Connected') ?>">
                                     <?= $isConnected ? e($driveEmail ?: 'Connected') : 'Not Connected' ?>
                                 </div>
-                                <div class="small text-muted"><?= $isConnected ? 'OAuth Refresh Active' : 'Setup required below' ?></div>
+                                <div class="small text-muted"><?= $isConnected ? ($gdriveMode === 'apps_script' ? 'Apps Script Bridge Active' : 'OAuth Refresh Active') : 'Setup required below' ?></div>
                             </div>
                             <span class="badge <?= $isConnected ? 'bg-success bg-opacity-10 text-success border border-success' : 'bg-warning bg-opacity-10 text-warning border border-warning' ?>">
                                 <?= $isConnected ? 'Connected' : 'Offline' ?>
@@ -208,8 +221,8 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <div class="d-flex justify-content-between align-items-start">
                             <div class="overflow-hidden">
                                 <div class="text-muted small fw-semibold">Target Drive Folder</div>
-                                <div class="fs-6 fw-bold text-navy mt-1 text-truncate" id="summaryFolderName" title="<?= e($folderName) ?>">
-                                    <?= e($folderName) ?>
+                                <div class="fs-6 fw-bold text-navy mt-1 text-truncate" id="summaryFolderName" title="<?= e($useBizSub ? "{$folderName} / {$bizFolderName}" : $folderName) ?>">
+                                    <?= e($useBizSub ? "{$folderName} / {$bizFolderName}" : $folderName) ?>
                                 </div>
                                 <a href="<?= e($folderWebUrl) ?>" target="_blank" rel="noopener" class="small text-decoration-none" id="summaryFolderLink">
                                     <i class="bi bi-box-arrow-up-right me-1"></i>Open in Drive
@@ -254,37 +267,22 @@ require_once INCLUDES_PATH . '/topbar.php';
         <div class="row g-4">
             <!-- LEFT COLUMN: Google Drive OAuth + Unattended Cron Setup -->
             <div class="col-lg-6">
-                <!-- Card 1: Google Drive OAuth Connection -->
+                <!-- Card 1: Google Drive Connection -->
                 <div class="card border-0 shadow-sm mb-4">
                     <div class="card-header bg-white py-3 border-bottom d-flex align-items-center justify-content-between">
                         <div class="d-flex align-items-center">
                             <i class="bi bi-google text-danger me-2 fs-5"></i>
                             <h6 class="mb-0 fw-bold text-navy">1. Connect Your Google Drive Account</h6>
                         </div>
-                        <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="collapse" data-bs-target="#gdriveSetupGuide">
-                            <i class="bi bi-question-circle me-1"></i> Setup Guide
-                        </button>
+                        <span class="badge bg-success bg-opacity-10 text-success border border-success">Zero Verification Mode</span>
                     </div>
                     <div class="card-body">
-                        <div class="collapse <?= !$isConnected ? 'show' : '' ?> mb-3" id="gdriveSetupGuide">
-                            <div class="alert alert-light border small mb-0">
-                                <div class="fw-bold text-navy mb-2"><i class="bi bi-lightbulb-fill text-warning me-1"></i> One-Time Free Google Cloud Setup (2 Minutes):</div>
-                                <ol class="ps-3 mb-2" style="line-height: 1.65;">
-                                    <li>Go to <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud Console</a> and create/select a project (completely free).</li>
-                                    <li>Open <strong>APIs &amp; Services &rarr; Library</strong>, search for <strong>Google Drive API</strong>, and click <strong>Enable</strong>.</li>
-                                    <li>Open <strong>APIs &amp; Services &rarr; OAuth consent screen</strong> (External), fill App Name &amp; Email, add scope <code>.../auth/drive</code>.</li>
-                                    <li class="text-danger fw-semibold">Important: On the OAuth Consent Screen / Audience page, click <strong>"Publish App"</strong> (Production mode). <span class="fw-normal text-dark">If left in "Testing" mode, Google expires the auto-backup login every 7 days!</span></li>
-                                    <li>Go to <strong>Credentials &rarr; Create Credentials &rarr; OAuth client ID &rarr; Web application</strong>.</li>
-                                    <li>Under <strong>Authorized redirect URIs</strong>, paste the exact Redirect URI shown below, then copy the <strong>Client ID</strong> and <strong>Client Secret</strong> here.</li>
-                                </ol>
-                            </div>
-                        </div>
-
                         <?php if ($isConnected): ?>
                             <div class="alert alert-success border-0 d-flex align-items-center justify-content-between mb-3">
                                 <div>
                                     <i class="bi bi-check-circle-fill me-2"></i>
                                     <strong>Connected:</strong> <?= e($driveEmail ?: 'Google Drive Authorized') ?>
+                                    <span class="badge bg-white text-success border ms-1"><?= $gdriveMode === 'apps_script' ? 'Apps Script' : 'OAuth 2.0' ?></span>
                                 </div>
                                 <button type="button" class="btn btn-sm btn-outline-danger" id="btnDisconnectDrive">
                                     <i class="bi bi-plug me-1"></i> Disconnect
@@ -293,39 +291,100 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <?php else: ?>
                             <div class="alert alert-warning border-0 small mb-3">
                                 <i class="bi bi-exclamation-triangle-fill me-1"></i>
-                                Google Drive is not connected yet. Save your Client ID &amp; Secret below, then click <strong>Connect Google Drive</strong>.
+                                Google Drive is not connected yet. Use <strong>Easy Mode (1-Minute Setup)</strong> below — no Google Cloud Verification needed!
                             </div>
                         <?php endif; ?>
 
-                        <div class="mb-3">
-                            <label class="form-label small fw-semibold">Authorized Redirect URI <span class="text-muted fw-normal">(Paste this into Google Cloud Console)</span></label>
-                            <div class="input-group input-group-sm">
-                                <input type="text" class="form-control bg-light font-monospace" id="gdriveRedirectUri" value="<?= e($redirectUri) ?>" readonly>
-                                <button type="button" class="btn btn-outline-secondary btn-copy" data-copy-target="#gdriveRedirectUri">
-                                    <i class="bi bi-clipboard me-1"></i> Copy
+                        <!-- Mode Tabs -->
+                        <ul class="nav nav-pills nav-fill bg-light p-1 rounded border mb-3 small" role="tablist">
+                            <li class="nav-item" role="presentation">
+                                <button class="nav-link py-1 fw-semibold <?= $gdriveMode === 'apps_script' ? 'active' : '' ?>" id="tabAppsScriptBtn" data-bs-toggle="pill" data-bs-target="#paneAppsScript" type="button" role="tab">
+                                    <i class="bi bi-lightning-charge-fill me-1"></i> Easy Mode (Apps Script)
+                                </button>
+                            </li>
+                            <li class="nav-item" role="presentation">
+                                <button class="nav-link py-1 fw-semibold <?= $gdriveMode === 'oauth' ? 'active' : '' ?>" id="tabOAuthBtn" data-bs-toggle="pill" data-bs-target="#paneOAuth" type="button" role="tab">
+                                    <i class="bi bi-key-fill me-1"></i> Advanced (OAuth 2.0)
+                                </button>
+                            </li>
+                        </ul>
+
+                        <div class="tab-content">
+                            <!-- TAB 1: EASY APPS SCRIPT BRIDGE -->
+                            <div class="tab-pane fade <?= $gdriveMode === 'apps_script' ? 'show active' : '' ?>" id="paneAppsScript" role="tabpanel">
+                                <div class="alert alert-info border-0 small mb-3">
+                                    <strong>Why Easy Mode?</strong> No Google Cloud Console, no Privacy Policy, no Branding Verification errors, and the connection <strong>never expires</strong>!
+                                </div>
+
+                                <div class="p-3 bg-light rounded border small mb-3">
+                                    <div class="fw-bold text-navy mb-2">3-Step 60-Second Setup:</div>
+                                    <ol class="ps-3 mb-2" style="line-height: 1.65;">
+                                        <li>Click <strong>Copy Script Code</strong> below.</li>
+                                        <li>Open <a href="https://script.google.com" target="_blank" rel="noopener" class="fw-semibold">script.google.com</a> (with your Google Drive Gmail), click <strong>New project</strong>, delete existing code, paste this code, and press <strong>Save</strong>.</li>
+                                        <li>Click <strong>Deploy &rarr; New deployment</strong> &rarr; Select type (gear icon): <strong>Web app</strong> &rarr; Execute as: <strong>Me</strong> &rarr; Who has access: <strong>Anyone</strong> &rarr; Click <strong>Deploy</strong>.<br>
+                                            <span class="text-muted">(If Google says "Google hasn't verified this app", click <strong>Advanced &rarr; Go to Untitled project (unsafe) &rarr; Allow</strong> — it's your own script!)</span>
+                                        </li>
+                                        <li>Copy the <strong>Web app URL</strong> (<code>https://script.google.com/macros/s/.../exec</code>), paste it below, and click <strong>Save &amp; Connect</strong>.</li>
+                                    </ol>
+
+                                    <div class="d-flex justify-content-between align-items-center mb-1">
+                                        <span class="fw-semibold text-navy">Google Apps Script Code (<code>Code.gs</code>)</span>
+                                        <button type="button" class="btn btn-xs btn-outline-primary py-0 px-2 btn-copy" data-copy-target="#appsScriptCodeBox">
+                                            <i class="bi bi-clipboard me-1"></i> Copy Script Code
+                                        </button>
+                                    </div>
+                                    <textarea id="appsScriptCodeBox" class="form-control form-control-sm font-monospace bg-white" rows="4" readonly style="font-size: 0.72rem;"><?= e($appsScriptCode) ?></textarea>
+                                </div>
+
+                                <div class="mb-3">
+                                    <label class="form-label small fw-semibold">Deployed Google Apps Script Web App URL</label>
+                                    <input type="url" class="form-control form-control-sm font-monospace" id="appsScriptUrlInput"
+                                           value="<?= e($appsScriptUrl) ?>" placeholder="https://script.google.com/macros/s/AKfycb.../exec">
+                                </div>
+
+                                <button type="button" class="btn btn-success btn-sm fw-semibold" id="btnSaveAppsScript">
+                                    <i class="bi bi-check-circle-fill me-1"></i> Save &amp; Connect Google Drive
                                 </button>
                             </div>
-                        </div>
 
-                        <div class="mb-3">
-                            <label class="form-label small fw-semibold">Google Client ID</label>
-                            <input type="text" class="form-control form-control-sm font-monospace" id="gdriveClientId"
-                                   value="<?= e($clientId) ?>" placeholder="1234567890-xxxxxxxx.apps.googleusercontent.com">
-                        </div>
+                            <!-- TAB 2: ADVANCED OAUTH 2.0 -->
+                            <div class="tab-pane fade <?= $gdriveMode === 'oauth' ? 'show active' : '' ?>" id="paneOAuth" role="tabpanel">
+                                <div class="alert alert-light border small mb-3">
+                                    <div class="fw-bold text-navy mb-1"><i class="bi bi-exclamation-circle text-warning me-1"></i> Important Note on Google Verification:</div>
+                                    Do <strong>NOT</strong> submit your app to Google Branding Verification or Verification Center (Google rejects private/login-protected URLs). Instead, keep your app in <strong>Testing</strong> mode and add your Gmail under <strong>Audience &rarr; Test Users</strong>, or simply use the <strong>Easy Mode (Apps Script)</strong> tab!
+                                </div>
 
-                        <div class="mb-3">
-                            <label class="form-label small fw-semibold">Google Client Secret</label>
-                            <input type="password" class="form-control form-control-sm font-monospace" id="gdriveClientSecret"
-                                   value="" placeholder="<?= $hasSecret ? '•••••••••••• (Already saved — leave blank to keep)' : 'GOCSPX-xxxxxxxxxxxxxxxx' ?>">
-                        </div>
+                                <div class="mb-3">
+                                    <label class="form-label small fw-semibold">Authorized Redirect URI <span class="text-muted fw-normal">(Paste this into Google Cloud Console)</span></label>
+                                    <div class="input-group input-group-sm">
+                                        <input type="text" class="form-control bg-light font-monospace" id="gdriveRedirectUri" value="<?= e($redirectUri) ?>" readonly>
+                                        <button type="button" class="btn btn-outline-secondary btn-copy" data-copy-target="#gdriveRedirectUri">
+                                            <i class="bi bi-clipboard me-1"></i> Copy
+                                        </button>
+                                    </div>
+                                </div>
 
-                        <div class="d-flex flex-wrap gap-2">
-                            <button type="button" class="btn btn-navy btn-sm fw-semibold" id="btnSaveCredentials">
-                                <i class="bi bi-floppy me-1"></i> Save Credentials
-                            </button>
-                            <button type="button" class="btn btn-danger btn-sm fw-semibold" id="btnConnectGoogle">
-                                <i class="bi bi-google me-1"></i> <?= $isConnected ? 'Reconnect Google Drive' : 'Connect Google Drive' ?>
-                            </button>
+                                <div class="mb-3">
+                                    <label class="form-label small fw-semibold">Google Client ID</label>
+                                    <input type="text" class="form-control form-control-sm font-monospace" id="gdriveClientId"
+                                           value="<?= e($clientId) ?>" placeholder="1234567890-xxxxxxxx.apps.googleusercontent.com">
+                                </div>
+
+                                <div class="mb-3">
+                                    <label class="form-label small fw-semibold">Google Client Secret</label>
+                                    <input type="password" class="form-control form-control-sm font-monospace" id="gdriveClientSecret"
+                                           value="" placeholder="<?= $hasSecret ? '•••••••••••• (Already saved — leave blank to keep)' : 'GOCSPX-xxxxxxxxxxxxxxxx' ?>">
+                                </div>
+
+                                <div class="d-flex flex-wrap gap-2">
+                                    <button type="button" class="btn btn-navy btn-sm fw-semibold" id="btnSaveCredentials">
+                                        <i class="bi bi-floppy me-1"></i> Save Credentials
+                                    </button>
+                                    <button type="button" class="btn btn-danger btn-sm fw-semibold" id="btnConnectGoogle">
+                                        <i class="bi bi-google me-1"></i> <?= $isConnected && $gdriveMode === 'oauth' ? 'Reconnect Google Drive' : 'Connect Google Drive' ?>
+                                    </button>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -447,11 +506,23 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     </button>
                                 </div>
 
-                                <div class="input-group input-group-sm">
-                                    <input type="text" class="form-control" id="pasteDriveFolderInput" placeholder="Or paste Google Drive Folder URL / ID" <?= !$isConnected ? 'disabled' : '' ?>>
+                                <div class="input-group input-group-sm mb-2">
+                                    <input type="text" class="form-control" id="pasteDriveFolderInput" placeholder="Or paste Google Drive Folder URL / ID (e.g. KhSoft-Clients-Backup)" <?= !$isConnected ? 'disabled' : '' ?>>
                                     <button type="button" class="btn btn-outline-secondary" id="btnVerifyDriveFolder" <?= !$isConnected ? 'disabled' : '' ?>>
                                         <i class="bi bi-check2-circle me-1"></i> Use Folder
                                     </button>
+                                </div>
+
+                                <div class="form-check form-switch pt-2 border-top mb-1">
+                                    <input class="form-check-input" type="checkbox" id="backupUseBizSubfolder" name="backup_gdrive_use_business_subfolder" value="1" <?= $useBizSub ? 'checked' : '' ?>>
+                                    <label class="form-check-label small fw-semibold text-navy" for="backupUseBizSubfolder">
+                                        Auto-create &amp; save inside Business Name subfolder
+                                    </label>
+                                </div>
+                                <div class="small bg-white border rounded px-2 py-1 text-muted">
+                                    <i class="bi bi-diagram-3 text-primary me-1"></i>
+                                    Path: <strong id="folderPathPreview"><?= e($folderName) ?><?= $useBizSub ? ' / ' . e($bizFolderName) : '' ?></strong>
+                                    <span class="text-secondary">(auto-creates <code><?= e($bizFolderName) ?></code> once if not present)</span>
                                 </div>
                             </div>
 
@@ -632,6 +703,29 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     });
 
+    document.getElementById('btnSaveAppsScript')?.addEventListener('click', async function() {
+        const url = document.getElementById('appsScriptUrlInput').value.trim();
+        if (!url) {
+            showToast('Please paste your Google Apps Script Web App URL first.', 'warning');
+            document.getElementById('appsScriptUrlInput').focus();
+            return;
+        }
+        const btn = this;
+        const orig = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Connecting...';
+        try {
+            const res = await postBackupAction('save_apps_script', { web_app_url: url });
+            showToast(res.message || 'Done', res.success ? 'success' : 'danger');
+            if (res.success) setTimeout(() => window.location.reload(), 700);
+        } catch (err) {
+            showToast('Error: ' + err.message, 'danger');
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = orig;
+        }
+    });
+
     async function saveCredentials() {
         const clientId = document.getElementById('gdriveClientId').value.trim();
         const clientSecret = document.getElementById('gdriveClientSecret').value.trim();
@@ -684,12 +778,24 @@ document.addEventListener('DOMContentLoaded', function() {
     const folderSelect = document.getElementById('driveFolderSelect');
     const hiddenFolderId = document.getElementById('backupFolderId');
     const hiddenFolderName = document.getElementById('backupFolderName');
+    const useBizSubSwitch = document.getElementById('backupUseBizSubfolder');
+    const folderPathPreview = document.getElementById('folderPathPreview');
+    const bizFolderLabel = <?= json_encode($bizFolderName) ?>;
+
+    function refreshPathPreview() {
+        if (!folderPathPreview) return;
+        const base = hiddenFolderName.value || 'My Drive (Root)';
+        folderPathPreview.textContent = (useBizSubSwitch && useBizSubSwitch.checked) ? `${base} / ${bizFolderLabel}` : base;
+    }
 
     folderSelect?.addEventListener('change', function() {
         const opt = this.options[this.selectedIndex];
         hiddenFolderId.value = this.value;
         hiddenFolderName.value = opt ? opt.textContent.replace(' (Current)', '').trim() : this.value;
+        refreshPathPreview();
     });
+
+    useBizSubSwitch?.addEventListener('change', refreshPathPreview);
 
     document.getElementById('btnLoadDriveFolders')?.addEventListener('click', async function() {
         const btn = this;

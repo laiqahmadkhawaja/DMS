@@ -19,6 +19,10 @@ $action = $_POST['action'] ?? $_GET['action'] ?? '';
 
 if ($action === 'download_local') {
     require_permission('settings_manage');
+    if (!function_exists('is_gdrive_backup_feature_enabled') || !is_gdrive_backup_feature_enabled()) {
+        http_response_code(403);
+        exit('Access denied.');
+    }
     $file = basename((string)($_GET['file'] ?? ''));
     if ($file === '' || strpos($file, 'dms_backup_') !== 0) {
         http_response_code(400);
@@ -70,8 +74,35 @@ if (!has_permission('settings_manage')) {
     exit;
 }
 
+if (!function_exists('is_gdrive_backup_feature_enabled') || !is_gdrive_backup_feature_enabled()) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'This feature is hidden/disabled for this installation.']);
+    exit;
+}
+
 try {
     switch ($action) {
+        case 'save_apps_script':
+            $webAppUrl = trim((string)($_POST['web_app_url'] ?? ''));
+            $res = gdrive_connect_apps_script($webAppUrl);
+
+            if (function_exists('log_audit')) {
+                log_audit('update', 'backup', 'apps_script_connect', 'Connected Google Drive via Apps Script Bridge (' . ($res['email'] ?? '') . ')');
+            }
+
+            echo json_encode([
+                'success' => true,
+                'email'   => $res['email'],
+                'message' => 'Google Drive connected via Apps Script Bridge (' . $res['email'] . ')! You can now pick a folder and backup.'
+            ]);
+            break;
+
+        case 'switch_mode':
+            $mode = ($_POST['mode'] ?? '') === 'oauth' ? 'oauth' : 'apps_script';
+            update_setting('backup_gdrive_mode', $mode, 'backup');
+            echo json_encode(['success' => true, 'mode' => $mode]);
+            break;
+
         case 'save_credentials':
             $clientId     = trim((string)($_POST['client_id'] ?? ''));
             $clientSecret = trim((string)($_POST['client_secret'] ?? ''));
@@ -104,6 +135,7 @@ try {
             $driveKeep      = max(0, (int)($_POST['backup_drive_keep_count'] ?? 30));
             $localKeep      = max(0, (int)($_POST['backup_local_keep_count'] ?? 3));
             $pseudoCron     = !empty($_POST['backup_pseudo_cron']) ? '1' : '0';
+            $useBizSub      = !empty($_POST['backup_gdrive_use_business_subfolder']) ? '1' : '0';
 
             if (!preg_match('/^([01]\d|2[0-3]):([0-5]\d)$/', $scheduleTime)) {
                 throw new RuntimeException('Invalid schedule time. Use 24-hour HH:MM format.');
@@ -133,6 +165,9 @@ try {
                 $folderName = $folderId;
             }
 
+            $prevTime = trim(get_setting('backup_schedule_time', '02:00', true));
+            $prevAuto = get_setting('backup_auto_enabled', '0', true);
+
             update_setting('backup_auto_enabled', $autoEnabled, 'backup');
             update_setting('backup_schedule_time', $scheduleTime, 'backup');
             update_setting('backup_timezone', $timezone, 'backup');
@@ -142,14 +177,23 @@ try {
             update_setting('backup_drive_keep_count', (string)$driveKeep, 'backup');
             update_setting('backup_local_keep_count', (string)$localKeep, 'backup');
             update_setting('backup_pseudo_cron', $pseudoCron, 'backup');
+            update_setting('backup_gdrive_use_business_subfolder', $useBizSub, 'backup');
 
-            if (function_exists('log_audit')) {
-                log_audit('update', 'backup', 'schedule_config', "Auto={$autoEnabled}, Time={$scheduleTime}, Folder={$folderName} ({$folderId})");
+            if ($scheduleTime !== $prevTime || ($autoEnabled === '1' && $prevAuto !== '1')) {
+                update_setting('backup_last_run_date', '', 'backup');
+                if (get_setting('backup_last_status', '', true) === 'failed') {
+                    update_setting('backup_last_status', '', 'backup');
+                }
             }
 
+            if (function_exists('log_audit')) {
+                log_audit('update', 'backup', 'schedule_config', "Auto={$autoEnabled}, Time={$scheduleTime}, ParentFolder={$folderName} ({$folderId}), BizSubfolder={$useBizSub}");
+            }
+
+            $bizPreview = $useBizSub === '1' ? ($folderName . ' / ' . backup_get_business_folder_name()) : $folderName;
             echo json_encode([
                 'success'     => true,
-                'message'     => "Backup settings saved! Scheduled daily at {$scheduleTime} into \"{$folderName}\".",
+                'message'     => "Backup settings saved! Scheduled daily at {$scheduleTime} into \"{$bizPreview}\".",
                 'folder_id'   => $folderId,
                 'folder_name' => $folderName
             ]);

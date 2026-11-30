@@ -110,9 +110,251 @@ function backup_format_bytes(int $bytes): string {
 }
 
 /**
- * Check if Google Drive OAuth credentials and refresh token are configured.
+ * Get active Google Drive connection mode ('apps_script' or 'oauth').
+ */
+function gdrive_get_mode(): string {
+    $mode = trim(get_setting('backup_gdrive_mode', 'apps_script', true));
+    return $mode === 'oauth' ? 'oauth' : 'apps_script';
+}
+
+/**
+ * Get or generate the shared secret key for the Google Apps Script Web App.
+ */
+function backup_get_apps_script_secret(bool $regenerate = false): string {
+    $secret = $regenerate ? '' : trim(get_setting('backup_apps_script_secret', '', true));
+    if ($secret === '') {
+        $secret = bin2hex(random_bytes(16));
+        update_setting('backup_apps_script_secret', $secret, 'backup');
+    }
+    return $secret;
+}
+
+/**
+ * Generate ready-to-paste Google Apps Script (Code.gs) source for the user.
+ */
+function gdrive_get_apps_script_template(): string {
+    $secret = backup_get_apps_script_secret();
+    return <<<JS
+const SECRET_KEY = "{$secret}";
+
+function doPost(e) {
+  try {
+    const data = JSON.parse(e.postData.contents);
+    if (!data || data.secret !== SECRET_KEY) {
+      return jsonOut({ success: false, message: "Unauthorized: invalid secret key." });
+    }
+
+    const action = data.action || "ping";
+
+    if (action === "ping") {
+      let email = "";
+      try { email = Session.getEffectiveUser().getEmail() || ""; } catch (err) {}
+      return jsonOut({
+        success: true,
+        version: 2,
+        email: email || "Google Drive Connected",
+        message: "Google Apps Script Bridge is connected!"
+      });
+    }
+
+    if (action === "list_folders") {
+      const folders = [];
+      const it = DriveApp.getFolders();
+      while (it.hasNext() && folders.length < 200) {
+        const f = it.next();
+        if (!f.isTrashed()) {
+          folders.push({ id: f.getId(), name: f.getName(), webViewLink: f.getUrl() });
+        }
+      }
+      folders.sort((a, b) => a.name.localeCompare(b.name));
+      return jsonOut({ success: true, folders: folders });
+    }
+
+    if (action === "verify_folder") {
+      const fid = data.folder_id || "root";
+      if (fid === "root") {
+        return jsonOut({
+          success: true,
+          folder: { id: "root", name: "My Drive (Root)", webViewLink: "https://drive.google.com/drive/my-drive" }
+        });
+      }
+      const folder = DriveApp.getFolderById(fid);
+      if (folder.isTrashed()) {
+        return jsonOut({ success: false, message: "Folder is in Trash." });
+      }
+      return jsonOut({
+        success: true,
+        folder: { id: folder.getId(), name: folder.getName(), webViewLink: folder.getUrl() }
+      });
+    }
+
+    if (action === "create_folder") {
+      const name = (data.folder_name || "").trim();
+      if (!name) return jsonOut({ success: false, message: "Folder name is required." });
+      const parent = (data.parent_id && data.parent_id !== "root")
+        ? DriveApp.getFolderById(data.parent_id)
+        : DriveApp.getRootFolder();
+      const created = parent.createFolder(name);
+      return jsonOut({
+        success: true,
+        folder: { id: created.getId(), name: created.getName(), webViewLink: created.getUrl() }
+      });
+    }
+
+    if (action === "upload") {
+      let folder = (data.folder_id && data.folder_id !== "root")
+        ? DriveApp.getFolderById(data.folder_id)
+        : DriveApp.getRootFolder();
+
+      let subfolderCreated = false;
+      const subName = (data.business_subfolder || "").trim();
+      if (subName) {
+        let foundSub = null;
+        const sit = folder.getFoldersByName(subName);
+        while (sit.hasNext()) {
+          const cand = sit.next();
+          if (!cand.isTrashed()) {
+            foundSub = cand;
+            break;
+          }
+        }
+        if (foundSub) {
+          folder = foundSub;
+        } else {
+          folder = folder.createFolder(subName);
+          subfolderCreated = true;
+        }
+      }
+
+      const bytes = Utilities.base64Decode(data.content_base64);
+      const blob = Utilities.newBlob(bytes, data.mime_type || "application/zip", data.filename);
+      const file = folder.createFile(blob);
+      file.setDescription("DMS Automated Backup (" + new Date().toISOString() + ")");
+
+      const keep = parseInt(data.keep_count || "0", 10);
+      let pruned = 0;
+      if (keep > 0) {
+        const existing = [];
+        const fit = folder.getFiles();
+        while (fit.hasNext()) {
+          const item = fit.next();
+          if (!item.isTrashed() && item.getName().indexOf("dms_backup_") === 0) {
+            existing.push({ file: item, time: item.getDateCreated().getTime() });
+          }
+        }
+        existing.sort((a, b) => b.time - a.time);
+        for (let i = keep; i < existing.length; i++) {
+          existing[i].file.setTrashed(true);
+          pruned++;
+        }
+      }
+
+      return jsonOut({
+        success: true,
+        file: { id: file.getId(), name: file.getName(), size: file.getSize(), webViewLink: file.getUrl() },
+        subfolder: { id: folder.getId(), name: folder.getName(), webViewLink: folder.getUrl(), created: subfolderCreated },
+        pruned: pruned
+      });
+    }
+
+    return jsonOut({ success: false, message: "Unknown action: " + action });
+  } catch (err) {
+    return jsonOut({ success: false, message: String(err && err.message ? err.message : err) });
+  }
+}
+
+function doGet() {
+  return jsonOut({ success: true, status: "DMS Google Drive Bridge is active." });
+}
+
+function jsonOut(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+JS;
+}
+
+/**
+ * Call the deployed Google Apps Script Web App (follows Google's 302 redirect cleanly).
+ */
+function gdrive_apps_script_call(string $action, array $payload = [], int $timeout = 120, ?string $overrideUrl = null): array {
+    if (!function_exists('curl_init')) {
+        throw new RuntimeException('PHP cURL extension is not enabled on this server.');
+    }
+
+    $url = trim($overrideUrl ?? get_setting('backup_apps_script_url', '', true));
+    if ($url === '' || !preg_match('#^https://script\.google\.com/#i', $url)) {
+        throw new RuntimeException('Please enter a valid Google Apps Script Web App URL (starts with https://script.google.com/).');
+    }
+
+    $body = json_encode(array_merge($payload, [
+        'action' => $action,
+        'secret' => backup_get_apps_script_secret()
+    ]), JSON_UNESCAPED_UNICODE);
+
+    $ch = curl_init();
+    curl_setopt($ch, CURLOPT_URL, $url);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_POST, true);
+    curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
+    curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json; charset=UTF-8', 'Accept: application/json']);
+    curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+    curl_setopt($ch, CURLOPT_MAXREDIRS, 5);
+    curl_setopt($ch, CURLOPT_TIMEOUT, $timeout);
+    curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 15);
+    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+    curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
+
+    $raw = curl_exec($ch);
+    $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $curlErr = curl_error($ch);
+    curl_close($ch);
+
+    if ($raw === false) {
+        throw new RuntimeException('Network error contacting Google Apps Script: ' . ($curlErr ?: 'Unknown error'));
+    }
+
+    $json = json_decode($raw, true);
+    if (!is_array($json)) {
+        if (stripos($raw, '<html') !== false || stripos($raw, 'accounts.google.com') !== false) {
+            throw new RuntimeException('Google Apps Script returned a login page instead of JSON. In Apps Script Deploy settings, set "Who has access" to "Anyone" and deploy a New Version.');
+        }
+        throw new RuntimeException("Unexpected response from Google Apps Script (HTTP {$httpCode}).");
+    }
+
+    if (empty($json['success'])) {
+        throw new RuntimeException((string)($json['message'] ?? 'Google Apps Script returned an error.'));
+    }
+
+    return $json;
+}
+
+/**
+ * Save & verify a Google Apps Script Web App URL.
+ */
+function gdrive_connect_apps_script(string $webAppUrl): array {
+    $webAppUrl = trim($webAppUrl);
+    $res = gdrive_apps_script_call('ping', [], 30, $webAppUrl);
+
+    $email = trim((string)($res['email'] ?? 'Google Drive Connected'));
+    update_setting('backup_gdrive_mode', 'apps_script', 'backup');
+    update_setting('backup_apps_script_url', $webAppUrl, 'backup');
+    update_setting('backup_apps_script_verified', '1', 'backup');
+    update_setting('backup_gdrive_email', $email, 'backup');
+
+    return ['email' => $email, 'message' => (string)($res['message'] ?? 'Connected!')];
+}
+
+/**
+ * Check if Google Drive is connected (supports both Apps Script Bridge and OAuth 2.0).
  */
 function gdrive_is_connected(): bool {
+    if (gdrive_get_mode() === 'apps_script') {
+        $url      = trim(get_setting('backup_apps_script_url', '', true));
+        $verified = get_setting('backup_apps_script_verified', '0', true) === '1';
+        return $url !== '' && $verified;
+    }
+
     $clientId     = trim(get_setting('backup_gdrive_client_id', '', true));
     $clientSecret = trim(get_setting('backup_gdrive_client_secret', '', true));
     $refreshToken = trim(get_setting('backup_gdrive_refresh_token', '', true));
@@ -260,6 +502,7 @@ function gdrive_exchange_code(string $code): array {
     $expiresIn   = (int)($data['expires_in'] ?? 3500);
     $expiresAt   = time() + max(60, $expiresIn - 60);
 
+    update_setting('backup_gdrive_mode', 'oauth', 'backup');
     update_setting('backup_gdrive_access_token', $accessToken, 'backup');
     update_setting('backup_gdrive_token_expires_at', (string)$expiresAt, 'backup');
 
@@ -344,9 +587,16 @@ function gdrive_get_valid_access_token(): string {
 }
 
 /**
- * Disconnect Google Drive and clear stored OAuth tokens.
+ * Disconnect Google Drive and clear stored connection credentials.
  */
 function gdrive_disconnect(): void {
+    if (gdrive_get_mode() === 'apps_script') {
+        update_setting('backup_apps_script_verified', '0', 'backup');
+        update_setting('backup_apps_script_url', '', 'backup');
+        update_setting('backup_gdrive_email', '', 'backup');
+        return;
+    }
+
     $token = trim(get_setting('backup_gdrive_refresh_token', '', true));
     if ($token !== '') {
         try {
@@ -372,6 +622,16 @@ function gdrive_disconnect(): void {
  * List Google Drive folders accessible to the connected account.
  */
 function gdrive_list_folders(string $search = ''): array {
+    if (gdrive_get_mode() === 'apps_script') {
+        $res = gdrive_apps_script_call('list_folders', [], 45);
+        $folders = $res['folders'] ?? [];
+        $search = trim($search);
+        if ($search !== '') {
+            $folders = array_values(array_filter($folders, static fn($f) => stripos((string)($f['name'] ?? ''), $search) !== false));
+        }
+        return $folders;
+    }
+
     $token = gdrive_get_valid_access_token();
     $q = "mimeType = 'application/vnd.google-apps.folder' and trashed = false";
     $search = trim($search);
@@ -409,6 +669,14 @@ function gdrive_get_folder_info(string $folderId): array {
         ];
     }
 
+    if (gdrive_get_mode() === 'apps_script') {
+        $res = gdrive_apps_script_call('verify_folder', ['folder_id' => $folderId], 30);
+        if (empty($res['folder']['id'])) {
+            throw new RuntimeException('Folder not found or inaccessible in Google Drive.');
+        }
+        return $res['folder'];
+    }
+
     $token = gdrive_get_valid_access_token();
     $url = GDRIVE_API_BASE . '/files/' . rawurlencode($folderId) . '?' . http_build_query([
         'fields'            => 'id,name,mimeType,trashed,webViewLink',
@@ -444,6 +712,17 @@ function gdrive_create_folder(string $folderName, string $parentId = 'root'): ar
         throw new RuntimeException('Folder name cannot be empty.');
     }
 
+    if (gdrive_get_mode() === 'apps_script') {
+        $res = gdrive_apps_script_call('create_folder', [
+            'folder_name' => $folderName,
+            'parent_id'   => $parentId !== '' ? $parentId : 'root'
+        ], 30);
+        if (empty($res['folder']['id'])) {
+            throw new RuntimeException('Failed to create Google Drive folder via Apps Script.');
+        }
+        return $res['folder'];
+    }
+
     $token = gdrive_get_valid_access_token();
     $payload = [
         'name'     => $folderName,
@@ -474,9 +753,148 @@ function gdrive_create_folder(string $folderName, string $parentId = 'root'): ar
 }
 
 /**
- * Upload a local backup file to Google Drive using 2MB Resumable Upload chunks.
+ * Sanitize current Business Name into a clean Google Drive subfolder name.
  */
-function gdrive_upload_file(string $localPath, string $remoteName, string $folderId = 'root'): array {
+function backup_get_business_folder_name(): string {
+    $raw = trim((string)get_setting('distributor_name', defined('CLIENT_NAME') ? CLIENT_NAME : 'DMS_Client', true));
+    $clean = preg_replace('/[\\\\\\/:\*\?"<>\|]+/', '-', $raw);
+    $clean = trim((string)preg_replace('/\s+/', ' ', (string)$clean));
+    return $clean !== '' ? $clean : 'DMS_Client';
+}
+
+/**
+ * Find or create (one-time) a business-named subfolder inside $parentId in OAuth mode.
+ */
+function gdrive_ensure_business_subfolder(string $parentId, string $subfolderName): array {
+    $parentId = $parentId !== '' ? $parentId : 'root';
+    $subfolderName = trim($subfolderName);
+    if ($subfolderName === '') {
+        return gdrive_get_folder_info($parentId);
+    }
+
+    $token = gdrive_get_valid_access_token();
+    $escapedParent = str_replace(["\\", "'"], ["\\\\", "\\'"], $parentId);
+    $escapedName   = str_replace(["\\", "'"], ["\\\\", "\\'"], $subfolderName);
+
+    $q = "'{$escapedParent}' in parents and mimeType = 'application/vnd.google-apps.folder' and name = '{$escapedName}' and trashed = false";
+    $url = GDRIVE_API_BASE . '/files?' . http_build_query([
+        'q'                         => $q,
+        'fields'                    => 'files(id,name,webViewLink)',
+        'pageSize'                  => 5,
+        'supportsAllDrives'         => 'true',
+        'includeItemsFromAllDrives' => 'true'
+    ]);
+
+    $resp = gdrive_http_request($url, 'GET', ['Authorization: Bearer ' . $token], null, 30);
+    if ($resp['status'] >= 200 && $resp['status'] < 300 && !empty($resp['json']['files'][0]['id'])) {
+        $f = $resp['json']['files'][0];
+        return [
+            'id'          => (string)$f['id'],
+            'name'        => (string)$f['name'],
+            'webViewLink' => (string)($f['webViewLink'] ?? ('https://drive.google.com/drive/folders/' . $f['id'])),
+            'created'     => false
+        ];
+    }
+
+    $created = gdrive_create_folder($subfolderName, $parentId);
+    $created['created'] = true;
+    return $created;
+}
+
+/**
+ * Resolve (and create one-time if missing) the Business Name subfolder inside $parentId.
+ * Works uniformly across OAuth 2.0, Apps Script v2, and already-deployed Apps Script v1.
+ */
+function gdrive_resolve_target_folder(string $parentId, string $bizFolderName): array {
+    $parentId = $parentId !== '' ? $parentId : 'root';
+    $bizFolderName = trim($bizFolderName);
+    if ($bizFolderName === '') {
+        return [
+            'id'                   => $parentId,
+            'name'                 => '',
+            'webViewLink'          => '',
+            'created'              => false,
+            'use_script_subfolder' => false
+        ];
+    }
+
+    $cachedSubId    = trim(get_setting('backup_gdrive_resolved_subfolder_id', '', true));
+    $cachedParentId = trim(get_setting('backup_gdrive_resolved_parent_id', '', true));
+    $cachedSubName  = trim(get_setting('backup_gdrive_resolved_subfolder_name', '', true));
+
+    if ($cachedSubId !== '' && $cachedParentId === $parentId && strcasecmp($cachedSubName, $bizFolderName) === 0) {
+        try {
+            $info = gdrive_get_folder_info($cachedSubId);
+            return [
+                'id'                   => $info['id'],
+                'name'                 => $info['name'],
+                'webViewLink'          => $info['webViewLink'],
+                'created'              => false,
+                'use_script_subfolder' => false
+            ];
+        } catch (Throwable $e) {
+            // Cached subfolder no longer valid; re-resolve below
+        }
+    }
+
+    if (gdrive_get_mode() === 'oauth') {
+        $sub = gdrive_ensure_business_subfolder($parentId, $bizFolderName);
+        update_setting('backup_gdrive_resolved_subfolder_id', $sub['id'], 'backup');
+        update_setting('backup_gdrive_resolved_subfolder_url', $sub['webViewLink'], 'backup');
+        update_setting('backup_gdrive_resolved_parent_id', $parentId, 'backup');
+        update_setting('backup_gdrive_resolved_subfolder_name', $sub['name'], 'backup');
+        $sub['use_script_subfolder'] = false;
+        return $sub;
+    }
+
+    // Apps Script v2 handles exact-parent subfolder lookup inside upload()
+    $ping = gdrive_apps_script_call('ping', [], 20);
+    if ((int)($ping['version'] ?? 1) >= 2) {
+        return [
+            'id'                   => $parentId,
+            'name'                 => $bizFolderName,
+            'webViewLink'          => '',
+            'created'              => false,
+            'use_script_subfolder' => true
+        ];
+    }
+
+    // Apps Script v1 fallback: check via list_folders and create once inside $parentId if missing
+    $folders = gdrive_list_folders($bizFolderName);
+    $exactMatch = null;
+    foreach ($folders as $f) {
+        if (isset($f['name']) && strcasecmp(trim((string)$f['name']), $bizFolderName) === 0) {
+            $exactMatch = $f;
+            break;
+        }
+    }
+
+    $created = false;
+    if ($exactMatch && !empty($exactMatch['id'])) {
+        $sub = [
+            'id'          => (string)$exactMatch['id'],
+            'name'        => (string)$exactMatch['name'],
+            'webViewLink' => (string)($exactMatch['webViewLink'] ?? ('https://drive.google.com/drive/folders/' . $exactMatch['id']))
+        ];
+    } else {
+        $sub = gdrive_create_folder($bizFolderName, $parentId);
+        $created = true;
+    }
+
+    update_setting('backup_gdrive_resolved_subfolder_id', $sub['id'], 'backup');
+    update_setting('backup_gdrive_resolved_subfolder_url', $sub['webViewLink'], 'backup');
+    update_setting('backup_gdrive_resolved_parent_id', $parentId, 'backup');
+    update_setting('backup_gdrive_resolved_subfolder_name', $sub['name'], 'backup');
+
+    $sub['created'] = $created;
+    $sub['use_script_subfolder'] = false;
+    return $sub;
+}
+
+/**
+ * Upload a local backup file to Google Drive (Apps Script Bridge or OAuth 2MB Resumable Upload).
+ */
+function gdrive_upload_file(string $localPath, string $remoteName, string $folderId = 'root', int $keepCount = 0, string $businessSubfolder = ''): array {
     if (!is_file($localPath) || !is_readable($localPath)) {
         throw new RuntimeException("Backup file not readable: {$localPath}");
     }
@@ -486,10 +904,48 @@ function gdrive_upload_file(string $localPath, string $remoteName, string $folde
         throw new RuntimeException('Backup file is empty.');
     }
 
-    $token    = gdrive_get_valid_access_token();
     $ext      = strtolower(pathinfo($remoteName, PATHINFO_EXTENSION));
     $mimeType = $ext === 'zip' ? 'application/zip' : ($ext === 'gz' ? 'application/gzip' : 'application/sql');
     $targetId = $folderId !== '' ? $folderId : 'root';
+
+    if (gdrive_get_mode() === 'apps_script') {
+        if ($fileSize > 35 * 1024 * 1024) {
+            throw new RuntimeException('Backup exceeds 35MB Apps Script upload limit. Switch to OAuth 2.0 mode for very large backups.');
+        }
+        $rawBytes = file_get_contents($localPath);
+        if ($rawBytes === false) {
+            throw new RuntimeException('Unable to read backup file.');
+        }
+        $res = gdrive_apps_script_call('upload', [
+            'folder_id'          => $targetId,
+            'business_subfolder' => trim($businessSubfolder),
+            'filename'           => $remoteName,
+            'mime_type'          => $mimeType,
+            'content_base64'     => base64_encode($rawBytes),
+            'keep_count'         => $keepCount
+        ], 180);
+        unset($rawBytes);
+
+        if (empty($res['file']['id'])) {
+            throw new RuntimeException('Apps Script upload completed without returning a file ID.');
+        }
+        return [
+            'id'          => (string)$res['file']['id'],
+            'name'        => (string)($res['file']['name'] ?? $remoteName),
+            'size'        => (int)($res['file']['size'] ?? $fileSize),
+            'webViewLink' => (string)($res['file']['webViewLink'] ?? ('https://drive.google.com/file/d/' . $res['file']['id'] . '/view')),
+            'subfolder'   => $res['subfolder'] ?? null,
+            'pruned'      => (int)($res['pruned'] ?? 0)
+        ];
+    }
+
+    $subfolderInfo = null;
+    if (trim($businessSubfolder) !== '') {
+        $subfolderInfo = gdrive_ensure_business_subfolder($targetId, $businessSubfolder);
+        $targetId = $subfolderInfo['id'];
+    }
+
+    $token    = gdrive_get_valid_access_token();
 
     $metadata = [
         'name'          => $remoteName,
@@ -572,7 +1028,8 @@ function gdrive_upload_file(string $localPath, string $remoteName, string $folde
         'id'          => (string)$finalJson['id'],
         'name'        => (string)($finalJson['name'] ?? $remoteName),
         'size'        => (int)($finalJson['size'] ?? $fileSize),
-        'webViewLink' => (string)($finalJson['webViewLink'] ?? ('https://drive.google.com/file/d/' . $finalJson['id'] . '/view'))
+        'webViewLink' => (string)($finalJson['webViewLink'] ?? ('https://drive.google.com/file/d/' . $finalJson['id'] . '/view')),
+        'subfolder'   => $subfolderInfo
     ];
 }
 
@@ -964,18 +1421,56 @@ function backup_run_full(string $triggerType = 'manual', ?int $userId = null): a
 
         if (gdrive_is_connected()) {
             try {
-                $uploaded = gdrive_upload_file($filepath, $filename, $folderId);
+                $useBizSubfolder = get_setting('backup_gdrive_use_business_subfolder', '1', true) === '1';
+                $bizFolderName   = $useBizSubfolder ? backup_get_business_folder_name() : '';
+
+                $targetFolderId  = $folderId;
+                $scriptSubName   = '';
+                $resolvedLocal   = null;
+
+                if ($useBizSubfolder && $bizFolderName !== '') {
+                    $resolvedLocal = gdrive_resolve_target_folder($folderId, $bizFolderName);
+                    if (!empty($resolvedLocal['use_script_subfolder'])) {
+                        $scriptSubName = $bizFolderName;
+                    } else {
+                        $targetFolderId = $resolvedLocal['id'];
+                    }
+                }
+
+                $uploaded = gdrive_upload_file($filepath, $filename, $targetFolderId, $driveKeepCount, $scriptSubName);
                 $driveFileId  = $uploaded['id'];
                 $driveWebLink = $uploaded['webViewLink'];
                 $driveStatus  = 'uploaded';
                 $overallStatus = 'success';
-                $messages[] = 'Uploaded to Google Drive';
 
-                if ($driveKeepCount > 0) {
-                    $removedDrive = gdrive_cleanup_old_backups($folderId, $driveKeepCount);
+                $resolvedSub = $uploaded['subfolder'] ?? $resolvedLocal;
+                $effectiveFolderId = !empty($resolvedSub['id']) ? (string)$resolvedSub['id'] : $targetFolderId;
+                if ($useBizSubfolder && !empty($resolvedSub['id'])) {
+                    update_setting('backup_gdrive_resolved_subfolder_id', (string)$resolvedSub['id'], 'backup');
+                    update_setting('backup_gdrive_resolved_subfolder_url', (string)($resolvedSub['webViewLink'] ?? ''), 'backup');
+                    update_setting('backup_gdrive_resolved_parent_id', $folderId, 'backup');
+                    update_setting('backup_gdrive_resolved_subfolder_name', (string)($resolvedSub['name'] ?? $bizFolderName), 'backup');
+                    $folderLabel = $bizFolderName !== '' ? $bizFolderName : (string)($resolvedSub['name'] ?? '');
+                    $createdTag  = !empty($resolvedSub['created']) ? ' (new folder created)' : '';
+                    $messages[]  = "Uploaded to Google Drive [{$folderLabel}{$createdTag}]";
+                } else {
+                    $messages[] = 'Uploaded to Google Drive';
+                }
+
+                if (gdrive_get_mode() === 'apps_script') {
+                    $removedDrive = (int)($uploaded['pruned'] ?? 0);
                     if ($removedDrive > 0) {
                         $messages[] = "Pruned {$removedDrive} old Drive backup(s)";
                     }
+                } elseif ($driveKeepCount > 0) {
+                    $removedDrive = gdrive_cleanup_old_backups($effectiveFolderId, $driveKeepCount);
+                    if ($removedDrive > 0) {
+                        $messages[] = "Pruned {$removedDrive} old Drive backup(s)";
+                    }
+                }
+
+                if ($logId && $effectiveFolderId !== $folderId) {
+                    db_execute("UPDATE backup_logs SET drive_folder_id = ? WHERE id = ?", [$effectiveFolderId, $logId]);
                 }
 
                 $removedLocal = backup_cleanup_local_files($localKeepCount);
@@ -1028,7 +1523,7 @@ function backup_run_full(string $triggerType = 'manual', ?int $userId = null): a
         update_setting('backup_last_status', $overallStatus, 'backup');
         update_setting('backup_last_message', $summary, 'backup');
 
-        if ($overallStatus === 'success') {
+        if ($overallStatus === 'success' && $triggerType !== 'manual') {
             update_setting('backup_last_run_date', $today, 'backup');
         }
 

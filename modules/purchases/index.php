@@ -20,8 +20,8 @@ $breadcrumbs = [
 ];
 
 // Filters
-$startDate  = sanitize_input($_GET['start_date'] ?? date('Y-m-d', strtotime('-30 days')));
-$endDate    = sanitize_input($_GET['end_date'] ?? date('Y-m-d'));
+$startDate  = !empty($_GET['start_date']) ? sanitize_input($_GET['start_date']) : date('Y-m-d');
+$endDate    = !empty($_GET['end_date']) ? sanitize_input($_GET['end_date']) : date('Y-m-d');
 $supplierId = isset($_GET['supplier_id']) ? (int)$_GET['supplier_id'] : 0;
 $status     = sanitize_input($_GET['status'] ?? '');
 $search     = sanitize_input($_GET['q'] ?? '');

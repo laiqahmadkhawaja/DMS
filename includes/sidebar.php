@@ -467,11 +467,13 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
                             <i class="bi bi-database-down"></i> Database Backup &amp; Restore
                         </a>
                     </li>
+                    <?php if (function_exists('is_gdrive_backup_feature_enabled') && is_gdrive_backup_feature_enabled()): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/settings/google_drive_backup.php" class="dms-menu-item <?= $activeMenu === 'gdrive_backup' ? 'active' : '' ?>">
                             <i class="bi bi-cloud-arrow-up"></i> Google Drive Auto-Backup
                         </a>
                     </li>
+                    <?php endif; ?>
                     <?php endif; ?>
 
                     <?php if (has_permission('users_manage')): ?>
