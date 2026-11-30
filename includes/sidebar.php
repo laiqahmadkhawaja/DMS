@@ -16,7 +16,7 @@ define('DMS_SIDEBAR_RENDERED', true);
 $activeMenu = get_active_menu();
 
 // Section Active Determination
-$isSalesActive      = in_array($activeMenu, ['orders', 'loading', 'invoices', 'delivery', 'settlements', 'returns']) || $activeMenu === 'dashboard';
+$isSalesActive      = in_array($activeMenu, ['orders', 'loading', 'invoices', 'direct_recovery', 'delivery', 'settlements', 'returns']) || $activeMenu === 'dashboard';
 $isCustomersActive  = in_array($activeMenu, ['customers', 'cust_ledger', 'customer_payments', 'rpt_aging']);
 $isPurchasesActive  = in_array($activeMenu, ['suppliers', 'purchases', 'goods_receiving', 'supplier_payments', 'supplier_ledger']);
 $isInventoryActive  = in_array($activeMenu, ['inventory', 'stock_ledger', 'products', 'products_import', 'categories', 'brands', 'warehouses', 'bulk_brands', 'bulk_categories', 'import_stock', 'bulk_prices']);

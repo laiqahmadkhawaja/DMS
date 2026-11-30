@@ -298,6 +298,7 @@ function get_active_menu(): string {
     }
 
     // Specialized script paths
+    if (strpos($script, 'modules/invoices/recovery.php') !== false) return 'direct_recovery';
     if (strpos($script, 'modules/inventory/ledger.php') !== false) return 'stock_ledger';
     if (strpos($script, 'modules/customers/statement.php') !== false) return 'cust_ledger';
     if (strpos($script, 'modules/suppliers/ledger.php') !== false) return 'supplier_ledger';
