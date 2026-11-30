@@ -59,7 +59,7 @@ echo "Balances Corrected: {$fixed}\n";
 if ($fixed === 0) {
     echo "\n✅ All customer balances are correct!\n";
 } else {
-    echo "\n⚠️  {$fixed} balances were recalculated and updated.\n";
+    echo "\n⚠️  {$fixed} customer balances were recalculated and updated.\n";
     echo "\nBackup of changes:\n";
     echo str_pad('Code', 14) . str_pad('Customer', 30) . str_pad('Old Balance', 15) . str_pad('New Balance', 15) . "Diff\n";
     echo str_repeat('─', 85) . "\n";
@@ -67,6 +67,20 @@ if ($fixed === 0) {
         echo str_pad($b['code'], 14) . str_pad($b['name'], 30) . str_pad(number_format($b['old_balance'], 2), 15) . str_pad(number_format($b['new_balance'], 2), 15) . $b['difference'] . "\n";
     }
 }
+
+echo "\n\nStarting GL account balance audit...\n\n";
+$accounts = db_fetch_all("SELECT id, account_code, account_name, current_balance FROM accounts ORDER BY account_code ASC");
+$accFixed = 0;
+foreach ($accounts as $acc) {
+    $oldAcc = (float)$acc['current_balance'];
+    $newAcc = recalculate_account_balance((int)$acc['id']);
+    if (abs($newAcc - $oldAcc) > 0.01) {
+        $accFixed++;
+        echo "✏️  FIXED ACCOUNT: {$acc['account_code']} - {$acc['account_name']}\n";
+        echo "    Was: Rs. " . number_format($oldAcc, 2) . " → Now: Rs. " . number_format($newAcc, 2) . "\n\n";
+    }
+}
+echo "GL Accounts Checked: " . count($accounts) . " | Corrected: {$accFixed}\n";
 
 if (php_sapi_name() !== 'cli') {
     echo '</pre>';

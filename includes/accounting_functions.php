@@ -130,6 +130,23 @@ function post_journal_entry(array $header, array $lines): int {
 }
 
 /**
+ * Normalize balance update direction string to a +1 / -1 sign multiplier
+ *
+ * @param string $direction
+ * @return int 1 for increase, -1 for decrease
+ */
+function normalize_balance_direction(string $direction): int {
+    $dir = strtolower(trim($direction));
+    if (in_array($dir, ['increase', 'add', 'plus'], true)) {
+        return 1;
+    }
+    if (in_array($dir, ['decrease', 'subtract', 'sub', 'minus'], true)) {
+        return -1;
+    }
+    throw new InvalidArgumentException("Invalid balance direction '{$direction}'. Expected 'increase' or 'decrease'.");
+}
+
+/**
  * Update Customer balance atomically
  *
  * @param int $customerId
@@ -138,7 +155,8 @@ function post_journal_entry(array $header, array $lines): int {
  * @return void
  */
 function update_customer_balance(int $customerId, float $amount, string $direction = 'increase'): void {
-    $delta = ($direction === 'increase') ? $amount : -$amount;
+    $sign = normalize_balance_direction($direction);
+    $delta = $sign * $amount;
     $stmt = db()->prepare("
         UPDATE customers 
         SET current_balance = current_balance + ?, updated_at = NOW() 
@@ -154,7 +172,7 @@ function recalculate_customer_balance(int $customerId): float {
     $hasOpeningJE = (bool)db_fetch_val("
         SELECT jel.id FROM journal_entry_lines jel
         JOIN journal_entries je ON je.id = jel.journal_entry_id
-        WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.reference_type = 'opening'
+        WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.reference_type = 'opening' AND je.is_posted = 1
     ", [$customerId]);
     $baseOpening = (!$hasOpeningJE) ? (float)db_fetch_val("SELECT opening_balance FROM customers WHERE id = ?", [$customerId]) : 0.0;
 
@@ -189,7 +207,8 @@ function recalculate_customer_balance(int $customerId): float {
  * @return void
  */
 function update_supplier_balance(int $supplierId, float $amount, string $direction = 'increase'): void {
-    $delta = ($direction === 'increase') ? $amount : -$amount;
+    $sign = normalize_balance_direction($direction);
+    $delta = $sign * $amount;
     $stmt = db()->prepare("
         UPDATE suppliers 
         SET current_balance = current_balance + ?, updated_at = NOW() 
@@ -205,7 +224,7 @@ function recalculate_supplier_balance(int $supplierId): float {
     $hasOpeningJE = (bool)db_fetch_val("
         SELECT jel.id FROM journal_entry_lines jel
         JOIN journal_entries je ON je.id = jel.journal_entry_id
-        WHERE jel.party_type = 'supplier' AND jel.party_id = ? AND je.reference_type = 'opening'
+        WHERE jel.party_type = 'supplier' AND jel.party_id = ? AND je.reference_type = 'opening' AND je.is_posted = 1
     ", [$supplierId]);
     $baseOpening = (!$hasOpeningJE) ? (float)db_fetch_val("SELECT opening_balance FROM suppliers WHERE id = ?", [$supplierId]) : 0.0;
 
@@ -228,6 +247,40 @@ function recalculate_supplier_balance(int $supplierId): float {
     db()->prepare("UPDATE suppliers SET current_balance = ?, updated_at = NOW() WHERE id = ?")
         ->execute([$balance, $supplierId]);
 
+    return $balance;
+}
+
+/**
+ * Re-audit and sync Account Current Balance from opening balance and all posted journal lines
+ */
+function recalculate_account_balance(int $accountId): float {
+    $acc = db_fetch_one("SELECT account_type, opening_balance FROM accounts WHERE id = ?", [$accountId]);
+    if (!$acc) return 0.0;
+    
+    $accType = $acc['account_type'];
+    $opening = (float)$acc['opening_balance'];
+    
+    $sums = db_fetch_one("
+        SELECT 
+            COALESCE(SUM(jel.debit), 0) as total_debit,
+            COALESCE(SUM(jel.credit), 0) as total_credit
+        FROM journal_entry_lines jel
+        JOIN journal_entries je ON je.id = jel.journal_entry_id
+        WHERE jel.account_id = ? AND je.is_posted = 1
+    ", [$accountId]);
+    
+    $debit = (float)($sums['total_debit'] ?? 0);
+    $credit = (float)($sums['total_credit'] ?? 0);
+    
+    if (in_array($accType, ['asset', 'expense'], true)) {
+        $balance = round($opening + $debit - $credit, 2);
+    } else {
+        $balance = round($opening + $credit - $debit, 2);
+    }
+    
+    db()->prepare("UPDATE accounts SET current_balance = ?, updated_at = NOW() WHERE id = ?")
+        ->execute([$balance, $accountId]);
+        
     return $balance;
 }
 

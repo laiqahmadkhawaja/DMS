@@ -13,6 +13,7 @@ define('DMS_RUNNING', true);
 require_once __DIR__ . '/../../config/config.php';
 require_once INCLUDES_PATH . '/auth.php';
 require_once INCLUDES_PATH . '/permission.php';
+require_once INCLUDES_PATH . '/accounting_functions.php';
 
 require_login();
 require_permission('invoices_view');
@@ -152,13 +153,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     ];
                     post_journal_entry($journalHeader, $journalLines);
 
+                    if (function_exists('recalculate_customer_balance')) {
+                        recalculate_customer_balance((int)$inv['customer_id']);
+                    }
+
                     $totalCashRecovered += $cash;
                 }
 
                 // Update invoice status & amounts (applied cash strictly capped to billNet so invoice remains balanced)
                 $newPaidAmount = round($currentPaid + $cashForBill, 2);
                 $newCreditAmount = max(0.00, round($billNet - $newPaidAmount - $returnAmount, 2));
-                $newPaymentStatus = ($newPaidAmount >= $billNet) ? 'paid' : ($newPaidAmount > 0 ? 'partial' : 'unpaid');
+                $settledCovered = round($newPaidAmount + $returnAmount, 2);
+                $newPaymentStatus = ($settledCovered >= $billNet) ? 'paid' : ($settledCovered > 0 ? 'partial' : 'unpaid');
 
                 $stmtUpd = db()->prepare("
                     UPDATE sales_invoices 

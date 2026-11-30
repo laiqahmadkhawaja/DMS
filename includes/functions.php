@@ -306,43 +306,50 @@ function calculate_invoice_previous_balance(array $invoice): float {
         $hasJE = (int)db_fetch_val("
             SELECT COUNT(je.id) FROM journal_entries je 
             JOIN journal_entry_lines jel ON je.id = jel.journal_entry_id 
-            WHERE jel.party_type = 'customer' AND jel.party_id = ?
+            WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.is_posted = 1
         ", [$customerId]);
 
         if ($hasJE > 0) {
             $hasOpeningJE = (bool)db_fetch_val("
                 SELECT jel.id FROM journal_entry_lines jel
                 JOIN journal_entries je ON je.id = jel.journal_entry_id
-                WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.reference_type = 'opening'
+                WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.reference_type = 'opening' AND je.is_posted = 1
             ", [$customerId]);
             $baseOpening = (!$hasOpeningJE) ? (float)($cust['opening_balance'] ?? 0) : 0.0;
 
             // Find journal entry associated with this invoice (if any)
-            $invJeId = (int)db_fetch_val("
-                SELECT je.id FROM journal_entries je
-                JOIN journal_entry_lines jel ON je.id = jel.journal_entry_id
-                WHERE jel.party_type = 'customer' AND jel.party_id = ? 
+            $invNumPattern = !empty($invoice['invoice_number']) ? "%#{$invoice['invoice_number']}%" : '';
+            $invJe = db_fetch_one("
+                SELECT je.id, je.entry_date FROM journal_entries je
+                WHERE je.is_posted = 1
                   AND (
-                      (je.reference_type IN ('invoice', 'sales_invoice') AND je.reference_id = ?) 
-                      OR (je.reference_type = 'settlement' AND je.reference_id = ?)
+                      (je.reference_type IN ('invoice', 'sales_invoice') AND je.reference_id = ?)
+                      OR ((je.reference_type = '' OR je.reference_type IS NULL) AND je.reference_id = ? AND ? != '' AND (
+                          je.narration LIKE ? OR EXISTS (SELECT 1 FROM journal_entry_lines jel WHERE jel.journal_entry_id = je.id AND jel.description LIKE ?)
+                      ))
+                      OR (je.reference_type = 'settlement' AND je.reference_id IN (SELECT settlement_id FROM settlement_items WHERE invoice_id = ?))
                   )
                 ORDER BY je.id ASC LIMIT 1
-            ", [$customerId, $invoiceId, $invoice['load_sheet_id'] ?? 0]);
+            ", [$invoiceId, $invoiceId, $invNumPattern, $invNumPattern, $invNumPattern, $invoiceId]);
 
-            if ($invJeId > 0) {
+            if ($invJe) {
+                $invJeId = (int)$invJe['id'];
+                $invJeDate = $invJe['entry_date'];
                 $preDebits = (float)db_fetch_val("
                     SELECT COALESCE(SUM(jel.debit), 0)
                     FROM journal_entry_lines jel
                     JOIN journal_entries je ON je.id = jel.journal_entry_id
-                    WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.id < ?
-                ", [$customerId, $invJeId]);
+                    WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.is_posted = 1
+                      AND (je.entry_date < ? OR (je.entry_date = ? AND je.id < ?))
+                ", [$customerId, $invJeDate, $invJeDate, $invJeId]);
 
                 $preCredits = (float)db_fetch_val("
                     SELECT COALESCE(SUM(jel.credit), 0)
                     FROM journal_entry_lines jel
                     JOIN journal_entries je ON je.id = jel.journal_entry_id
-                    WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.id < ?
-                ", [$customerId, $invJeId]);
+                    WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.is_posted = 1
+                      AND (je.entry_date < ? OR (je.entry_date = ? AND je.id < ?))
+                ", [$customerId, $invJeDate, $invJeDate, $invJeId]);
 
                 return round($baseOpening + $preDebits - $preCredits, 2);
             }

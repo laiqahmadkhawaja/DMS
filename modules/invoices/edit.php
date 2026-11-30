@@ -34,6 +34,11 @@ if (!$invoice) {
     redirect(APP_URL . '/modules/invoices/index.php');
 }
 
+if (($invoice['status'] ?? '') === 'cancelled') {
+    set_flash('danger', 'Cancelled invoices cannot be edited.');
+    redirect(APP_URL . '/modules/invoices/view.php?id=' . $id);
+}
+
 $items = db_fetch_all("
     SELECT sii.*, p.product_name, p.product_code, p.carton_qty as ctn_ratio, p.pack_qty as pack_ratio,
            p.carton_rate, p.piece_rate, p.retail_carton_rate, p.retail_piece_rate, p.retail_rate, p.wholesale_rate,
@@ -207,6 +212,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $oldNet = (float)$invoice['net_amount'];
             $oldCredit = (float)$invoice['credit_amount'];
+            $oldPaid = (float)$invoice['paid_amount'];
+            $oldReturn = (float)$invoice['return_amount'];
+
+            // Snapshot prior items & stock movements before replacing items
+            $oldItemRows = db_fetch_all("SELECT product_id, quantity FROM sales_invoice_items WHERE invoice_id = ?", [$id]);
+            $oldItemsQtyByProd = [];
+            foreach ($oldItemRows as $oir) {
+                $pKey = (int)$oir['product_id'];
+                $oldItemsQtyByProd[$pKey] = ($oldItemsQtyByProd[$pKey] ?? 0.0) + (float)$oir['quantity'];
+            }
 
             // Update invoice items
             db()->prepare("DELETE FROM sales_invoice_items WHERE invoice_id = ?")->execute([$id]);
@@ -221,26 +236,102 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 )
             ");
 
+            $newQtyByProd = [];
+            $newCostByProd = [];
             foreach ($validItems as $vi) {
                 $stmtItem->execute([
                     $id, $vi['product_id'], $vi['unit_id'], $vi['carton_qty'],
                     $vi['pack_qty'], $vi['pcs_qty'], $vi['quantity'], $vi['rate'], $vi['discount_percent'],
                     $vi['discount_amount'], $vi['line_total']
                 ]);
+                $pKey = (int)$vi['product_id'];
+                $newQtyByProd[$pKey] = ($newQtyByProd[$pKey] ?? 0.0) + (float)$vi['quantity'];
+                $newCostByProd[$pKey] = ($newCostByProd[$pKey] ?? 0.0) + (float)$vi['line_total'];
             }
 
-            // Adjust Customer Balance if credit was involved
-            if ($oldCredit > 0 || ($invoice['payment_status'] ?? '') === 'unpaid' || ($invoice['payment_status'] ?? '') === 'partial') {
-                $newCredit = max(0, $netTotal - (float)$invoice['paid_amount'] - (float)$invoice['return_amount']);
-                $creditDelta = $newCredit - $oldCredit;
+            // Synchronize Warehouse 1 stock movements for direct invoices (load_sheet_id IS NULL)
+            if (empty($invoice['load_sheet_id'])) {
+                $movRows = db_fetch_all("
+                    SELECT product_id, COALESCE(SUM(qty_out - qty_in), 0) as net_out
+                    FROM stock_movements
+                    WHERE reference_id = ?
+                      AND (
+                          movement_type = 'sales_dispatch'
+                          OR (movement_type IN ('stock_adjustment_add', 'stock_adjustment_sub') AND remarks LIKE ?)
+                      )
+                    GROUP BY product_id
+                ", [$id, "%#{$invoice['invoice_number']}%"]);
+
+                $actualMovByProd = [];
+                foreach ($movRows as $mr) {
+                    $actualMovByProd[(int)$mr['product_id']] = (float)$mr['net_out'];
+                }
+                $baselineByProd = !empty($actualMovByProd) ? $actualMovByProd : $oldItemsQtyByProd;
+
+                $allPids = array_unique(array_merge(array_keys($baselineByProd), array_keys($newQtyByProd)));
+                foreach ($allPids as $pid) {
+                    $prevOut = (float)($baselineByProd[$pid] ?? 0.0);
+                    $newOut  = (float)($newQtyByProd[$pid] ?? 0.0);
+                    $delta   = round($newOut - $prevOut, 2);
+
+                    if ($delta > 0.001) {
+                        $unitPrice = $newOut > 0 ? round(($newCostByProd[$pid] ?? 0.0) / $newOut, 6) : 0.0;
+                        record_stock_movement([
+                            'product_id'     => $pid,
+                            'warehouse_id'   => 1,
+                            'movement_type'  => 'sales_dispatch',
+                            'reference_type' => 'invoice',
+                            'reference_id'   => $id,
+                            'qty_in'         => 0,
+                            'qty_out'        => $delta,
+                            'unit_cost'      => $unitPrice,
+                            'total_cost'     => round($delta * $unitPrice, 2),
+                            'remarks'        => "Additional stock dispatch on edited Invoice #{$invoice['invoice_number']}",
+                            'condition_type' => 'saleable'
+                        ]);
+                    } elseif ($delta < -0.001) {
+                        $revQty = abs($delta);
+                        $unitPrice = $newOut > 0 ? round(($newCostByProd[$pid] ?? 0.0) / $newOut, 6) : 0.0;
+                        record_stock_movement([
+                            'product_id'     => $pid,
+                            'warehouse_id'   => 1,
+                            'movement_type'  => 'stock_adjustment_add',
+                            'reference_type' => 'adjustment',
+                            'reference_id'   => $id,
+                            'qty_in'         => $revQty,
+                            'qty_out'        => 0,
+                            'unit_cost'      => $unitPrice,
+                            'total_cost'     => round($revQty * $unitPrice, 2),
+                            'remarks'        => "Stock adjustment (qty reduced) on edited Invoice #{$invoice['invoice_number']}",
+                            'condition_type' => 'saleable'
+                        ]);
+                    }
+                }
+            }
+
+            // Adjust Customer Balance / Credit / Paid amounts
+            $isDirectSpotCash = empty($invoice['load_sheet_id'])
+                && ($invoice['payment_status'] ?? '') === 'paid'
+                && $oldCredit <= 0.001
+                && $oldReturn <= 0.001
+                && abs($oldPaid - $oldNet) <= 0.01;
+
+            if ($isDirectSpotCash) {
+                db()->prepare("UPDATE sales_invoices SET paid_amount = ?, credit_amount = 0.00, payment_status = 'paid' WHERE id = ?")
+                    ->execute([$netTotal, $id]);
+            } elseif ($oldCredit > 0 || in_array(($invoice['payment_status'] ?? ''), ['unpaid', 'partial'], true)) {
+                $newCredit = max(0.0, round($netTotal - $oldPaid - $oldReturn, 2));
+                $creditDelta = round($newCredit - $oldCredit, 2);
                 if (abs($creditDelta) > 0.001) {
                     if ($creditDelta > 0) {
-                        update_customer_balance((int)$invoice['customer_id'], $creditDelta, 'add');
+                        update_customer_balance((int)$invoice['customer_id'], $creditDelta, 'increase');
                     } else {
-                        update_customer_balance((int)$invoice['customer_id'], abs($creditDelta), 'subtract');
+                        update_customer_balance((int)$invoice['customer_id'], abs($creditDelta), 'decrease');
                     }
-                    db()->prepare("UPDATE sales_invoices SET credit_amount = ? WHERE id = ?")->execute([$newCredit, $id]);
                 }
+                $newPayStatus = ($oldPaid + $oldReturn) >= $netTotal ? 'paid' : (($oldPaid + $oldReturn) > 0 ? 'partial' : 'unpaid');
+                db()->prepare("UPDATE sales_invoices SET credit_amount = ?, payment_status = ? WHERE id = ?")
+                    ->execute([$newCredit, $newPayStatus, $id]);
             }
 
             // Update invoice header
@@ -256,11 +347,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $subtotalDiscountPercent, $netTotal, $remarks, $id
             ]);
 
-            // Synchronize General Ledger journal entry if posted
+            // Synchronize General Ledger journal entry if posted (including legacy empty reference_type)
             $allowedDiscount = min($grossTotal, round($itemDiscount + $extraDiscount, 2));
-            $je = db_fetch_one("SELECT id FROM journal_entries WHERE reference_type IN ('invoice', 'sales_invoice') AND reference_id = ? LIMIT 1", [$id]);
+            $invNumPattern = "%#{$invoice['invoice_number']}%";
+            $je = db_fetch_one("
+                SELECT id FROM journal_entries
+                WHERE reference_id = ?
+                  AND (
+                      reference_type IN ('invoice', 'sales_invoice')
+                      OR (
+                          (reference_type = '' OR reference_type IS NULL)
+                          AND (
+                              narration LIKE ?
+                              OR EXISTS (
+                                  SELECT 1 FROM journal_entry_lines jel
+                                  WHERE jel.journal_entry_id = journal_entries.id AND jel.description LIKE ?
+                              )
+                          )
+                      )
+                  )
+                LIMIT 1
+            ", [$id, $invNumPattern, $invNumPattern]);
+
             if ($je) {
                 $jeId = (int)$je['id'];
+                $affectedAccountIds = db_fetch_all("SELECT DISTINCT account_id FROM journal_entry_lines WHERE journal_entry_id = ?", [$jeId]);
+                $accIdSet = [];
+                foreach ($affectedAccountIds as $aRow) {
+                    $accIdSet[(int)$aRow['account_id']] = true;
+                }
+                $accIdSet[4010] = true;
+                $accIdSet[4020] = true;
 
                 // Update 4010 line
                 db()->prepare("UPDATE journal_entry_lines SET credit = ?, debit = 0.00 WHERE journal_entry_id = ? AND account_id = 4010")
@@ -270,14 +387,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 db()->prepare("UPDATE journal_entry_lines SET debit = ?, credit = 0.00 WHERE journal_entry_id = ? AND account_id != 4010 AND account_id != 4020")
                     ->execute([$netTotal, $jeId]);
 
-                // Update, insert, or delete 4020 line
+                // Update, insert, or delete 4020 line (always party_type=NULL, party_id=NULL)
                 $line4020 = db_fetch_one("SELECT id FROM journal_entry_lines WHERE journal_entry_id = ? AND account_id = 4020 LIMIT 1", [$jeId]);
                 if ($allowedDiscount > 0) {
                     if ($line4020) {
-                        db()->prepare("UPDATE journal_entry_lines SET debit = ?, credit = 0.00 WHERE id = ?")
+                        db()->prepare("UPDATE journal_entry_lines SET debit = ?, credit = 0.00, party_type = NULL, party_id = NULL WHERE id = ?")
                             ->execute([$allowedDiscount, $line4020['id']]);
                     } else {
-                        db()->prepare("INSERT INTO journal_entry_lines (journal_entry_id, account_id, debit, credit, description, created_at) VALUES (?, 4020, ?, 0.00, ?, NOW())")
+                        db()->prepare("INSERT INTO journal_entry_lines (journal_entry_id, account_id, debit, credit, description, party_type, party_id, created_at) VALUES (?, 4020, ?, 0.00, ?, NULL, NULL, NOW())")
                             ->execute([$jeId, $allowedDiscount, "Sales discount allowed on invoice #{$invoice['invoice_number']}"]);
                     }
                 } else {
@@ -286,8 +403,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 }
 
-                db()->prepare("UPDATE journal_entries SET total_debit = ?, total_credit = ? WHERE id = ?")
+                db()->prepare("UPDATE journal_entries SET reference_type = 'sales_invoice', total_debit = ?, total_credit = ? WHERE id = ?")
                     ->execute([$grossTotal, $grossTotal, $jeId]);
+
+                if (function_exists('recalculate_account_balance')) {
+                    foreach (array_keys($accIdSet) as $aid) {
+                        recalculate_account_balance((int)$aid);
+                    }
+                }
+
+                if (!empty($invoice['customer_id']) && function_exists('recalculate_customer_balance')) {
+                    recalculate_customer_balance((int)$invoice['customer_id']);
+                }
+            } elseif (!empty($invoice['customer_id']) && function_exists('recalculate_customer_balance')) {
+                recalculate_customer_balance((int)$invoice['customer_id']);
             }
 
             db()->commit();
@@ -415,6 +544,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 $stockBreakdown = breakdown_base_pieces((float)$p['saleable_qty'], $packsPerCtn, $pcsPerPack);
                                 $isOutOfStock = (float)$p['saleable_qty'] <= 0;
                                 $ratioText = $pcsPerPack > 1 ? "1*{$packsPerCtn}*{$pcsPerPack}" : "1*{$packsPerCtn}";
+                                $cartonRate = (float)$p['carton_rate'];
+                                $packRate   = $packsPerCtn > 0 ? ($cartonRate / $packsPerCtn) : $cartonRate;
+                                $pieceRate  = (float)$p['piece_rate'];
                             ?>
                                 <div class="pos-product-card <?= $isOutOfStock ? 'out-of-stock' : '' ?>" 
                                      id="card_prod_<?= $p['id'] ?>"
@@ -445,20 +577,23 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         </div>
                                     </div>
 
-                                    <div class="prod-price-stock">
-                                        <div>
-                                            <div class="prod-price" id="card_c_rate_<?= $p['id'] ?>" style="font-size: 12.5px; line-height: 1.25; margin-bottom: 2px;">
-                                                <?= DEFAULT_CURRENCY ?> <?= number_format((float)$p['carton_rate'], 0) ?> <span class="text-muted fw-normal" style="font-size: 10px;">/ Ctn</span>
-                                            </div>
-                                            <div class="text-primary fw-semibold" id="card_pk_rate_<?= $p['id'] ?>" style="font-size: 11px; line-height: 1.25; margin-bottom: 2px;">
-                                                <?= DEFAULT_CURRENCY ?> <?= number_format($packsPerCtn > 0 ? ((float)$p['carton_rate'] / $packsPerCtn) : (float)$p['carton_rate'], 2) ?> <span class="text-muted fw-normal" style="font-size: 9.5px;">/ Pack</span>
-                                            </div>
-                                            <div class="text-secondary fw-semibold" id="card_pc_rate_<?= $p['id'] ?>" style="font-size: 11px; line-height: 1.25;">
-                                                <?= DEFAULT_CURRENCY ?> <?= number_format((float)$p['piece_rate'], 2) ?> <span class="text-muted fw-normal" style="font-size: 9.5px;">/ Pc</span>
-                                            </div>
-                                        </div>
-                                        <div class="prod-stock text-end">
-                                            <?= $isOutOfStock ? '<span class="text-danger fw-semibold">Out of stock</span>' : htmlspecialchars($stockBreakdown['formatted']) . ' avail' ?>
+                                    <div class="prod-rates-row">
+                                        <span class="rate-item rate-ctn" id="card_c_rate_<?= $p['id'] ?>">
+                                            <?= DEFAULT_CURRENCY ?> <?= number_format($cartonRate, 0) ?> <span class="rate-unit">/ Ctn</span>
+                                        </span>
+                                        <span class="rate-sep">|</span>
+                                        <span class="rate-item rate-pack" id="card_pk_rate_<?= $p['id'] ?>">
+                                            <?= DEFAULT_CURRENCY ?> <?= number_format($packRate, 2) ?> <span class="rate-unit">/ Pack</span>
+                                        </span>
+                                        <span class="rate-sep">|</span>
+                                        <span class="rate-item rate-pc" id="card_pc_rate_<?= $p['id'] ?>">
+                                            <?= DEFAULT_CURRENCY ?> <?= number_format($pieceRate, 2) ?> <span class="rate-unit">/ Pc</span>
+                                        </span>
+                                    </div>
+
+                                    <div class="prod-stock-row">
+                                        <div class="prod-stock <?= $isOutOfStock ? 'text-danger' : 'text-success' ?>">
+                                            <?= $isOutOfStock ? '<i class="bi bi-x-circle me-1"></i>Out of stock' : '<i class="bi bi-box-seam me-1"></i>' . htmlspecialchars($stockBreakdown['formatted']) . ' avail' ?>
                                         </div>
                                     </div>
                                 </div>
@@ -708,13 +843,13 @@ function updateProductCardsPricing(mode) {
         const cardPc  = document.getElementById('card_pc_rate_' + p.id);
 
         if (cardCtn) {
-            cardCtn.innerHTML = `<?= DEFAULT_CURRENCY ?> ${Math.round(rates.carton_rate).toLocaleString()} <span class="text-muted fw-normal" style="font-size: 10px;">/ Ctn</span>`;
+            cardCtn.innerHTML = `<?= DEFAULT_CURRENCY ?> ${Math.round(rates.carton_rate).toLocaleString()} <span class="rate-unit">/ Ctn</span>`;
         }
         if (cardPk) {
-            cardPk.innerHTML = `<?= DEFAULT_CURRENCY ?> ${rates.pack_rate.toFixed(2)} <span class="text-muted fw-normal" style="font-size: 9.5px;">/ Pack</span>`;
+            cardPk.innerHTML = `<?= DEFAULT_CURRENCY ?> ${rates.pack_rate.toFixed(2)} <span class="rate-unit">/ Pack</span>`;
         }
         if (cardPc) {
-            cardPc.innerHTML = `<?= DEFAULT_CURRENCY ?> ${rates.piece_rate.toFixed(2)} <span class="text-muted fw-normal" style="font-size: 9.5px;">/ Pc</span>`;
+            cardPc.innerHTML = `<?= DEFAULT_CURRENCY ?> ${rates.piece_rate.toFixed(2)} <span class="rate-unit">/ Pc</span>`;
         }
     });
 }
@@ -842,12 +977,14 @@ function addProductToInvoice(productId) {
     if (!prod) return;
 
     if (cartItems[productId]) {
-        if (cartItems[productId].unit === 'pcs') {
-            cartItems[productId].pcs_qty += cartItems[productId].pcs_per_ctn > 0 ? cartItems[productId].pcs_per_ctn : 1;
-        } else if (cartItems[productId].unit === 'pack') {
-            cartItems[productId].pack_qty += 1;
+        const item = cartItems[productId];
+        const curUnit = item.unit || 'ctn';
+        if (curUnit === 'pcs') {
+            item.pcs_qty = (parseFloat(item.pcs_qty) || 0) + 1;
+        } else if (curUnit === 'pack') {
+            item.pack_qty = (parseFloat(item.pack_qty) || 0) + 1;
         } else {
-            cartItems[productId].carton_qty += 1;
+            item.carton_qty = (parseFloat(item.carton_qty) || 0) + 1;
         }
         updateCartRow(productId);
     } else {
@@ -884,7 +1021,13 @@ function addProductToInvoice(productId) {
     updateCardBadge(productId);
     recalculateCartSummary();
 
-    const rowInput = document.getElementById('input_carton_' + productId);
+    // Focus the active unit quantity input of the added row
+    const curUnit = (cartItems[productId] && cartItems[productId].unit) ? cartItems[productId].unit : 'ctn';
+    let targetInputId = 'input_carton_' + productId;
+    if (curUnit === 'pcs') targetInputId = 'input_pcs_' + productId;
+    else if (curUnit === 'pack') targetInputId = 'input_pack_' + productId;
+
+    const rowInput = document.getElementById(targetInputId);
     if (rowInput) {
         rowInput.focus();
         rowInput.select();
@@ -1021,6 +1164,13 @@ function onCartUnitChange(productId, unit) {
     updateCartRow(productId);
     updateCardBadge(productId);
     recalculateCartSummary();
+
+    // Automatically focus and select the corresponding quantity field for instant changing
+    const activeInput = (unit === 'pcs') ? document.getElementById('input_pcs_' + productId) : ((unit === 'pack') ? document.getElementById('input_pack_' + productId) : document.getElementById('input_carton_' + productId));
+    if (activeInput) {
+        activeInput.focus();
+        activeInput.select();
+    }
 }
 
 function updateCartRow(productId) {
@@ -1191,11 +1341,11 @@ function updateCardBadge(productId) {
     if (item && (item.carton_qty > 0 || item.pack_qty > 0 || item.pcs_qty > 0)) {
         card.classList.add('in-cart');
         badge.classList.remove('d-none');
-        let badgeParts = [];
-        if (item.carton_qty > 0) badgeParts.push(`${item.carton_qty} Ctn`);
-        if (item.pack_qty > 0) badgeParts.push(`${item.pack_qty} Pk`);
-        if (item.pcs_qty > 0) badgeParts.push(`${item.pcs_qty} Pc`);
-        badge.innerText = badgeParts.join(', ') + ' in bill';
+        let parts = [];
+        if (item.carton_qty > 0) parts.push(`${item.carton_qty} Ctn`);
+        if (item.pack_qty > 0) parts.push(`${item.pack_qty} Pack`);
+        if (item.pcs_qty > 0) parts.push(`${item.pcs_qty} Pcs`);
+        badge.innerText = parts.length > 0 ? parts.join(' + ') : '0 in bill';
     } else {
         card.classList.remove('in-cart');
         badge.classList.add('d-none');

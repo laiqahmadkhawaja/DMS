@@ -48,6 +48,9 @@ try {
             inv.salesman_id,
             inv.gross_amount,
             inv.discount_mode,
+            inv.item_discount_amount,
+            inv.extra_discount_amount,
+            inv.subtotal_discount_percent,
             inv.net_amount, 
             inv.paid_amount,
             inv.credit_amount,
@@ -135,6 +138,17 @@ try {
         WHERE sii.invoice_id = ?
         ORDER BY sii.id ASC
     ", [$invId]);
+
+    // Calculate overall invoice discounts for proportional return rates
+    $extraDisc = (float)($invoice['extra_discount_amount'] ?? 0);
+    $itemDiscTotal = (float)($invoice['item_discount_amount'] ?? 0);
+    $grossTotal = (float)($invoice['gross_amount'] ?? 0);
+    $subtotalDiscPercent = (float)($invoice['subtotal_discount_percent'] ?? 0);
+    if ($subtotalDiscPercent <= 0 && $grossTotal > 0 && $extraDisc > 0) {
+        $subtotalDiscPercent = round(($extraDisc / $grossTotal) * 100, 2);
+    }
+    $totalDiscAmount = $extraDisc + $itemDiscTotal;
+    $overallDiscPercent = $grossTotal > 0 ? round(($totalDiscAmount / $grossTotal) * 100, 2) : 0.0;
 
     // Enhance items with packaging ratios and previous returns
     $enrichedItems = [];
@@ -225,41 +239,63 @@ try {
             $remPcs = $remBasePieces;
         }
 
+        // Proportional discount and rate calculation
+        $itemDiscPct = (float)$it['discount_percent'];
+        $effectiveDiscPct = $itemDiscPct > 0 ? $itemDiscPct : $subtotalDiscPercent;
+        if ($itemDiscPct > 0 && $subtotalDiscPercent > 0) {
+            $effectiveRate = round($cartonRate * (1 - ($itemDiscPct / 100)) * (1 - ($subtotalDiscPercent / 100)), 2);
+            $effectiveDiscPct = $cartonRate > 0 ? round((($cartonRate - $effectiveRate) / $cartonRate) * 100, 2) : 0;
+        } else {
+            $effectiveRate = round($cartonRate * (1 - ($effectiveDiscPct / 100)), 2);
+        }
+
         $enrichedItems[] = [
-            'line_id'               => (int)$it['line_id'],
-            'product_id'            => $pid,
-            'product_code'          => $it['product_code'],
-            'product_name'          => $it['product_name'],
-            'unit_id'               => $unitId,
-            'unit_code'             => $unitCode,
-            'unit_symbol'           => $it['unit_symbol'] ?: ($unitCode === 'pack' ? 'Pck' : ($unitCode === 'pcs' ? 'Pcs' : 'Ctn')),
-            'packs_per_ctn'         => $packsPerCtn,
-            'pcs_per_pack'          => $pcsPerPack,
-            'pcs_per_ctn'           => $pcsPerCtn,
-            'packing_desc'          => $it['packing_description'] ?: "{$packsPerCtn}x{$pcsPerPack}",
-            'billed_carton_qty'     => $billedCartons,
-            'billed_pack_qty'       => $billedPacks,
-            'billed_pcs_qty'        => $billedPcs,
-            'rate'                  => $billedRate,
-            'carton_rate'           => $cartonRate,
-            'pack_rate'             => $packRate,
-            'piece_rate'            => $pieceRate,
-            'discount_percent'      => $discPct,
-            'line_total'            => $lineTotal,
-            'returned_cartons'      => $prev['returned_cartons'],
-            'returned_packs'        => $prev['returned_packs'],
-            'returned_pcs'          => $prev['returned_pcs'],
-            'returned_amount'       => $prev['returned_amount'],
-            'remaining_cartons'     => $remCartons,
-            'remaining_packs'       => $remPacks,
-            'remaining_pcs'         => $remPcs,
-            'remaining_base_pieces' => $remBasePieces,
-            'is_fully_returned'     => ($remBasePieces <= 0)
+            'line_id'                           => (int)$it['line_id'],
+            'product_id'                        => $pid,
+            'product_code'                      => $it['product_code'],
+            'product_name'                      => $it['product_name'],
+            'unit_id'                           => $unitId,
+            'unit_code'                         => $unitCode,
+            'unit_symbol'                       => $it['unit_symbol'] ?: ($unitCode === 'pack' ? 'Pck' : ($unitCode === 'pcs' ? 'Pcs' : 'Ctn')),
+            'packs_per_ctn'                     => $packsPerCtn,
+            'pcs_per_pack'                      => $pcsPerPack,
+            'pcs_per_ctn'                       => $pcsPerCtn,
+            'packing_desc'                      => $it['packing_description'] ?: "{$packsPerCtn}x{$pcsPerPack}",
+            'billed_carton_qty'                 => $billedCartons,
+            'billed_pack_qty'                   => $billedPacks,
+            'billed_pcs_qty'                    => $billedPcs,
+            'rate'                              => $billedRate,
+            'carton_rate'                       => $cartonRate,
+            'pack_rate'                         => $packRate,
+            'piece_rate'                        => $pieceRate,
+            'discount_percent'                  => $discPct,
+            'invoice_subtotal_discount_percent' => $subtotalDiscPercent,
+            'invoice_extra_discount_amount'     => $extraDisc,
+            'effective_discount_percent'        => $effectiveDiscPct,
+            'effective_rate'                    => $effectiveRate,
+            'line_total'                        => $lineTotal,
+            'returned_cartons'                  => $prev['returned_cartons'],
+            'returned_packs'                    => $prev['returned_packs'],
+            'returned_pcs'                      => $prev['returned_pcs'],
+            'returned_amount'                   => $prev['returned_amount'],
+            'remaining_cartons'                 => $remCartons,
+            'remaining_packs'                   => $remPacks,
+            'remaining_pcs'                     => $remPcs,
+            'remaining_base_pieces'             => $remBasePieces,
+            'is_fully_returned'                 => ($remBasePieces <= 0)
         ];
     }
 
+    $invoiceData = array_merge($invoice, [
+        'subtotal_discount_percent' => $subtotalDiscPercent,
+        'extra_discount_amount'     => $extraDisc,
+        'item_discount_amount'      => $itemDiscTotal,
+        'total_discount_amount'     => $totalDiscAmount,
+        'overall_discount_percent'  => $overallDiscPercent
+    ]);
+
     json_success('Invoice items loaded successfully', [
-        'invoice' => $invoice,
+        'invoice' => $invoiceData,
         'items'   => $enrichedItems
     ]);
 

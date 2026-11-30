@@ -340,22 +340,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ['account_id' => ACC_RETURNS, 'debit' => $totalAmount, 'credit' => 0.00, 'description' => "Sales Return Voucher #{$returnNumber}"],
                     ['account_id' => ACC_RECEIVABLES, 'debit' => 0.00, 'credit' => $totalAmount, 'party_type' => 'customer', 'party_id' => $customerId, 'description' => "Credit note for goods returned #{$returnNumber}"]
                 ]);
+
+                if (function_exists('recalculate_customer_balance')) {
+                    recalculate_customer_balance($customerId);
+                }
             }
 
             // 4. Update Sales Invoice & Linked Load Sheet / Delivery Runs
             if ($invoiceId > 0 && $status === 'processed') {
-                db_execute("
-                    UPDATE sales_invoices 
-                    SET return_amount = return_amount + ?,
-                        credit_amount = GREATEST(0, net_amount - paid_amount - (return_amount + ?)),
-                        payment_status = CASE 
-                            WHEN (paid_amount + return_amount + ?) >= net_amount THEN 'paid' 
-                            WHEN (paid_amount + return_amount + ?) > 0 THEN 'partial' 
-                            ELSE 'unpaid' 
-                        END,
-                        updated_at = NOW() 
-                    WHERE id = ?
-                ", [$totalAmount, $totalAmount, $totalAmount, $totalAmount, $invoiceId]);
+                $invFin = db_fetch_one("SELECT net_amount, paid_amount FROM sales_invoices WHERE id = ?", [$invoiceId]);
+                if ($invFin) {
+                    $sumReturns = round((float)db_fetch_val("
+                        SELECT COALESCE(SUM(total_amount), 0)
+                        FROM sales_returns
+                        WHERE invoice_id = ? AND status = 'processed'
+                    ", [$invoiceId]), 2);
+                    $invNet  = (float)$invFin['net_amount'];
+                    $invPaid = (float)$invFin['paid_amount'];
+                    $newCreditAmt = max(0.0, round($invNet - $invPaid - $sumReturns, 2));
+                    $covered      = round($invPaid + $sumReturns, 2);
+                    $newPayStatus = ($covered >= $invNet) ? 'paid' : ($covered > 0 ? 'partial' : 'unpaid');
+
+                    db_execute("
+                        UPDATE sales_invoices 
+                        SET return_amount = ?, credit_amount = ?, payment_status = ?, updated_at = NOW()
+                        WHERE id = ?
+                    ", [$sumReturns, $newCreditAmt, $newPayStatus, $invoiceId]);
+                }
 
                 // Find linked load sheet id (direct or via order)
                 $linkedLsId = (int)db_fetch_val("
@@ -614,7 +625,13 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <span class="fw-bold text-navy">
                             <i class="bi bi-box-seam me-1 text-primary"></i> Billed Items on this Invoice
                         </span>
-                        <div class="d-flex gap-2">
+                        <div class="d-flex gap-2 align-items-center">
+                            <button type="button" id="btnApplyBillDisc" class="btn btn-xs btn-outline-danger d-none" onclick="billWiseApplyInvoiceDiscount()" title="Apply bill discount rate to all items">
+                                <i class="bi bi-percent me-1"></i> Apply Bill Discount (<span id="bwBillDiscBadge">0%</span>)
+                            </button>
+                            <button type="button" id="btnResetBillRate" class="btn btn-xs btn-outline-secondary d-none" onclick="billWiseResetRates()" title="Reset to original billed rates">
+                                <i class="bi bi-arrow-counterclockwise me-1"></i> Original Rates
+                            </button>
                             <button type="button" class="btn btn-xs btn-outline-success" onclick="billWiseReturnAll()">
                                 <i class="bi bi-check-all me-1"></i> Return All Available
                             </button>
@@ -624,20 +641,29 @@ require_once INCLUDES_PATH . '/topbar.php';
                         </div>
                     </div>
                     <div class="card-body p-0">
+                        <!-- Invoice Discount Notice Banner -->
+                        <div id="bwDiscAlert" class="alert alert-warning py-2 px-3 m-2 d-none small">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <span id="bwDiscText"></span>
+                                <button type="button" class="btn btn-sm btn-danger py-0 px-2 fw-bold" onclick="billWiseApplyInvoiceDiscount()">Apply Discount Now</button>
+                            </div>
+                        </div>
                         <div class="table-responsive">
                             <table class="table table-bordered table-hover align-middle mb-0" id="billWiseItemsTable">
                                 <thead class="table-light text-center small text-uppercase">
                                     <tr>
-                                        <th style="width: 35px;">#</th>
-                                        <th class="text-start ps-3" style="width: 22%;">Product Description</th>
-                                        <th style="width: 13%;">Billed Qty</th>
-                                        <th style="width: 12%;">Sold Rate</th>
-                                        <th style="width: 9%;">Prev Ret.</th>
-                                        <th style="width: 9%;" class="bg-warning-subtle text-dark">Return Cartons</th>
-                                        <th style="width: 9%;" class="bg-warning-subtle text-dark">Return Packs</th>
-                                        <th style="width: 9%;" class="bg-warning-subtle text-dark">Return Pieces</th>
-                                        <th style="width: 8%;">Condition</th>
-                                        <th style="width: 10%;" class="text-end pe-3">Credit Total</th>
+                                        <th style="width: 30px;">#</th>
+                                        <th class="text-start ps-2" style="width: 20%;">Product Description</th>
+                                        <th style="width: 9%;">Billed Qty</th>
+                                        <th style="width: 9%;">Sold Rate</th>
+                                        <th style="width: 10%;">Return Rate</th>
+                                        <th style="width: 8%;">Disc %</th>
+                                        <th style="width: 6%;">Prev Ret.</th>
+                                        <th style="width: 8%;" class="bg-warning-subtle text-dark">Return Cartons</th>
+                                        <th style="width: 7%;" class="bg-warning-subtle text-dark">Return Packs</th>
+                                        <th style="width: 7%;" class="bg-warning-subtle text-dark">Return Pieces</th>
+                                        <th style="width: 7%;">Condition</th>
+                                        <th style="width: 9%;" class="text-end pe-2">Credit Total</th>
                                     </tr>
                                 </thead>
                                 <tbody id="billWiseTableBody">
@@ -829,20 +855,23 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         </div>
                                     </div>
 
-                                    <div class="prod-price-stock">
-                                        <div>
-                                            <div class="prod-price text-danger" id="card_rate_label_<?= $p['id'] ?>" style="font-size: 12.5px; line-height: 1.25; margin-bottom: 2px;">
-                                                Rate: <?= DEFAULT_CURRENCY ?> <?= number_format($cartonRate, 0) ?> <span class="text-muted fw-normal" style="font-size: 10px;">/ Ctn</span>
-                                            </div>
-                                            <div class="text-primary fw-semibold" style="font-size: 11px; line-height: 1.25; margin-bottom: 2px;">
-                                                <?= DEFAULT_CURRENCY ?> <?= number_format($packsPerCtn > 0 ? ($cartonRate / $packsPerCtn) : $cartonRate, 2) ?> <span class="text-muted fw-normal" style="font-size: 9.5px;">/ Pack</span>
-                                            </div>
-                                            <div class="text-secondary fw-semibold" style="font-size: 11px; line-height: 1.25;">
-                                                <?= DEFAULT_CURRENCY ?> <?= number_format($pieceRate, 2) ?> <span class="text-muted fw-normal" style="font-size: 9.5px;">/ Pc</span>
-                                            </div>
-                                        </div>
-                                        <div class="prod-stock text-end">
-                                            <?= htmlspecialchars($stockBreakdown['formatted']) ?> avail
+                                    <div class="prod-rates-row">
+                                        <span class="rate-item rate-ctn text-danger fw-semibold" id="card_rate_label_<?= $p['id'] ?>">
+                                            Rate: <?= DEFAULT_CURRENCY ?> <?= number_format($cartonRate, 0) ?> <span class="rate-unit">/ Ctn</span>
+                                        </span>
+                                        <span class="rate-sep">|</span>
+                                        <span class="rate-item rate-pack">
+                                            <?= DEFAULT_CURRENCY ?> <?= number_format($packsPerCtn > 0 ? ($cartonRate / $packsPerCtn) : $cartonRate, 2) ?> <span class="rate-unit">/ Pack</span>
+                                        </span>
+                                        <span class="rate-sep">|</span>
+                                        <span class="rate-item rate-pc">
+                                            <?= DEFAULT_CURRENCY ?> <?= number_format($pieceRate, 2) ?> <span class="rate-unit">/ Pc</span>
+                                        </span>
+                                    </div>
+
+                                    <div class="prod-stock-row">
+                                        <div class="prod-stock text-success">
+                                            <i class="bi bi-box-seam me-1"></i><?= htmlspecialchars($stockBreakdown['formatted']) ?> avail
                                         </div>
                                     </div>
                                 </div>
@@ -1063,6 +1092,31 @@ function onBillWiseInvoiceSelected(invoiceId) {
                 lsAlert.classList.add('d-none');
             }
 
+            // Invoice Discount Alert and Quick Discount Buttons
+            const discAlert = document.getElementById('bwDiscAlert');
+            const discText = document.getElementById('bwDiscText');
+            const btnApplyDisc = document.getElementById('btnApplyBillDisc');
+            const btnResetRate = document.getElementById('btnResetBillRate');
+            const overallDisc = parseFloat(inv.overall_discount_percent || inv.subtotal_discount_percent || 0);
+            const extraDiscAmt = parseFloat(inv.extra_discount_amount || inv.total_discount_amount || 0);
+
+            if (overallDisc > 0 || extraDiscAmt > 0) {
+                if (discAlert) discAlert.classList.remove('d-none');
+                if (discText) {
+                    discText.innerHTML = `<i class="bi bi-tag-fill me-1 text-danger"></i> This invoice was sold with <strong>Rs. ${extraDiscAmt.toLocaleString()} (${overallDisc.toFixed(2)}%)</strong> discount. You can return at discounted rate or adjust rates per item below.`;
+                }
+                if (btnApplyDisc) {
+                    btnApplyDisc.classList.remove('d-none');
+                    const badge = document.getElementById('bwBillDiscBadge');
+                    if (badge) badge.innerText = `${overallDisc.toFixed(1)}%`;
+                }
+                if (btnResetRate) btnResetRate.classList.remove('d-none');
+            } else {
+                if (discAlert) discAlert.classList.add('d-none');
+                if (btnApplyDisc) btnApplyDisc.classList.add('d-none');
+                if (btnResetRate) btnResetRate.classList.add('d-none');
+            }
+
             // Render Table Rows
             const tbody = document.getElementById('billWiseTableBody');
             tbody.innerHTML = '';
@@ -1089,24 +1143,44 @@ function onBillWiseInvoiceSelected(invoiceId) {
                     : '<span class="text-muted">0</span>';
 
                 const unitLabel = it.unit_code === 'pcs' ? '/ Piece' : (it.unit_code === 'pack' ? '/ Pack' : '/ Carton');
+                const initRate = parseFloat(it.rate || 0).toFixed(2);
+                const initDisc = parseFloat(it.discount_percent || 0).toFixed(2);
+                const effDisc = parseFloat(it.effective_discount_percent || 0);
+                const effRate = parseFloat(it.effective_rate || it.rate || 0).toFixed(2);
 
                 tr.innerHTML = `
                     <td class="text-center text-muted small">${idx + 1}</td>
-                    <td class="ps-3">
+                    <td class="ps-2">
                         <input type="hidden" name="item_product_id[]" value="${it.product_id}">
                         <input type="hidden" name="item_unit[]" value="${it.unit_code || 'ctn'}">
-                        <input type="hidden" name="item_rate[]" value="${it.rate}">
-                        <input type="hidden" name="item_discount_percent[]" value="${it.discount_percent}">
                         <div class="fw-bold text-dark">${escapeHtml(it.product_name)}</div>
                         <small class="text-muted">Pack: ${escapeHtml(it.packing_desc)} &bull; Code: ${escapeHtml(it.product_code)}</small>
                     </td>
                     <td class="text-center fw-semibold">
                         <span class="badge bg-light text-dark border px-2 py-1">${billedQtyDisplay}</span>
                     </td>
-                    <td class="text-center fw-bold">
-                        Rs. ${parseFloat(it.rate).toFixed(2)}
+                    <td class="text-center">
+                        <div class="fw-bold text-dark" style="font-size:12px;">Rs. ${parseFloat(it.rate).toFixed(2)}</div>
                         <small class="text-muted d-block" style="font-size:10px;">${unitLabel}</small>
-                        ${parseFloat(it.discount_percent) > 0 ? `<small class="text-danger d-block">-${it.discount_percent}%</small>` : ''}
+                        ${effDisc > 0 ? `<span class="badge bg-danger-subtle text-danger" style="font-size:9px;" title="Invoice Bill Discount: ${effDisc.toFixed(1)}% (Net: Rs. ${effRate})">Disc: ${effDisc.toFixed(1)}%</span>` : ''}
+                    </td>
+                    <td>
+                        <input type="number" step="0.01" min="0" name="item_rate[]" id="bw_rate_${idx}" 
+                               class="form-control form-control-sm text-end fw-bold px-1" 
+                               value="${initRate}" 
+                               data-billed-rate="${initRate}"
+                               data-effective-rate="${effRate}"
+                               oninput="recalcBillWiseRow(${idx})" title="Edit Return Rate per ${unitLabel}">
+                    </td>
+                    <td>
+                        <div class="input-group input-group-sm">
+                            <input type="number" step="0.01" min="0" max="100" name="item_discount_percent[]" id="bw_disc_${idx}" 
+                                   class="form-control form-control-sm text-center fw-bold px-1" 
+                                   value="${initDisc}" 
+                                   data-effective-disc="${effDisc}"
+                                   oninput="recalcBillWiseRow(${idx})" title="Edit Discount %">
+                            <span class="input-group-text px-1" style="font-size:10px;">%</span>
+                        </div>
                     </td>
                     <td class="text-center small text-muted">
                         ${prevRetDisplay}
@@ -1136,7 +1210,7 @@ function onBillWiseInvoiceSelected(invoiceId) {
                             <option value="expired">Expired</option>
                         </select>
                     </td>
-                    <td class="text-end pe-3 fw-bold text-muted fs-6" id="bw_line_total_${idx}">
+                    <td class="text-end pe-2 fw-bold text-muted fs-6" id="bw_line_total_${idx}">
                         Rs. 0.00
                     </td>
                 `;
@@ -1162,14 +1236,20 @@ function recalcBillWiseRow(idx) {
     const ctnInput  = document.getElementById(`bw_ctn_${idx}`);
     const packInput = document.getElementById(`bw_pack_${idx}`);
     const pcsInput  = document.getElementById(`bw_pcs_${idx}`);
+    const rateInput = document.getElementById(`bw_rate_${idx}`);
+    const discInput = document.getElementById(`bw_disc_${idx}`);
 
     let ctn  = parseFloat(ctnInput?.value || 0);
     let pack = parseFloat(packInput?.value || 0);
     let pcs  = parseFloat(pcsInput?.value || 0);
+    let rate = parseFloat(rateInput?.value || 0);
+    let disc = parseFloat(discInput?.value || 0);
 
     if (isNaN(ctn) || ctn < 0) { ctn = 0; if (ctnInput) ctnInput.value = 0; }
     if (isNaN(pack) || pack < 0) { pack = 0; if (packInput) packInput.value = 0; }
     if (isNaN(pcs) || pcs < 0) { pcs = 0; if (pcsInput) pcsInput.value = 0; }
+    if (isNaN(rate) || rate < 0) { rate = 0; }
+    if (isNaN(disc) || disc < 0) { disc = 0; }
 
     const pcsPerPack = it.pcs_per_pack > 0 ? it.pcs_per_pack : 1;
     const packsPerCtn = it.packs_per_ctn > 0 ? it.packs_per_ctn : 1;
@@ -1202,21 +1282,105 @@ function recalcBillWiseRow(idx) {
         }
     }
 
-    const ctnRate = it.carton_rate || (it.rate * (it.unit_code === 'pcs' ? pcsPerCtn : (it.unit_code === 'pack' ? packsPerCtn : 1)));
-    const packRate = it.pack_rate || (ctnRate / packsPerCtn);
-    const pieceRate = it.piece_rate || (pcsPerCtn > 0 ? ctnRate / pcsPerCtn : ctnRate);
+    const ctnRate = rate;
+    const packRate = packsPerCtn > 0 ? (rate / packsPerCtn) : rate;
+    const pieceRate = pcsPerCtn > 0 ? (rate / pcsPerCtn) : rate;
 
     const gross = (ctn * ctnRate) + (pack * packRate) + (pcs * pieceRate);
-    const disc = (gross * it.discount_percent) / 100;
-    const net = Math.max(0, gross - disc);
+    const discAmount = (gross * disc) / 100;
+    const net = Math.max(0, gross - discAmount);
 
     const lineTotalElem = document.getElementById(`bw_line_total_${idx}`);
     if (lineTotalElem) {
         lineTotalElem.innerText = `Rs. ${net.toFixed(2)}`;
-        lineTotalElem.className = net > 0 ? 'text-end pe-3 fw-bold text-danger fs-6' : 'text-end pe-3 fw-bold text-muted fs-6';
+        lineTotalElem.className = net > 0 ? 'text-end pe-2 fw-bold text-danger fs-6' : 'text-end pe-2 fw-bold text-muted fs-6';
     }
 
     recalcBillWiseSummary();
+}
+
+function recalcBillWiseSummary() {
+    if (!currentBillData || !currentBillData.items) return;
+
+    let totCartons = 0;
+    let totPacks   = 0;
+    let totPieces  = 0;
+    let totAmount  = 0;
+
+    currentBillData.items.forEach((it, idx) => {
+        const ctn  = parseFloat(document.getElementById(`bw_ctn_${idx}`)?.value || 0);
+        const pack = parseFloat(document.getElementById(`bw_pack_${idx}`)?.value || 0);
+        const pcs  = parseFloat(document.getElementById(`bw_pcs_${idx}`)?.value || 0);
+        const rate = parseFloat(document.getElementById(`bw_rate_${idx}`)?.value || 0);
+        const disc = parseFloat(document.getElementById(`bw_disc_${idx}`)?.value || 0);
+
+        const pcsPerPack = it.pcs_per_pack > 0 ? it.pcs_per_pack : 1;
+        const packsPerCtn = it.packs_per_ctn > 0 ? it.packs_per_ctn : 1;
+        const pcsPerCtn = it.pcs_per_ctn > 0 ? it.pcs_per_ctn : (packsPerCtn * pcsPerPack);
+
+        const ctnRate = rate;
+        const packRate = packsPerCtn > 0 ? (rate / packsPerCtn) : rate;
+        const pieceRate = pcsPerCtn > 0 ? (rate / pcsPerCtn) : rate;
+
+        const gross = (ctn * ctnRate) + (pack * packRate) + (pcs * pieceRate);
+        const discAmount = (gross * disc) / 100;
+        const net = Math.max(0, gross - discAmount);
+
+        totCartons += ctn;
+        totPacks   += pack;
+        totPieces  += pcs;
+        totAmount  += net;
+    });
+
+    document.getElementById('bwSummaryCartons').innerText = `${totCartons} Ctns`;
+    document.getElementById('bwSummaryPacks').innerText = `${totPacks} Pck`;
+    document.getElementById('bwSummaryPieces').innerText = `${totPieces} Pcs`;
+    document.getElementById('bwSummaryAmount').innerText = `Rs. ${totAmount.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2})}`;
+    
+    // Update Expected New Balance preview
+    if (currentBillData.invoice) {
+        const curBal = parseFloat(currentBillData.invoice.current_balance || 0);
+        const newBal = curBal - totAmount;
+        const balElem = document.getElementById('bwExpectedBalance');
+        if (balElem) {
+            balElem.innerText = `Rs. ${newBal.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2})}`;
+        }
+        const redElem = document.getElementById('bwReductionAmount');
+        if (redElem) {
+            redElem.innerText = `Reduction: -Rs. ${totAmount.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2})}`;
+        }
+    }
+}
+
+function billWiseApplyInvoiceDiscount() {
+    if (!currentBillData || !currentBillData.items) return;
+    const inv = currentBillData.invoice;
+    const overallDisc = parseFloat(inv.overall_discount_percent || inv.subtotal_discount_percent || 0);
+
+    currentBillData.items.forEach((it, idx) => {
+        const discInput = document.getElementById(`bw_disc_${idx}`);
+        const rateInput = document.getElementById(`bw_rate_${idx}`);
+        const effDisc = parseFloat(it.effective_discount_percent || overallDisc);
+
+        if (discInput) {
+            discInput.value = effDisc > 0 ? effDisc.toFixed(2) : '0.00';
+        }
+        if (rateInput) {
+            rateInput.value = parseFloat(it.rate).toFixed(2);
+        }
+        recalcBillWiseRow(idx);
+    });
+}
+
+function billWiseResetRates() {
+    if (!currentBillData || !currentBillData.items) return;
+    currentBillData.items.forEach((it, idx) => {
+        const discInput = document.getElementById(`bw_disc_${idx}`);
+        const rateInput = document.getElementById(`bw_rate_${idx}`);
+        if (discInput) discInput.value = (parseFloat(it.discount_percent) || 0).toFixed(2);
+        if (rateInput) rateInput.value = parseFloat(it.rate).toFixed(2);
+        recalcBillWiseRow(idx);
+    });
 }
 
 function recalcBillWiseSummary() {
@@ -1984,12 +2148,14 @@ function addProductToCart(productId) {
     if (!prod) return;
 
     if (cartItems[productId]) {
-        if (cartItems[productId].unit === 'pcs') {
-            cartItems[productId].pcs_qty += cartItems[productId].pcs_per_ctn > 0 ? cartItems[productId].pcs_per_ctn : 1;
-        } else if (cartItems[productId].unit === 'pack') {
-            cartItems[productId].pack_qty += 1;
+        const item = cartItems[productId];
+        const curUnit = item.unit || 'ctn';
+        if (curUnit === 'pcs') {
+            item.pcs_qty = (parseFloat(item.pcs_qty) || 0) + 1;
+        } else if (curUnit === 'pack') {
+            item.pack_qty = (parseFloat(item.pack_qty) || 0) + 1;
         } else {
-            cartItems[productId].carton_qty += 1;
+            item.carton_qty = (parseFloat(item.carton_qty) || 0) + 1;
         }
         updateCartRow(productId);
     } else {
@@ -2149,6 +2315,13 @@ function onReturnUnitChange(productId, unit) {
     updateCartRow(productId);
     updateCardBadge(productId);
     recalculateCartSummary();
+
+    // Automatically focus and select the corresponding quantity field for instant changing
+    const activeInput = (unit === 'pcs') ? document.getElementById('input_pcs_' + productId) : ((unit === 'pack') ? document.getElementById('input_pack_' + productId) : document.getElementById('input_carton_' + productId));
+    if (activeInput) {
+        activeInput.focus();
+        activeInput.select();
+    }
 }
 
 function renderNewCartRow(productId) {
@@ -2398,10 +2571,11 @@ function updateCardBadge(productId) {
         if (item && (item.carton_qty > 0 || item.pack_qty > 0 || item.pcs_qty > 0)) {
             card.classList.add('in-cart');
             badge.classList.remove('d-none');
-            let badgeText = `${item.carton_qty} Ctn`;
-            if (item.pack_qty > 0) badgeText += ` +${item.pack_qty}k`;
-            if (item.pcs_qty > 0) badgeText += ` +${item.pcs_qty}p`;
-            badge.innerText = badgeText;
+            let parts = [];
+            if (item.carton_qty > 0) parts.push(`${item.carton_qty} Ctn`);
+            if (item.pack_qty > 0) parts.push(`${item.pack_qty} Pack`);
+            if (item.pcs_qty > 0) parts.push(`${item.pcs_qty} Pcs`);
+            badge.innerText = parts.length > 0 ? parts.join(' + ') : '0 in return';
         } else {
             card.classList.remove('in-cart');
             badge.classList.add('d-none');

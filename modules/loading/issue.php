@@ -9,6 +9,7 @@ require_once __DIR__ . '/../../config/config.php';
 require_once INCLUDES_PATH . '/auth.php';
 require_once INCLUDES_PATH . '/permission.php';
 require_once INCLUDES_PATH . '/inventory_functions.php';
+require_once INCLUDES_PATH . '/accounting_functions.php';
 
 require_login();
 require_permission('loading_issue');
@@ -138,7 +139,9 @@ try {
                 $subtotalDiscPct = $isSubtotal ? (float)($ord['subtotal_discount_percent'] ?? 0) : 0.00;
 
                 $invNumber = generate_document_number(PREFIX_INVOICE, 'sales_invoices', 'invoice_number');
-                $custBal = (float)db_fetch_val("SELECT current_balance FROM customers WHERE id = ?", [$ord['customer_id']]);
+                $custBal = function_exists('recalculate_customer_balance')
+                    ? recalculate_customer_balance((int)$ord['customer_id'])
+                    : (float)db_fetch_val("SELECT current_balance FROM customers WHERE id = ?", [$ord['customer_id']]);
                 $stmtInv->execute([
                     $invNumber, $sheet['delivery_date'], $ord['id'], $id, $ord['customer_id'],
                     $ord['booker_id'], $sheet['salesman_id'], $ord['area_id'], $ord['pricing_mode'] ?? 'wholesale', $ord['discount_mode'] ?? 'item_rate',

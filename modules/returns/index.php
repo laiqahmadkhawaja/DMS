@@ -276,9 +276,14 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                     <i class="bi bi-box-seam me-1"></i> Settle
                                                 </a>
                                             <?php endif; ?>
-                                            <a href="view.php?id=<?= $r['id'] ?>" class="btn btn-sm btn-outline-primary" title="View Details">
+                                            <a href="view.php?id=<?= $r['id'] ?>" class="btn btn-sm btn-outline-primary me-1" title="View Details">
                                                 <i class="bi bi-eye"></i>
                                             </a>
+                                            <?php if (has_permission('returns_edit') || has_permission('returns_create')): ?>
+                                                <a href="edit.php?id=<?= $r['id'] ?>" class="btn btn-sm btn-outline-warning text-dark" title="Edit Return Voucher">
+                                                    <i class="bi bi-pencil-square"></i>
+                                                </a>
+                                            <?php endif; ?>
                                         </td>
                                     </tr>
                                 <?php endforeach; ?>

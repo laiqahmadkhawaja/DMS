@@ -30,6 +30,11 @@ if (!$invoice) {
 if ($action === 'cancel') {
     require_permission('invoices_cancel');
 
+    if ($invoice['status'] === 'cancelled') {
+        set_flash('warning', 'This invoice is already cancelled.');
+        redirect(APP_URL . '/modules/invoices/view.php?id=' . $id);
+    }
+
     if ($invoice['status'] === 'settled') {
         set_flash('danger', 'Settled bills cannot be cancelled directly. Settle corrections through returns or vouchers.');
         redirect(APP_URL . '/modules/invoices/view.php?id=' . $id);
@@ -65,6 +70,45 @@ if ($action === 'cancel') {
             if ((float)$invoice['credit_amount'] > 0) {
                 update_customer_balance($invoice['customer_id'], (float)$invoice['credit_amount'], 'decrease');
             }
+        }
+
+        // Delete only journal entries specifically tied to this invoice (guard legacy empty reference_type by invoice number)
+        $invNumPattern = "%#{$invoice['invoice_number']}%";
+        $jes = db_fetch_all("
+            SELECT id FROM journal_entries
+            WHERE reference_id = ?
+              AND (
+                  reference_type IN ('invoice', 'sales_invoice')
+                  OR (
+                      (reference_type = '' OR reference_type IS NULL)
+                      AND (
+                          narration LIKE ?
+                          OR EXISTS (
+                              SELECT 1 FROM journal_entry_lines jel
+                              WHERE jel.journal_entry_id = journal_entries.id AND jel.description LIKE ?
+                          )
+                      )
+                  )
+              )
+        ", [$id, $invNumPattern, $invNumPattern]);
+
+        $affectedAccounts = [];
+        foreach ($jes as $jeRow) {
+            $jeLinesAcc = db_fetch_all("SELECT DISTINCT account_id FROM journal_entry_lines WHERE journal_entry_id = ?", [$jeRow['id']]);
+            foreach ($jeLinesAcc as $aRow) {
+                $affectedAccounts[(int)$aRow['account_id']] = true;
+            }
+            db()->prepare("DELETE FROM journal_entries WHERE id = ?")->execute([$jeRow['id']]);
+        }
+
+        // Re-audit GL account balances and customer ledger balance
+        if (function_exists('recalculate_account_balance')) {
+            foreach (array_keys($affectedAccounts) as $accId) {
+                recalculate_account_balance((int)$accId);
+            }
+        }
+        if (!empty($invoice['customer_id']) && function_exists('recalculate_customer_balance')) {
+            recalculate_customer_balance((int)$invoice['customer_id']);
         }
 
         db()->prepare("

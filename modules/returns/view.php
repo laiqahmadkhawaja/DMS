@@ -103,6 +103,11 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <a href="index.php" class="btn btn-outline-secondary btn-sm">
                     <i class="bi bi-arrow-left me-1"></i> Back to Returns
                 </a>
+                <?php if (has_permission('returns_edit') || has_permission('returns_create')): ?>
+                    <a href="edit.php?id=<?= $ret['id'] ?>" class="btn btn-warning btn-sm text-dark fw-bold shadow-sm">
+                        <i class="bi bi-pencil-square me-1"></i> Edit Return
+                    </a>
+                <?php endif; ?>
                 <a href="print.php?id=<?= $ret['id'] ?>" class="btn btn-primary btn-sm shadow-sm">
                     <i class="bi bi-printer me-1"></i> Print Credit Voucher
                 </a>

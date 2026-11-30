@@ -182,7 +182,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $invoiceStatus   = ($paymentType === 'cash') ? 'settled' : 'finalized';
             $reconcileStatus = ($paymentType === 'cash') ? 'settled' : 'pending';
 
-            $customerCurrentBal = (float)db_fetch_val("SELECT current_balance FROM customers WHERE id = ?", [$customerId]);
+            $customerCurrentBal = function_exists('recalculate_customer_balance')
+                ? recalculate_customer_balance($customerId)
+                : (float)db_fetch_val("SELECT current_balance FROM customers WHERE id = ?", [$customerId]);
 
             $stmtInv = db()->prepare("
                 INSERT INTO sales_invoices (
@@ -248,7 +250,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             if ($paymentType === 'credit') {
                 // Customer ledger balance increases
-                update_customer_balance($customerId, $netTotal, 'add');
+                update_customer_balance($customerId, $netTotal, 'increase');
 
                 // General Ledger: Debit Accounts Receivable (1020), Debit Sales Discounts Allowed (4020), Credit Sales Revenue (4010)
                 $glLines = [
@@ -266,8 +268,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'account_id'  => 4020, // Sales Discounts Allowed
                         'debit'       => $discountTotal,
                         'credit'      => 0,
-                        'party_type'  => 'customer',
-                        'party_id'    => $customerId,
+                        'party_type'  => null,
+                        'party_id'    => null,
                         'description' => "Sales discount allowed on credit invoice #{$invoiceNumber}"
                     ];
                 }
@@ -282,9 +284,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 post_journal_entry([
                     'entry_date'     => $invoiceDate,
-                    'reference_type' => 'invoice',
+                    'reference_type' => 'sales_invoice',
                     'reference_id'   => $invoiceId,
-                    'description'    => "Direct Credit Sale Invoice #{$invoiceNumber}",
+                    'narration'      => "Direct Credit Sale Invoice #{$invoiceNumber}",
                     'created_by'     => $userId
                 ], $glLines);
 
@@ -611,20 +613,23 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         </div>
                                     </div>
 
-                                    <div class="prod-price-stock">
-                                        <div>
-                                            <div class="prod-price" id="card_c_rate_<?= $p['id'] ?>" style="font-size: 12.5px; line-height: 1.25; margin-bottom: 2px;">
-                                                <?= DEFAULT_CURRENCY ?> <?= number_format((float)$p['carton_rate'], 0) ?> <span class="text-muted fw-normal" style="font-size: 10px;">/ Ctn</span>
-                                            </div>
-                                            <div class="text-primary fw-semibold" id="card_pk_rate_<?= $p['id'] ?>" style="font-size: 11px; line-height: 1.25; margin-bottom: 2px;">
-                                                <?= DEFAULT_CURRENCY ?> <?= number_format($packsPerCtn > 0 ? ((float)$p['carton_rate'] / $packsPerCtn) : (float)$p['carton_rate'], 2) ?> <span class="text-muted fw-normal" style="font-size: 9.5px;">/ Pack</span>
-                                            </div>
-                                            <div class="text-secondary fw-semibold" id="card_pc_rate_<?= $p['id'] ?>" style="font-size: 11px; line-height: 1.25;">
-                                                <?= DEFAULT_CURRENCY ?> <?= number_format((float)$p['piece_rate'], 2) ?> <span class="text-muted fw-normal" style="font-size: 9.5px;">/ Pc</span>
-                                            </div>
-                                        </div>
-                                        <div class="prod-stock text-end">
-                                            <?= $isOutOfStock ? 'Out of stock' : htmlspecialchars($stockBreakdown['formatted']) . ' avail' ?>
+                                    <div class="prod-rates-row">
+                                        <span class="rate-item rate-ctn" id="card_c_rate_<?= $p['id'] ?>">
+                                            <?= DEFAULT_CURRENCY ?> <?= number_format((float)$p['carton_rate'], 0) ?> <span class="rate-unit">/ Ctn</span>
+                                        </span>
+                                        <span class="rate-sep">|</span>
+                                        <span class="rate-item rate-pack" id="card_pk_rate_<?= $p['id'] ?>">
+                                            <?= DEFAULT_CURRENCY ?> <?= number_format($packsPerCtn > 0 ? ((float)$p['carton_rate'] / $packsPerCtn) : (float)$p['carton_rate'], 2) ?> <span class="rate-unit">/ Pack</span>
+                                        </span>
+                                        <span class="rate-sep">|</span>
+                                        <span class="rate-item rate-pc" id="card_pc_rate_<?= $p['id'] ?>">
+                                            <?= DEFAULT_CURRENCY ?> <?= number_format((float)$p['piece_rate'], 2) ?> <span class="rate-unit">/ Pc</span>
+                                        </span>
+                                    </div>
+
+                                    <div class="prod-stock-row">
+                                        <div class="prod-stock <?= $isOutOfStock ? 'text-danger' : 'text-success' ?>">
+                                            <?= $isOutOfStock ? '<i class="bi bi-x-circle me-1"></i>Out of stock' : '<i class="bi bi-box-seam me-1"></i>' . htmlspecialchars($stockBreakdown['formatted']) . ' avail' ?>
                                         </div>
                                     </div>
                                 </div>
@@ -1127,13 +1132,13 @@ function updateProductCardsPricing(mode) {
         const cardPc  = document.getElementById('card_pc_rate_' + p.id);
 
         if (cardCtn) {
-            cardCtn.innerHTML = `<?= DEFAULT_CURRENCY ?> ${Math.round(rates.carton_rate).toLocaleString()} <span class="text-muted fw-normal" style="font-size: 10px;">/ Ctn</span>`;
+            cardCtn.innerHTML = `<?= DEFAULT_CURRENCY ?> ${Math.round(rates.carton_rate).toLocaleString()} <span class="rate-unit">/ Ctn</span>`;
         }
         if (cardPk) {
-            cardPk.innerHTML = `<?= DEFAULT_CURRENCY ?> ${rates.pack_rate.toFixed(2)} <span class="text-muted fw-normal" style="font-size: 9.5px;">/ Pack</span>`;
+            cardPk.innerHTML = `<?= DEFAULT_CURRENCY ?> ${rates.pack_rate.toFixed(2)} <span class="rate-unit">/ Pack</span>`;
         }
         if (cardPc) {
-            cardPc.innerHTML = `<?= DEFAULT_CURRENCY ?> ${rates.piece_rate.toFixed(2)} <span class="text-muted fw-normal" style="font-size: 9.5px;">/ Pc</span>`;
+            cardPc.innerHTML = `<?= DEFAULT_CURRENCY ?> ${rates.piece_rate.toFixed(2)} <span class="rate-unit">/ Pc</span>`;
         }
     });
 }
@@ -1143,12 +1148,14 @@ function addProductToInvoice(productId) {
     if (!prod) return;
 
     if (invoiceItems[productId]) {
-        if (invoiceItems[productId].unit === 'pcs') {
-            invoiceItems[productId].pcs_qty += invoiceItems[productId].pcs_per_ctn > 0 ? invoiceItems[productId].pcs_per_ctn : 1;
-        } else if (invoiceItems[productId].unit === 'pack') {
-            invoiceItems[productId].pack_qty += 1;
+        const item = invoiceItems[productId];
+        const curUnit = item.unit || 'ctn';
+        if (curUnit === 'pcs') {
+            item.pcs_qty = (parseFloat(item.pcs_qty) || 0) + 1;
+        } else if (curUnit === 'pack') {
+            item.pack_qty = (parseFloat(item.pack_qty) || 0) + 1;
         } else {
-            invoiceItems[productId].carton_qty += 1;
+            item.carton_qty = (parseFloat(item.carton_qty) || 0) + 1;
         }
         updateInvoiceRow(productId);
     } else {
@@ -1188,7 +1195,12 @@ function addProductToInvoice(productId) {
     updateCardBadge(productId);
     recalculateInvoiceSummary();
 
-    const rowInput = document.getElementById('inv_carton_' + productId);
+    const curUnit = (invoiceItems[productId] && invoiceItems[productId].unit) ? invoiceItems[productId].unit : 'ctn';
+    let targetInputId = 'inv_carton_' + productId;
+    if (curUnit === 'pcs') targetInputId = 'inv_pcs_' + productId;
+    else if (curUnit === 'pack') targetInputId = 'inv_pack_' + productId;
+
+    const rowInput = document.getElementById(targetInputId);
     if (rowInput) {
         rowInput.focus();
         rowInput.select();
@@ -1247,6 +1259,13 @@ function onInvoiceUnitChange(productId, unit) {
     updateInvoiceRow(productId);
     updateCardBadge(productId);
     recalculateInvoiceSummary();
+
+    // Automatically focus and select the corresponding quantity field for instant changing
+    const activeInput = (unit === 'pcs') ? document.getElementById('inv_pcs_' + productId) : ((unit === 'pack') ? document.getElementById('inv_pack_' + productId) : document.getElementById('inv_carton_' + productId));
+    if (activeInput) {
+        activeInput.focus();
+        activeInput.select();
+    }
 }
 
 function renderNewInvoiceRow(productId) {
@@ -1489,10 +1508,11 @@ function updateCardBadge(productId) {
         if (item && (item.carton_qty > 0 || item.pack_qty > 0 || item.pcs_qty > 0)) {
             card.classList.add('in-cart');
             badge.classList.remove('d-none');
-            let badgeText = `${item.carton_qty} Ctn`;
-            if (item.pack_qty > 0) badgeText += ` +${item.pack_qty}k`;
-            if (item.pcs_qty > 0) badgeText += ` +${item.pcs_qty}p`;
-            badge.innerText = badgeText;
+            let parts = [];
+            if (item.carton_qty > 0) parts.push(`${item.carton_qty} Ctn`);
+            if (item.pack_qty > 0) parts.push(`${item.pack_qty} Pack`);
+            if (item.pcs_qty > 0) parts.push(`${item.pcs_qty} Pcs`);
+            badge.innerText = parts.length > 0 ? parts.join(' + ') : '0 in bill';
         } else {
             card.classList.remove('in-cart');
             badge.classList.add('d-none');
