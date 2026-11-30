@@ -20,8 +20,8 @@ $breadcrumbs = [
 ];
 
 // Filters
-$startDate  = sanitize_input($_GET['start_date'] ?? date('Y-m-d', strtotime('-7 days')));
-$endDate    = sanitize_input($_GET['end_date'] ?? date('Y-m-d'));
+$startDate  = !empty($_GET['start_date']) ? sanitize_input($_GET['start_date']) : date('Y-m-d');
+$endDate    = !empty($_GET['end_date']) ? sanitize_input($_GET['end_date']) : date('Y-m-d');
 $customerId = isset($_GET['customer_id']) ? (int)$_GET['customer_id'] : 0;
 $bookerId   = isset($_GET['booker_id']) ? (int)$_GET['booker_id'] : 0;
 $salesmanId = isset($_GET['salesman_id']) ? (int)$_GET['salesman_id'] : 0;
