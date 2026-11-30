@@ -266,6 +266,8 @@ foreach ($invoices as $i) {
 }
 
 require_once INCLUDES_PATH . '/header.php';
+require_once INCLUDES_PATH . '/sidebar.php';
+require_once INCLUDES_PATH . '/topbar.php';
 ?>
 
 <div class="content-wrapper">
@@ -449,23 +451,23 @@ require_once INCLUDES_PATH . '/header.php';
                 <div class="card-body p-0">
                     <div class="table-responsive">
                         <table class="table table-hover align-middle mb-0" id="recoveryTable">
-                            <thead class="table-light text-muted small text-uppercase">
+                            <thead class="table-light text-muted small text-uppercase text-nowrap">
                                 <tr>
                                     <th style="width: 36px;" class="ps-3 text-center">
                                         <input type="checkbox" id="selectAllCheckbox" class="form-check-input" onclick="toggleSelectAll(this)" title="Select All">
                                     </th>
                                     <th style="width: 40px;" class="text-center">#</th>
-                                    <th>Bill #</th>
-                                    <th>Date</th>
+                                    <th class="text-nowrap">Bill #</th>
+                                    <th class="text-nowrap">Date</th>
                                     <th>Customer / Shop</th>
-                                    <th>Area</th>
-                                    <th>Delivery By</th>
-                                    <th class="text-end">Bill Net</th>
-                                    <th class="text-end">Paid So Far</th>
-                                    <th class="text-end">Balance Due</th>
-                                    <th class="text-center" style="width: 160px;">Cash Collected Today</th>
-                                    <th class="text-end" style="width: 140px;">Remaining Cr</th>
-                                    <th style="width: 160px;">Remarks</th>
+                                    <th class="text-nowrap">Area</th>
+                                    <th class="text-nowrap">Delivery By</th>
+                                    <th class="text-end text-nowrap">Bill Net</th>
+                                    <th class="text-end text-nowrap">Paid So Far</th>
+                                    <th class="text-end text-nowrap">Balance Due</th>
+                                    <th class="text-center text-nowrap" style="min-width: 150px;">Cash Collected Today</th>
+                                    <th class="text-end text-nowrap" style="min-width: 130px;">Bill Status</th>
+                                    <th style="min-width: 140px;">Remarks</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -494,21 +496,21 @@ require_once INCLUDES_PATH . '/header.php';
                                                        onchange="onRowSelectionChange(<?= $inv['id'] ?>)">
                                             </td>
                                             <td class="text-center text-muted small"><?= $idx + 1 ?></td>
-                                            <td class="fw-bold text-navy">
+                                            <td class="fw-bold text-navy text-nowrap">
                                                 <a href="<?= APP_URL ?>/modules/invoices/view.php?id=<?= $inv['id'] ?>" target="_blank" class="text-decoration-none">
                                                     <?= htmlspecialchars($inv['invoice_number']) ?>
                                                 </a>
                                             </td>
-                                            <td class="small"><?= date('d-M-y', strtotime($inv['invoice_date'])) ?></td>
+                                            <td class="small text-nowrap"><?= date('d-M-y', strtotime($inv['invoice_date'])) ?></td>
                                             <td>
                                                 <div class="fw-bold text-dark"><?= htmlspecialchars($inv['customer_name']) ?></div>
                                                 <small class="text-muted"><?= htmlspecialchars($inv['owner_name'] ?: '') ?> &bull; Total Ledger: <span class="<?= (float)$inv['current_balance'] > 0 ? 'text-danger fw-bold' : 'text-success' ?>" id="lbl_cust_curr_<?= $inv['id'] ?>"><?= format_currency((float)$inv['current_balance']) ?></span></small>
                                             </td>
-                                            <td class="small"><span class="badge bg-light text-dark border"><?= htmlspecialchars($inv['area_name'] ?: '-') ?></span></td>
-                                            <td class="small text-muted"><?= htmlspecialchars($inv['salesman_name'] ?: 'Direct Supply') ?></td>
-                                            <td class="text-end fw-bold text-dark"><?= format_currency($netAmount) ?></td>
-                                            <td class="text-end text-success small"><?= $paidAmount > 0 ? format_currency($paidAmount) : '-' ?></td>
-                                            <td class="text-end fw-bold text-primary" id="lbl_bal_<?= $inv['id'] ?>"><?= format_currency($balanceDue) ?></td>
+                                            <td class="small text-nowrap"><span class="badge bg-light text-dark border"><?= htmlspecialchars($inv['area_name'] ?: '-') ?></span></td>
+                                            <td class="small text-muted text-nowrap"><?= htmlspecialchars($inv['salesman_name'] ?: 'Direct Supply') ?></td>
+                                            <td class="text-end fw-bold text-dark text-nowrap"><?= format_currency($netAmount) ?></td>
+                                            <td class="text-end text-success small text-nowrap"><?= $paidAmount > 0 ? format_currency($paidAmount) : '-' ?></td>
+                                            <td class="text-end fw-bold text-primary text-nowrap" id="lbl_bal_<?= $inv['id'] ?>"><?= format_currency($balanceDue) ?></td>
                                             <td>
                                                 <div class="input-group input-group-sm">
                                                     <span class="input-group-text bg-light text-muted py-0 px-2">Rs</span>
@@ -521,7 +523,7 @@ require_once INCLUDES_PATH . '/header.php';
                                                            oninput="recalcRow(<?= $inv['id'] ?>)">
                                                 </div>
                                             </td>
-                                            <td class="text-end" id="lbl_rem_credit_<?= $inv['id'] ?>">
+                                            <td class="text-end text-nowrap" id="lbl_rem_credit_<?= $inv['id'] ?>">
                                                 <span class="badge bg-success"><i class="bi bi-check2-circle me-1"></i>100% Paid</span>
                                             </td>
                                             <td>
@@ -534,7 +536,7 @@ require_once INCLUDES_PATH . '/header.php';
                                 <?php endif; ?>
                             </tbody>
                             <?php if (!empty($invoices)): ?>
-                                <tfoot class="table-light fw-bold">
+                                <tfoot class="table-light fw-bold text-nowrap">
                                     <tr>
                                         <td colspan="7" class="text-end text-uppercase ps-3">Total Direct Recovery Summary:</td>
                                         <td class="text-end text-dark"><?= format_currency($totalGrossSum) ?></td>
