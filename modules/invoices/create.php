@@ -51,7 +51,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $errors[] = "Please add at least one product to the invoice cart.";
     }
 
-    $pricingMode = sanitize_input($_POST['pricing_mode'] ?? 'wholesale');
+    $pricingMode = sanitize_input($_POST['pricing_mode'] ?? get_default_pricing_mode());
     if ($pricingMode !== 'mrp') {
         $pricingMode = 'wholesale';
     }
@@ -646,14 +646,15 @@ require_once INCLUDES_PATH . '/topbar.php';
 
                             <div class="d-flex align-items-center flex-wrap gap-2">
                                 <!-- Real-Time Wholesale vs MRP Price Switcher -->
-                                <input type="hidden" name="pricing_mode" id="selectedPricingMode" value="wholesale">
+                                <?php $defaultPricingMode = get_default_pricing_mode(); ?>
+                                <input type="hidden" name="pricing_mode" id="selectedPricingMode" value="<?= htmlspecialchars($defaultPricingMode) ?>">
                                 <div class="btn-group btn-group-sm shadow-sm" role="group" aria-label="Pricing Mode Tier">
-                                    <input type="radio" class="btn-check" name="pricing_mode_tier" id="tierWholesale" value="wholesale" checked autocomplete="off" onchange="setPricingMode('wholesale')">
+                                    <input type="radio" class="btn-check" name="pricing_mode_tier" id="tierWholesale" value="wholesale" <?= $defaultPricingMode === 'wholesale' ? 'checked' : '' ?> autocomplete="off" onchange="setPricingMode('wholesale')">
                                     <label class="btn btn-outline-primary btn-sm px-2 py-1 fw-bold cursor-pointer" for="tierWholesale" id="lblTierWholesale" title="Apply standard Wholesale rates to invoice">
                                         <i class="bi bi-shop me-1"></i> Wholesale Price
                                     </label>
 
-                                    <input type="radio" class="btn-check" name="pricing_mode_tier" id="tierMrp" value="mrp" autocomplete="off" onchange="setPricingMode('mrp')">
+                                    <input type="radio" class="btn-check" name="pricing_mode_tier" id="tierMrp" value="mrp" <?= $defaultPricingMode === 'mrp' ? 'checked' : '' ?> autocomplete="off" onchange="setPricingMode('mrp')">
                                     <label class="btn btn-outline-success btn-sm px-2 py-1 fw-bold cursor-pointer" for="tierMrp" id="lblTierMrp" title="Apply printed MRP / Retail rates to invoice">
                                         <i class="bi bi-tag-fill me-1"></i> MRP Price
                                     </label>
@@ -874,6 +875,10 @@ document.addEventListener('DOMContentLoaded', function () {
             document.getElementById('invoiceForm').submit();
         }
     });
+
+    if (currentPricingMode === 'mrp') {
+        updateProductCardsPricing('mrp');
+    }
 });
 
 function getDiscountMode() {
@@ -1009,7 +1014,7 @@ function recalculateAllRows() {
 
 let invoiceItems = {};
 let itemIdxCounter = 0;
-let currentPricingMode = 'wholesale';
+let currentPricingMode = <?= json_encode(get_default_pricing_mode()) ?>;
 
 function getProductRates(prod, mode) {
     mode = mode || currentPricingMode;

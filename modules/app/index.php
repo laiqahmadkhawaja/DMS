@@ -780,13 +780,14 @@ $activeUser = current_user();
                 <span class="small fw-bold text-dark d-flex align-items-center gap-1">
                     <i class="bi bi-tag-fill text-primary"></i> Rate Tier:
                 </span>
+                <?php $appDefaultPricingMode = get_default_pricing_mode(); ?>
                 <div class="btn-group btn-group-sm" role="group" aria-label="Pricing Mode Tier">
-                    <input type="radio" class="btn-check" name="app_pricing_mode" id="appPricingWholesale" value="wholesale" checked autocomplete="off" onchange="setAppPricingMode('wholesale')">
+                    <input type="radio" class="btn-check" name="app_pricing_mode" id="appPricingWholesale" value="wholesale" <?= $appDefaultPricingMode === 'wholesale' ? 'checked' : '' ?> autocomplete="off" onchange="setAppPricingMode('wholesale')">
                     <label class="btn btn-outline-primary btn-sm px-2 py-1 fw-bold cursor-pointer" for="appPricingWholesale" id="lblAppWholesale" title="Apply standard Wholesale rates to cart">
                         <i class="bi bi-shop me-1"></i> Wholesale Price
                     </label>
 
-                    <input type="radio" class="btn-check" name="app_pricing_mode" id="appPricingMrp" value="mrp" autocomplete="off" onchange="setAppPricingMode('mrp')">
+                    <input type="radio" class="btn-check" name="app_pricing_mode" id="appPricingMrp" value="mrp" <?= $appDefaultPricingMode === 'mrp' ? 'checked' : '' ?> autocomplete="off" onchange="setAppPricingMode('mrp')">
                     <label class="btn btn-outline-success btn-sm px-2 py-1 fw-bold cursor-pointer" for="appPricingMrp" id="lblAppMrp" title="Apply printed MRP / Retail rates to cart">
                         <i class="bi bi-tag-fill me-1"></i> Retail / MRP Price
                     </label>
@@ -1030,7 +1031,7 @@ $activeUser = current_user();
         <div class="bg-light p-2 rounded-3 mb-2" style="font-size: 12px;">
             <div class="d-flex justify-content-between">
                 <div><strong>Retailer:</strong> <span id="cartShopNameDisplay">-</span></div>
-                <div><span class="badge bg-primary" id="cartPricingTierBadge">Wholesale</span></div>
+                <div><span class="badge <?= $appDefaultPricingMode === 'mrp' ? 'bg-success' : 'bg-primary' ?>" id="cartPricingTierBadge"><?= $appDefaultPricingMode === 'mrp' ? 'Retail / MRP Price' : 'Wholesale Price' ?></span></div>
             </div>
             <div class="d-flex justify-content-between mt-1">
                 <div><strong>Current Balance:</strong> <span class="text-danger" id="cartShopBalDisplay">Rs. 0</span></div>
@@ -1252,7 +1253,7 @@ let APP_STATE = {
     activeBookerId: 0,
     selectedCustomerId: 0,
     selectedCustomer: null,
-    pricingMode: 'wholesale', // 'wholesale' or 'mrp'
+    pricingMode: <?= json_encode($appDefaultPricingMode) ?>, // 'wholesale' or 'mrp'
     freeLoosePieces: 0,        // 0 or 1 (Trade Scheme)
     discountMode: 'item_rate', // 'item_rate' or 'subtotal'
     subtotalDiscountPercent: 0,

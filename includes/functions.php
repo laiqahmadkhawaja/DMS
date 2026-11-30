@@ -571,3 +571,10 @@ function is_gdrive_backup_feature_enabled(bool $forceFresh = false): bool {
     $statusCache = false;
     return $statusCache;
 }
+
+/**
+ * Get the configured default selling rate mode ('wholesale' or 'mrp').
+ */
+function get_default_pricing_mode(): string {
+    return get_setting('default_pricing_mode', 'wholesale') === 'mrp' ? 'mrp' : 'wholesale';
+}

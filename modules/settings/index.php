@@ -157,7 +157,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <textarea name="settings[distributor_address]" class="form-control" rows="2" placeholder="e.g. G.T. Road, Gujranwala"><?= htmlspecialchars(get_setting('distributor_address', '')) ?></textarea>
                             </div>
 
-                            <div class="row g-2">
+                            <div class="row g-2 mb-3">
                                 <div class="col-md-6">
                                     <label class="form-label fw-semibold">Currency Symbol</label>
                                     <input type="text" name="settings[currency_symbol]" class="form-control" 
@@ -171,6 +171,16 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         <option value="Y-m-d" <?= get_setting('date_format') === 'Y-m-d' ? 'selected' : '' ?>>YYYY-MM-DD (2026-11-19)</option>
                                     </select>
                                 </div>
+                            </div>
+
+                            <div class="mb-0">
+                                <label class="form-label fw-semibold">Default Selling Rate Mode (Orders, Invoices &amp; Field App)</label>
+                                <?php $defPricing = get_default_pricing_mode(); ?>
+                                <select name="settings[default_pricing_mode]" class="form-select">
+                                    <option value="wholesale" <?= $defPricing === 'wholesale' ? 'selected' : '' ?>>Wholesale Price (Default Dealer / Trade Rate)</option>
+                                    <option value="mrp" <?= $defPricing === 'mrp' ? 'selected' : '' ?>>MRP / Retail Price (Default Retail Rate)</option>
+                                </select>
+                                <small class="text-muted">Sets which rate tier is pre-selected when creating new Sales Orders, Sales Invoices, or Field App orders (staff can still switch per bill).</small>
                             </div>
                         </div>
                     </div>

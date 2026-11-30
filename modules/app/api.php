@@ -214,7 +214,7 @@ try {
             $remarks      = clean_input($input['remarks'] ?? 'Booked via Mobile App');
             $orderStatus  = !empty($input['confirm_now']) ? 'confirmed' : 'confirmed'; // Default confirmed for fast workflow
 
-            $pricingMode = clean_input($input['pricing_mode'] ?? 'wholesale');
+            $pricingMode = clean_input($input['pricing_mode'] ?? get_default_pricing_mode());
             if ($pricingMode !== 'mrp') {
                 $pricingMode = 'wholesale';
             }
