@@ -279,6 +279,91 @@ if (!function_exists('redirect')) {
 }
 
 /**
+ * Calculate or retrieve customer's Previous Balance prior to a given invoice
+ *
+ * @param array $invoice
+ * @return float
+ */
+function calculate_invoice_previous_balance(array $invoice): float {
+    // 1. If stored explicitly in invoice record
+    if (isset($invoice['previous_balance']) && $invoice['previous_balance'] !== null && $invoice['previous_balance'] !== '') {
+        return (float)$invoice['previous_balance'];
+    }
+
+    $customerId = (int)($invoice['customer_id'] ?? 0);
+    $invoiceId = (int)($invoice['id'] ?? 0);
+    if ($customerId <= 0) {
+        return 0.0;
+    }
+
+    $cust = db_fetch_one("SELECT opening_balance, current_balance FROM customers WHERE id = ?", [$customerId]);
+    if (!$cust) {
+        return 0.0;
+    }
+
+    // 2. Check if journal entries exist for this customer
+    try {
+        $hasJE = (int)db_fetch_val("
+            SELECT COUNT(je.id) FROM journal_entries je 
+            JOIN journal_entry_lines jel ON je.id = jel.journal_entry_id 
+            WHERE jel.party_type = 'customer' AND jel.party_id = ?
+        ", [$customerId]);
+
+        if ($hasJE > 0) {
+            $hasOpeningJE = (bool)db_fetch_val("
+                SELECT jel.id FROM journal_entry_lines jel
+                JOIN journal_entries je ON je.id = jel.journal_entry_id
+                WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.reference_type = 'opening'
+            ", [$customerId]);
+            $baseOpening = (!$hasOpeningJE) ? (float)($cust['opening_balance'] ?? 0) : 0.0;
+
+            // Find journal entry associated with this invoice (if any)
+            $invJeId = (int)db_fetch_val("
+                SELECT je.id FROM journal_entries je
+                JOIN journal_entry_lines jel ON je.id = jel.journal_entry_id
+                WHERE jel.party_type = 'customer' AND jel.party_id = ? 
+                  AND (
+                      (je.reference_type IN ('invoice', 'sales_invoice') AND je.reference_id = ?) 
+                      OR (je.reference_type = 'settlement' AND je.reference_id = ?)
+                  )
+                ORDER BY je.id ASC LIMIT 1
+            ", [$customerId, $invoiceId, $invoice['load_sheet_id'] ?? 0]);
+
+            if ($invJeId > 0) {
+                $preDebits = (float)db_fetch_val("
+                    SELECT COALESCE(SUM(jel.debit), 0)
+                    FROM journal_entry_lines jel
+                    JOIN journal_entries je ON je.id = jel.journal_entry_id
+                    WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.id < ?
+                ", [$customerId, $invJeId]);
+
+                $preCredits = (float)db_fetch_val("
+                    SELECT COALESCE(SUM(jel.credit), 0)
+                    FROM journal_entry_lines jel
+                    JOIN journal_entries je ON je.id = jel.journal_entry_id
+                    WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.id < ?
+                ", [$customerId, $invJeId]);
+
+                return round($baseOpening + $preDebits - $preCredits, 2);
+            }
+        }
+    } catch (Exception $e) {
+        // Fallback to customer current_balance calculation
+    }
+
+    // 3. Fallback:
+    // If invoice is still draft or active in-route (not yet posted to customer balance):
+    if (($invoice['status'] ?? '') === 'draft' || (!empty($invoice['load_sheet_id']) && ($invoice['status'] ?? '') !== 'settled')) {
+        return (float)($cust['current_balance'] ?? 0);
+    }
+
+    // If invoice was posted to customer balance (e.g. direct invoice):
+    // Prior balance = current_balance - (net_amount - paid_amount)
+    $invCreditPortion = (float)($invoice['credit_amount'] ?? ((float)$invoice['net_amount'] - (float)($invoice['paid_amount'] ?? 0)));
+    return round((float)($cust['current_balance'] ?? 0) - $invCreditPortion, 2);
+}
+
+/**
  * Automatically determine the current active sidebar menu item
  * Checks explicit $activeMenu first, then auto-detects from request script path.
  */

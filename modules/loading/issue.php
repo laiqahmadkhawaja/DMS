@@ -103,12 +103,12 @@ try {
         INSERT INTO sales_invoices (
             invoice_number, invoice_date, order_id, load_sheet_id, customer_id, 
             booker_id, salesman_id, area_id, pricing_mode, discount_mode, gross_amount, item_discount_amount, 
-            extra_discount_amount, subtotal_discount_percent, net_amount, status, reconciliation_status, payment_status,
+            extra_discount_amount, subtotal_discount_percent, net_amount, previous_balance, status, reconciliation_status, payment_status,
             created_by, finalized_at, created_at
         ) VALUES (
             ?, ?, ?, ?, ?, 
             ?, ?, ?, ?, ?, ?, ?, 
-            ?, ?, ?, 'finalized', 'pending', 'unpaid',
+            ?, ?, ?, ?, 'finalized', 'pending', 'unpaid',
             ?, NOW(), NOW()
         )
     ");
@@ -138,10 +138,11 @@ try {
                 $subtotalDiscPct = $isSubtotal ? (float)($ord['subtotal_discount_percent'] ?? 0) : 0.00;
 
                 $invNumber = generate_document_number(PREFIX_INVOICE, 'sales_invoices', 'invoice_number');
+                $custBal = (float)db_fetch_val("SELECT current_balance FROM customers WHERE id = ?", [$ord['customer_id']]);
                 $stmtInv->execute([
                     $invNumber, $sheet['delivery_date'], $ord['id'], $id, $ord['customer_id'],
                     $ord['booker_id'], $sheet['salesman_id'], $ord['area_id'], $ord['pricing_mode'] ?? 'wholesale', $ord['discount_mode'] ?? 'item_rate',
-                    $ord['gross_amount'], $itemDisc, $extraDisc, $subtotalDiscPct, $ord['net_amount'],
+                    $ord['gross_amount'], $itemDisc, $extraDisc, $subtotalDiscPct, $ord['net_amount'], $custBal,
                     $userId
                 ]);
                 $invoiceId = (int)db()->lastInsertId();

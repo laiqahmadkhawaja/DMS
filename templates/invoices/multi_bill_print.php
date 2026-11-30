@@ -54,8 +54,8 @@ foreach ($invoices as $inv) {
 // Standard A4 printable height is ~1020px with 5-6mm margins.
 if (!function_exists('dms_estimate_bill_height')) {
     function dms_estimate_bill_height($itemsCount, $hasDiscount = false) {
-        // Base height: header + address (~36px), metadata (~40px), thead (~22px), total row (~24px), signatures (~24px), cut line & margin (~16px)
-        $base = $hasDiscount ? 190 : 162;
+        // Base height: header + address (~36px), metadata (~40px), thead (~22px), total row (~24px), previous balance (~38px), signatures (~24px), cut line & margin (~16px)
+        $base = $hasDiscount ? 228 : 200;
         // Each line item in compact mode takes ~19px
         $itemHeight = 19 * max(1, $itemsCount);
         return $base + $itemHeight;

@@ -55,6 +55,7 @@ $invoices = db_fetch_all("
         c.shop_name as customer_name,
         c.phone as customer_phone,
         c.address as customer_address,
+        c.current_balance as customer_current_balance,
         a.area_name,
         b.booker_name,
         s.salesman_name,

@@ -182,23 +182,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $invoiceStatus   = ($paymentType === 'cash') ? 'settled' : 'finalized';
             $reconcileStatus = ($paymentType === 'cash') ? 'settled' : 'pending';
 
+            $customerCurrentBal = (float)db_fetch_val("SELECT current_balance FROM customers WHERE id = ?", [$customerId]);
+
             $stmtInv = db()->prepare("
                 INSERT INTO sales_invoices (
                     invoice_number, invoice_date, customer_id, booker_id, salesman_id, area_id,
                     pricing_mode, discount_mode, free_loose_pieces, gross_amount, item_discount_amount, extra_discount_amount, subtotal_discount_percent,
-                    net_amount, paid_amount, credit_amount, status, reconciliation_status, payment_status,
+                    net_amount, previous_balance, paid_amount, credit_amount, status, reconciliation_status, payment_status,
                     remarks, created_by, finalized_at, created_at
                 ) VALUES (
                     ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?,
                     ?, ?, NOW(), NOW()
                 )
             ");
             $stmtInv->execute([
                 $invoiceNumber, $invoiceDate, $customerId, $bookerId, $salesmanId, $areaId,
                 $pricingMode, $discountMode, $freeLoosePieces, $grossTotal, $itemDiscount, $extraDiscount, $subtotalDiscountPercent,
-                $netTotal, $paidAmount, $creditAmount, $invoiceStatus, $reconcileStatus, $paymentStatus,
+                $netTotal, $customerCurrentBal, $paidAmount, $creditAmount, $invoiceStatus, $reconcileStatus, $paymentStatus,
                 $remarks, $userId
             ]);
             $invoiceId = (int)db()->lastInsertId();

@@ -266,9 +266,23 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <span class="fw-semibold text-danger">-<?= format_currency($totalDisc) ?></span>
                         </div>
                         <hr>
-                        <div class="d-flex justify-content-between mb-3">
-                            <span class="fw-bold fs-6 text-navy">Net Bill Amount:</span>
-                            <span class="fw-bold fs-5 text-navy"><?= format_currency((float)$invoice['net_amount']) ?></span>
+                        <div class="d-flex justify-content-between mb-2">
+                            <span class="fw-bold fs-6 text-navy">Current Bill Amount:</span>
+                            <span class="fw-bold fs-6 text-navy"><?= format_currency((float)$invoice['net_amount']) ?></span>
+                        </div>
+                        <?php
+                        $prevBal = isset($invoice['previous_balance']) && $invoice['previous_balance'] !== null && $invoice['previous_balance'] !== ''
+                            ? (float)$invoice['previous_balance']
+                            : (function_exists('calculate_invoice_previous_balance') ? calculate_invoice_previous_balance($invoice) : (float)($invoice['customer_current_balance'] ?? 0));
+                        $totalPayable = round($prevBal + (float)$invoice['net_amount'], 2);
+                        ?>
+                        <div class="d-flex justify-content-between mb-2">
+                            <span class="text-muted">Previous Balance:</span>
+                            <span class="fw-semibold text-dark"><?= format_currency($prevBal) ?></span>
+                        </div>
+                        <div class="d-flex justify-content-between mb-3 p-2 bg-warning-subtle rounded border border-warning-subtle">
+                            <span class="fw-bold text-dark">Total Customer Payable:</span>
+                            <span class="fw-bold text-dark fs-6"><?= format_currency($totalPayable) ?></span>
                         </div>
 
                         <!-- Settlement Status Breakdown -->

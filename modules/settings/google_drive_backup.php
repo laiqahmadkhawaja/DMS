@@ -205,7 +205,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <div class="fs-6 fw-bold text-navy mt-1 text-truncate" title="<?= e($driveEmail ?: 'Not Connected') ?>">
                                     <?= $isConnected ? e($driveEmail ?: 'Connected') : 'Not Connected' ?>
                                 </div>
-                                <div class="small text-muted"><?= $isConnected ? ($gdriveMode === 'apps_script' ? 'Apps Script Bridge Active' : 'OAuth Refresh Active') : 'Setup required below' ?></div>
+                                <div class="small text-muted"><?= $isConnected ? ($gdriveMode === 'apps_script' ? (gdrive_is_relay_mode() ? 'Apps Script (Browser Relay)' : 'Apps Script Bridge Active') : 'OAuth Refresh Active') : 'Setup required below' ?></div>
                             </div>
                             <span class="badge <?= $isConnected ? 'bg-success bg-opacity-10 text-success border border-success' : 'bg-warning bg-opacity-10 text-warning border border-warning' ?>">
                                 <?= $isConnected ? 'Connected' : 'Offline' ?>
@@ -703,6 +703,72 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     });
 
+    async function callAppsScriptRelay(url, secret, action, payload = {}) {
+        const resp = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify(Object.assign({}, payload, { action: action, secret: secret }))
+        });
+        const text = await resp.text();
+        let json;
+        try {
+            json = JSON.parse(text);
+        } catch (e) {
+            if (text.toLowerCase().includes('accounts.google.com') || text.toLowerCase().includes('<html')) {
+                throw new Error('Google Apps Script returned a login page. Set "Who has access" to "Anyone" and deploy a New Version.');
+            }
+            throw new Error('Unexpected response from Google Apps Script.');
+        }
+        if (!json.success) {
+            throw new Error(json.message || 'Google Apps Script error.');
+        }
+        return json;
+    }
+
+    async function performRelayUpload(res) {
+        let uploadPayload = Object.assign({}, res.upload_payload || {});
+        let driveSubfolderMeta = null;
+
+        try {
+            if (uploadPayload.business_subfolder) {
+                const pingRes = await callAppsScriptRelay(res.apps_script_url, res.secret, 'ping', {});
+                if ((pingRes.version || 1) < 2) {
+                    const listRes = await callAppsScriptRelay(res.apps_script_url, res.secret, 'list_folders', {});
+                    const targetName = uploadPayload.business_subfolder.trim().toLowerCase();
+                    const match = (listRes.folders || []).find(f => (f.name || '').trim().toLowerCase() === targetName);
+                    if (match) {
+                        uploadPayload.folder_id = match.id;
+                        driveSubfolderMeta = { id: match.id, name: match.name, webViewLink: match.webViewLink, created: false };
+                    } else {
+                        const created = await callAppsScriptRelay(res.apps_script_url, res.secret, 'create_folder', {
+                            folder_name: uploadPayload.business_subfolder,
+                            parent_id: res.fallback_create_parent_id || 'root'
+                        });
+                        uploadPayload.folder_id = created.folder.id;
+                        driveSubfolderMeta = Object.assign({}, created.folder, { created: true });
+                    }
+                    uploadPayload.business_subfolder = '';
+                }
+            }
+
+            const driveRes = await callAppsScriptRelay(res.apps_script_url, res.secret, 'upload', uploadPayload);
+            if (!driveRes.subfolder && driveSubfolderMeta) {
+                driveRes.subfolder = driveSubfolderMeta;
+            }
+            return await postBackupAction('confirm_upload_relay', {
+                log_id: res.log_id,
+                ok: '1',
+                drive_response_json: JSON.stringify(driveRes)
+            });
+        } catch (err) {
+            return await postBackupAction('confirm_upload_relay', {
+                log_id: res.log_id,
+                ok: '0',
+                error_message: err.message || 'Relay upload failed'
+            });
+        }
+    }
+
     document.getElementById('btnSaveAppsScript')?.addEventListener('click', async function() {
         const url = document.getElementById('appsScriptUrlInput').value.trim();
         if (!url) {
@@ -715,7 +781,14 @@ document.addEventListener('DOMContentLoaded', function() {
         btn.disabled = true;
         btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Connecting...';
         try {
-            const res = await postBackupAction('save_apps_script', { web_app_url: url });
+            let res = await postBackupAction('save_apps_script', { web_app_url: url });
+            if (res.needs_browser_relay) {
+                const pingRes = await callAppsScriptRelay(res.apps_script_url, res.secret, 'ping', {});
+                res = await postBackupAction('confirm_apps_script_relay', {
+                    web_app_url: res.apps_script_url,
+                    email: pingRes.email || ''
+                });
+            }
             showToast(res.message || 'Done', res.success ? 'success' : 'danger');
             if (res.success) setTimeout(() => window.location.reload(), 700);
         } catch (err) {
@@ -803,7 +876,10 @@ document.addEventListener('DOMContentLoaded', function() {
         btn.disabled = true;
         btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Loading...';
         try {
-            const res = await postBackupAction('list_folders');
+            let res = await postBackupAction('list_folders');
+            if (res.needs_browser_relay) {
+                res = await callAppsScriptRelay(res.apps_script_url, res.secret, 'list_folders', res.payload || {});
+            }
             if (!res.success) {
                 showToast(res.message || 'Could not load folders', 'danger');
                 return;
@@ -837,7 +913,12 @@ document.addEventListener('DOMContentLoaded', function() {
         const btn = this;
         btn.disabled = true;
         try {
-            const res = await postBackupAction('create_folder', { folder_name: name, parent_id: 'root' });
+            let res = await postBackupAction('create_folder', { folder_name: name, parent_id: 'root' });
+            if (res.needs_browser_relay) {
+                const created = await callAppsScriptRelay(res.apps_script_url, res.secret, 'create_folder', res.payload || {});
+                await postBackupAction('confirm_folder_relay', { folder_id: created.folder.id, folder_name: created.folder.name });
+                res = { success: true, folder: created.folder, message: `Folder "${created.folder.name}" created in Google Drive and selected!` };
+            }
             if (res.success && res.folder) {
                 const opt = document.createElement('option');
                 opt.value = res.folder.id;
@@ -871,7 +952,11 @@ document.addEventListener('DOMContentLoaded', function() {
         const btn = this;
         btn.disabled = true;
         try {
-            const res = await postBackupAction('verify_folder', { folder_input: val });
+            let res = await postBackupAction('verify_folder', { folder_input: val });
+            if (res.needs_browser_relay) {
+                const verified = await callAppsScriptRelay(res.apps_script_url, res.secret, 'verify_folder', res.payload || {});
+                res = { success: true, folder: verified.folder, message: `Verified folder: "${verified.folder.name}"` };
+            }
             if (res.success && res.folder) {
                 let existing = Array.from(folderSelect.options).find(o => o.value === res.folder.id);
                 if (!existing) {
@@ -927,9 +1012,13 @@ document.addEventListener('DOMContentLoaded', function() {
         btn.disabled = true;
         btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Backing up...';
         try {
-            const res = await postBackupAction('run_manual');
+            let res = await postBackupAction('run_manual');
+            if (res.needs_browser_relay && res.relay_action === 'upload') {
+                btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Uploading via Browser...';
+                res = await performRelayUpload(res);
+            }
             showToast(res.message || 'Backup finished', res.success ? 'success' : 'danger');
-            if (res.success || res.status === 'failed') {
+            if (res.success || res.status === 'failed' || res.status === 'partial') {
                 setTimeout(() => window.location.reload(), 900);
             }
         } catch (err) {

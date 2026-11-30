@@ -330,6 +330,35 @@ function gdrive_apps_script_call(string $action, array $payload = [], int $timeo
 }
 
 /**
+ * Detect whether an exception came from hosting blocking outbound cURL / DNS resolution.
+ */
+function gdrive_is_network_blocked_error(Throwable $e): bool {
+    $msg = strtolower($e->getMessage());
+    $needles = [
+        'could not resolve host',
+        'network error contacting google',
+        'failed to connect',
+        'connection timed out',
+        'couldn\'t resolve host',
+        'name lookup timed out',
+        'operation timed out'
+    ];
+    foreach ($needles as $n) {
+        if (str_contains($msg, $n)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Check if Browser Relay mode is enabled (for restricted free hostings like InfinityFree).
+ */
+function gdrive_is_relay_mode(): bool {
+    return get_setting('backup_gdrive_relay_mode', '0', true) === '1';
+}
+
+/**
  * Save & verify a Google Apps Script Web App URL.
  */
 function gdrive_connect_apps_script(string $webAppUrl): array {
@@ -341,8 +370,28 @@ function gdrive_connect_apps_script(string $webAppUrl): array {
     update_setting('backup_apps_script_url', $webAppUrl, 'backup');
     update_setting('backup_apps_script_verified', '1', 'backup');
     update_setting('backup_gdrive_email', $email, 'backup');
+    update_setting('backup_gdrive_relay_mode', '0', 'backup');
 
     return ['email' => $email, 'message' => (string)($res['message'] ?? 'Connected!')];
+}
+
+/**
+ * Persist Apps Script connection verified via Browser Relay.
+ */
+function gdrive_confirm_apps_script_relay(string $webAppUrl, string $email = ''): array {
+    $webAppUrl = trim($webAppUrl);
+    if ($webAppUrl === '' || !preg_match('#^https://script\.google\.com/#i', $webAppUrl)) {
+        throw new RuntimeException('Invalid Google Apps Script Web App URL.');
+    }
+    $cleanEmail = trim($email) !== '' ? trim($email) : 'Google Drive Connected';
+
+    update_setting('backup_gdrive_mode', 'apps_script', 'backup');
+    update_setting('backup_apps_script_url', $webAppUrl, 'backup');
+    update_setting('backup_apps_script_verified', '1', 'backup');
+    update_setting('backup_gdrive_email', $cleanEmail, 'backup');
+    update_setting('backup_gdrive_relay_mode', '1', 'backup');
+
+    return ['email' => $cleanEmail];
 }
 
 /**
@@ -1364,9 +1413,174 @@ function backup_is_due_now(): array {
 }
 
 /**
+ * Build relay upload payload from an already-created dump file.
+ */
+function backup_build_relay_upload_payload(int $logId, string $filepath, string $filename, int $fileSize, string $triggerType): array {
+    if ($fileSize > 25 * 1024 * 1024) {
+        throw new RuntimeException('Backup exceeds 25MB browser relay upload limit.');
+    }
+
+    $ext      = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+    $mimeType = $ext === 'zip' ? 'application/zip' : ($ext === 'gz' ? 'application/gzip' : 'application/sql');
+    $folderId = trim(get_setting('backup_gdrive_folder_id', 'root', true)) ?: 'root';
+    $useBiz   = get_setting('backup_gdrive_use_business_subfolder', '1', true) === '1';
+    $bizName  = $useBiz ? backup_get_business_folder_name() : '';
+
+    $targetFolderId = $folderId;
+    $scriptSubName  = $bizName;
+    if ($useBiz && $bizName !== '') {
+        $cachedSubId    = trim(get_setting('backup_gdrive_resolved_subfolder_id', '', true));
+        $cachedParentId = trim(get_setting('backup_gdrive_resolved_parent_id', '', true));
+        $cachedSubName  = trim(get_setting('backup_gdrive_resolved_subfolder_name', '', true));
+        if ($cachedSubId !== '' && $cachedParentId === $folderId && strcasecmp($cachedSubName, $bizName) === 0) {
+            $targetFolderId = $cachedSubId;
+            $scriptSubName  = '';
+        }
+    }
+
+    $rawBytes = file_get_contents($filepath);
+    if ($rawBytes === false) {
+        throw new RuntimeException('Unable to read backup file for relay upload.');
+    }
+
+    if ($logId > 0) {
+        db_execute(
+            "UPDATE backup_logs SET filename = ?, file_size = ?, local_path = ?, drive_folder_id = ?, local_status = 'saved', drive_status = 'pending', message = ? WHERE id = ?",
+            [$filename, $fileSize, basename($filepath), $targetFolderId, 'Prepared dump for browser relay upload...', $logId]
+        );
+    }
+
+    return [
+        'success'             => false,
+        'needs_browser_relay' => true,
+        'relay_action'        => 'upload',
+        'log_id'              => $logId,
+        'trigger_type'        => $triggerType,
+        'apps_script_url'     => trim(get_setting('backup_apps_script_url', '', true)),
+        'secret'              => backup_get_apps_script_secret(),
+        'upload_payload'      => [
+            'folder_id'          => $targetFolderId,
+            'business_subfolder' => $scriptSubName,
+            'filename'           => $filename,
+            'mime_type'          => $mimeType,
+            'content_base64'     => base64_encode($rawBytes),
+            'keep_count'         => (int)get_setting('backup_drive_keep_count', '30', true)
+        ],
+        'fallback_create_parent_id' => $folderId,
+        'fallback_biz_name'         => $bizName,
+        'use_business_subfolder'    => $useBiz
+    ];
+}
+
+/**
+ * Finalize a backup_logs entry after the Browser Relay uploaded the dump to Google Apps Script.
+ */
+function backup_finalize_relay_upload(int $logId, bool $ok, array $driveData = [], string $errorMsg = ''): array {
+    $tz = backup_get_timezone();
+    $now = new DateTimeImmutable('now', $tz);
+    $today = $now->format('Y-m-d');
+    $nowFormatted = $now->format('Y-m-d H:i:s');
+
+    $log = db_fetch_one("SELECT * FROM backup_logs WHERE id = ?", [$logId]);
+    if (!$log) {
+        throw new RuntimeException('Backup log entry not found.');
+    }
+
+    $triggerType    = (string)$log['trigger_type'];
+    $filename       = (string)$log['filename'];
+    $fileSize       = (int)$log['file_size'];
+    $localKeepCount = (int)get_setting('backup_local_keep_count', '3', true);
+    $parentId       = trim(get_setting('backup_gdrive_folder_id', 'root', true)) ?: 'root';
+
+    if ($ok && !empty($driveData['file']['id'])) {
+        $driveFile    = $driveData['file'];
+        $driveFileId  = (string)$driveFile['id'];
+        $driveWebLink = (string)($driveFile['webViewLink'] ?? ('https://drive.google.com/file/d/' . $driveFileId . '/view'));
+        $subfolder    = is_array($driveData['subfolder'] ?? null) ? $driveData['subfolder'] : null;
+        $pruned       = (int)($driveData['pruned'] ?? 0);
+
+        $effectiveFolderId = (string)($log['drive_folder_id'] ?: $parentId);
+        $msgParts = ['Database dump created (' . backup_format_bytes($fileSize) . ')'];
+
+        if (!empty($subfolder['id'])) {
+            $effectiveFolderId = (string)$subfolder['id'];
+            update_setting('backup_gdrive_resolved_subfolder_id', (string)$subfolder['id'], 'backup');
+            update_setting('backup_gdrive_resolved_subfolder_url', (string)($subfolder['webViewLink'] ?? ''), 'backup');
+            update_setting('backup_gdrive_resolved_parent_id', $parentId, 'backup');
+            update_setting('backup_gdrive_resolved_subfolder_name', (string)($subfolder['name'] ?? ''), 'backup');
+            $createdTag = !empty($subfolder['created']) ? ' (new folder created)' : '';
+            $msgParts[] = 'Uploaded via Browser Relay [' . ($subfolder['name'] ?? '') . $createdTag . ']';
+        } else {
+            $msgParts[] = 'Uploaded to Google Drive (Browser Relay)';
+        }
+
+        if ($pruned > 0) {
+            $msgParts[] = "Pruned {$pruned} old Drive backup(s)";
+        }
+
+        $removedLocal = backup_cleanup_local_files($localKeepCount);
+        $localPath = $log['local_path'];
+        $localStatus = 'saved';
+        if ($localPath && !is_file(backup_ensure_storage_dir() . DIRECTORY_SEPARATOR . basename((string)$localPath))) {
+            $localStatus = 'deleted';
+            $localPath = null;
+        }
+
+        $summary = implode(' | ', $msgParts);
+        db_execute(
+            "UPDATE backup_logs
+             SET local_path = ?, drive_file_id = ?, drive_folder_id = ?, drive_web_link = ?,
+                 status = 'success', local_status = ?, drive_status = 'uploaded', message = ?
+             WHERE id = ?",
+            [$localPath, $driveFileId, $effectiveFolderId, $driveWebLink, $localStatus, $summary, $logId]
+        );
+
+        update_setting('backup_last_run_at', $nowFormatted, 'backup');
+        update_setting('backup_last_status', 'success', 'backup');
+        update_setting('backup_last_message', $summary, 'backup');
+        if ($triggerType !== 'manual') {
+            update_setting('backup_last_run_date', $today, 'backup');
+        }
+        update_setting('backup_lock_until', '0', 'backup');
+
+        if (function_exists('log_audit')) {
+            log_audit('backup', 'settings', $filename, "[{$triggerType}:relay] success: {$summary}");
+        }
+
+        return [
+            'success'        => true,
+            'status'         => 'success',
+            'filename'       => $filename,
+            'drive_web_link' => $driveWebLink,
+            'message'        => $summary
+        ];
+    }
+
+    $err = $errorMsg !== '' ? $errorMsg : 'Browser relay upload to Google Drive failed.';
+    $overallStatus = ($triggerType === 'manual') ? 'partial' : 'failed';
+    $summary = 'Database dump saved locally | Google Drive upload failed: ' . $err;
+    backup_cleanup_local_files(max(1, $localKeepCount));
+
+    db_execute(
+        "UPDATE backup_logs SET status = ?, drive_status = 'failed', message = ? WHERE id = ?",
+        [$overallStatus, $summary, $logId]
+    );
+    update_setting('backup_last_run_at', $nowFormatted, 'backup');
+    update_setting('backup_last_status', $overallStatus, 'backup');
+    update_setting('backup_last_message', $summary, 'backup');
+    update_setting('backup_lock_until', '0', 'backup');
+
+    return [
+        'success' => false,
+        'status'  => $overallStatus,
+        'message' => $summary
+    ];
+}
+
+/**
  * Execute a full database backup, upload to Google Drive (if connected), and record logs.
  */
-function backup_run_full(string $triggerType = 'manual', ?int $userId = null): array {
+function backup_run_full(string $triggerType = 'manual', ?int $userId = null, bool $allowBrowserRelay = false): array {
     $lockUntil = (int)get_setting('backup_lock_until', '0', true);
     if ($lockUntil > time()) {
         return [
@@ -1420,6 +1634,11 @@ function backup_run_full(string $triggerType = 'manual', ?int $userId = null): a
         $messages[] = "Database dump created ({$dump['tables']} tables, " . backup_format_bytes($fileSize) . ')';
 
         if (gdrive_is_connected()) {
+            // If hosting is already known to block outbound cURL, hand off upload directly to Browser Relay
+            if ($allowBrowserRelay && gdrive_get_mode() === 'apps_script' && gdrive_is_relay_mode()) {
+                return backup_build_relay_upload_payload((int)$logId, $filepath, $filename, $fileSize, $triggerType);
+            }
+
             try {
                 $useBizSubfolder = get_setting('backup_gdrive_use_business_subfolder', '1', true) === '1';
                 $bizFolderName   = $useBizSubfolder ? backup_get_business_folder_name() : '';
@@ -1482,6 +1701,10 @@ function backup_run_full(string $triggerType = 'manual', ?int $userId = null): a
                     $filepath = null;
                 }
             } catch (Throwable $driveErr) {
+                if ($allowBrowserRelay && gdrive_get_mode() === 'apps_script' && gdrive_is_network_blocked_error($driveErr)) {
+                    update_setting('backup_gdrive_relay_mode', '1', 'backup');
+                    return backup_build_relay_upload_payload((int)$logId, $filepath, $filename, $fileSize, $triggerType);
+                }
                 $driveStatus = 'failed';
                 $overallStatus = ($triggerType === 'manual') ? 'partial' : 'failed';
                 $messages[] = 'Google Drive upload failed: ' . $driveErr->getMessage();

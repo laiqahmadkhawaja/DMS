@@ -59,8 +59,29 @@ if ($action === 'run_scheduled') {
             echo json_encode(['success' => true, 'executed' => false, 'message' => $due['reason'] ?? 'Not due.']);
             exit;
         }
-        $res = backup_run_full('pseudo_cron', current_user_id());
+        $res = backup_run_full('pseudo_cron', current_user_id(), true);
         $res['executed'] = empty($res['skipped']);
+        echo json_encode($res);
+    } catch (Throwable $e) {
+        echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+    }
+    exit;
+}
+
+if ($action === 'confirm_upload_relay') {
+    try {
+        $logId = (int)($_POST['log_id'] ?? 0);
+        if ($logId <= 0) {
+            throw new RuntimeException('Missing backup log ID.');
+        }
+        $ok       = ($_POST['ok'] ?? '0') === '1';
+        $errMsg   = trim((string)($_POST['error_message'] ?? ''));
+        $rawDrive = trim((string)($_POST['drive_response_json'] ?? ''));
+        $driveData = $rawDrive !== '' ? json_decode($rawDrive, true) : [];
+        if (!is_array($driveData)) {
+            $driveData = [];
+        }
+        $res = backup_finalize_relay_upload($logId, $ok, $driveData, $errMsg);
         echo json_encode($res);
     } catch (Throwable $e) {
         echo json_encode(['success' => false, 'message' => $e->getMessage()]);
@@ -80,21 +101,66 @@ if (!function_exists('is_gdrive_backup_feature_enabled') || !is_gdrive_backup_fe
     exit;
 }
 
+$appsScriptRelayResp = static function (string $relayAction, array $payload = [], ?string $overrideUrl = null): array {
+    return [
+        'success'             => false,
+        'needs_browser_relay' => true,
+        'relay_action'        => $relayAction,
+        'apps_script_url'     => trim($overrideUrl ?? get_setting('backup_apps_script_url', '', true)),
+        'secret'              => backup_get_apps_script_secret(),
+        'payload'             => $payload
+    ];
+};
+
 try {
     switch ($action) {
         case 'save_apps_script':
             $webAppUrl = trim((string)($_POST['web_app_url'] ?? ''));
-            $res = gdrive_connect_apps_script($webAppUrl);
-
-            if (function_exists('log_audit')) {
-                log_audit('update', 'backup', 'apps_script_connect', 'Connected Google Drive via Apps Script Bridge (' . ($res['email'] ?? '') . ')');
+            if ($webAppUrl === '' || !preg_match('#^https://script\.google\.com/#i', $webAppUrl)) {
+                throw new RuntimeException('Please enter a valid Google Apps Script Web App URL (starts with https://script.google.com/).');
             }
+            try {
+                $res = gdrive_connect_apps_script($webAppUrl);
+                if (function_exists('log_audit')) {
+                    log_audit('update', 'backup', 'apps_script_connect', 'Connected Google Drive via Apps Script Bridge (' . ($res['email'] ?? '') . ')');
+                }
+                echo json_encode([
+                    'success' => true,
+                    'email'   => $res['email'],
+                    'message' => 'Google Drive connected via Apps Script Bridge (' . $res['email'] . ')! You can now pick a folder and backup.'
+                ]);
+            } catch (Throwable $e) {
+                if (gdrive_is_network_blocked_error($e)) {
+                    echo json_encode($appsScriptRelayResp('ping', [], $webAppUrl));
+                    break;
+                }
+                throw $e;
+            }
+            break;
 
+        case 'confirm_apps_script_relay':
+            $webAppUrl = trim((string)($_POST['web_app_url'] ?? ''));
+            $email     = trim((string)($_POST['email'] ?? ''));
+            $res = gdrive_confirm_apps_script_relay($webAppUrl, $email);
+            if (function_exists('log_audit')) {
+                log_audit('update', 'backup', 'apps_script_connect', 'Connected Google Drive via Browser Relay (' . $res['email'] . ')');
+            }
             echo json_encode([
                 'success' => true,
                 'email'   => $res['email'],
-                'message' => 'Google Drive connected via Apps Script Bridge (' . $res['email'] . ')! You can now pick a folder and backup.'
+                'message' => 'Google Drive connected via Browser Relay (' . $res['email'] . ')! Your hosting blocks outbound PHP cURL, so Browser Relay is active.'
             ]);
+            break;
+
+        case 'confirm_folder_relay':
+            $folderId   = backup_extract_folder_id((string)($_POST['folder_id'] ?? ''));
+            $folderName = trim((string)($_POST['folder_name'] ?? ''));
+            if ($folderId === '') {
+                throw new RuntimeException('Invalid folder ID.');
+            }
+            update_setting('backup_gdrive_folder_id', $folderId, 'backup');
+            update_setting('backup_gdrive_folder_name', $folderName !== '' ? $folderName : $folderId, 'backup');
+            echo json_encode(['success' => true, 'message' => "Folder \"{$folderName}\" selected!"]);
             break;
 
         case 'switch_mode':
@@ -201,26 +267,54 @@ try {
 
         case 'list_folders':
             $search = trim((string)($_GET['search'] ?? $_POST['search'] ?? ''));
-            $folders = gdrive_list_folders($search);
-            echo json_encode([
-                'success' => true,
-                'folders' => $folders
-            ]);
+            if (gdrive_get_mode() === 'apps_script' && gdrive_is_relay_mode()) {
+                echo json_encode($appsScriptRelayResp('list_folders', ['search' => $search]));
+                break;
+            }
+            try {
+                $folders = gdrive_list_folders($search);
+                echo json_encode([
+                    'success' => true,
+                    'folders' => $folders
+                ]);
+            } catch (Throwable $e) {
+                if (gdrive_get_mode() === 'apps_script' && gdrive_is_network_blocked_error($e)) {
+                    update_setting('backup_gdrive_relay_mode', '1', 'backup');
+                    echo json_encode($appsScriptRelayResp('list_folders', ['search' => $search]));
+                    break;
+                }
+                throw $e;
+            }
             break;
 
         case 'create_folder':
             $name     = trim((string)($_POST['folder_name'] ?? ''));
             $parentId = backup_extract_folder_id((string)($_POST['parent_id'] ?? 'root')) ?: 'root';
-            $folder   = gdrive_create_folder($name, $parentId);
+            if ($name === '') {
+                throw new RuntimeException('Folder name cannot be empty.');
+            }
+            if (gdrive_get_mode() === 'apps_script' && gdrive_is_relay_mode()) {
+                echo json_encode($appsScriptRelayResp('create_folder', ['folder_name' => $name, 'parent_id' => $parentId]));
+                break;
+            }
+            try {
+                $folder = gdrive_create_folder($name, $parentId);
+                update_setting('backup_gdrive_folder_id', $folder['id'], 'backup');
+                update_setting('backup_gdrive_folder_name', $folder['name'], 'backup');
 
-            update_setting('backup_gdrive_folder_id', $folder['id'], 'backup');
-            update_setting('backup_gdrive_folder_name', $folder['name'], 'backup');
-
-            echo json_encode([
-                'success' => true,
-                'folder'  => $folder,
-                'message' => "Folder \"{$folder['name']}\" created in Google Drive and selected!"
-            ]);
+                echo json_encode([
+                    'success' => true,
+                    'folder'  => $folder,
+                    'message' => "Folder \"{$folder['name']}\" created in Google Drive and selected!"
+                ]);
+            } catch (Throwable $e) {
+                if (gdrive_get_mode() === 'apps_script' && gdrive_is_network_blocked_error($e)) {
+                    update_setting('backup_gdrive_relay_mode', '1', 'backup');
+                    echo json_encode($appsScriptRelayResp('create_folder', ['folder_name' => $name, 'parent_id' => $parentId]));
+                    break;
+                }
+                throw $e;
+            }
             break;
 
         case 'verify_folder':
@@ -229,16 +323,30 @@ try {
             if ($folderId === '') {
                 throw new RuntimeException('Could not extract a valid Google Drive Folder ID from the input.');
             }
-            $info = gdrive_get_folder_info($folderId);
-            echo json_encode([
-                'success' => true,
-                'folder'  => $info,
-                'message' => "Verified folder: \"{$info['name']}\""
-            ]);
+            if (gdrive_get_mode() === 'apps_script' && gdrive_is_relay_mode()) {
+                echo json_encode($appsScriptRelayResp('verify_folder', ['folder_id' => $folderId]));
+                break;
+            }
+            try {
+                $info = gdrive_get_folder_info($folderId);
+                echo json_encode([
+                    'success' => true,
+                    'folder'  => $info,
+                    'message' => "Verified folder: \"{$info['name']}\""
+                ]);
+            } catch (Throwable $e) {
+                if (gdrive_get_mode() === 'apps_script' && gdrive_is_network_blocked_error($e)) {
+                    update_setting('backup_gdrive_relay_mode', '1', 'backup');
+                    echo json_encode($appsScriptRelayResp('verify_folder', ['folder_id' => $folderId]));
+                    break;
+                }
+                throw $e;
+            }
             break;
 
         case 'disconnect_drive':
             gdrive_disconnect();
+            update_setting('backup_gdrive_relay_mode', '0', 'backup');
             if (function_exists('log_audit')) {
                 log_audit('update', 'backup', 'gdrive_disconnect', 'Disconnected Google Drive account');
             }
@@ -246,7 +354,7 @@ try {
             break;
 
         case 'run_manual':
-            $result = backup_run_full('manual', current_user_id());
+            $result = backup_run_full('manual', current_user_id(), true);
             echo json_encode($result);
             break;
 

@@ -172,11 +172,46 @@ $lineHeight = $compactMode ? '19px' : '23px';
                 </tr>
             <?php endif; ?>
             <tr style="background-color: #c99c04 !important; color: #000 !important; border-top: 1.5px solid #000 !important; border-bottom: 1.5px solid #000 !important;" class="fw-bold">
-                <td colspan="6" class="text-center text-uppercase" style="border: 1px solid #000 !important; padding: 2px 5px; font-size: <?= $fontSize ?>; letter-spacing: 1px;">Total</td>
+                <td colspan="6" class="text-center text-uppercase" style="border: 1px solid #000 !important; padding: 2px 5px; font-size: <?= $fontSize ?>; letter-spacing: 1px;">Current Bill Total</td>
                 <td class="text-end pe-1" style="border: 1px solid #000 !important; padding: 2px 5px; font-size: <?= $fontSize ?>;">
                     <?= number_format((float)$invoice['net_amount'], 0) ?>
                 </td>
             </tr>
+            <?php
+            $prevBal = isset($invoice['previous_balance']) && $invoice['previous_balance'] !== null && $invoice['previous_balance'] !== ''
+                ? (float)$invoice['previous_balance']
+                : (function_exists('calculate_invoice_previous_balance') ? calculate_invoice_previous_balance($invoice) : (float)($invoice['customer_current_balance'] ?? 0));
+            $billNet = (float)$invoice['net_amount'];
+            $totalPayable = round($prevBal + $billNet, 2);
+            $paidAmt = (float)($invoice['paid_amount'] ?? 0);
+            $remBalance = round($totalPayable - $paidAmt, 2);
+            ?>
+            <tr style="background-color: #fff; color: #000; border-top: 1px solid #000 !important;" class="fw-bold">
+                <td colspan="6" class="text-end text-uppercase" style="border: 1px solid #000 !important; padding: 1.5px 5px; font-size: <?= $fontSize ?>;">Previous Balance:</td>
+                <td class="text-end pe-1" style="border: 1px solid #000 !important; padding: 1.5px 5px; font-size: <?= $fontSize ?>;">
+                    <?= number_format($prevBal, 0) ?>
+                </td>
+            </tr>
+            <tr style="background-color: #f1f5f9; color: #000; border-top: 1.5px solid #000 !important; border-bottom: 1.5px solid #000 !important;" class="fw-bold">
+                <td colspan="6" class="text-end text-uppercase" style="border: 1px solid #000 !important; padding: 2px 5px; font-size: <?= $fontSize ?>;">Total Payable:</td>
+                <td class="text-end pe-1" style="border: 1px solid #000 !important; padding: 2px 5px; font-size: <?= $fontSize ?>;">
+                    <?= number_format($totalPayable, 0) ?>
+                </td>
+            </tr>
+            <?php if ($paidAmt > 0): ?>
+            <tr style="background-color: #fff; color: #166534; border-top: 1px solid #000 !important;" class="fw-bold">
+                <td colspan="6" class="text-end text-uppercase" style="border: 1px solid #000 !important; padding: 1.5px 5px; font-size: <?= $fontSize ?>;">Cash Paid:</td>
+                <td class="text-end pe-1" style="border: 1px solid #000 !important; padding: 1.5px 5px; font-size: <?= $fontSize ?>;">
+                    -<?= number_format($paidAmt, 0) ?>
+                </td>
+            </tr>
+            <tr style="background-color: #fee2e2; color: #991b1b; border-top: 1.5px solid #000 !important; border-bottom: 1.5px solid #000 !important;" class="fw-bold">
+                <td colspan="6" class="text-end text-uppercase" style="border: 1px solid #000 !important; padding: 2px 5px; font-size: <?= $fontSize ?>;">Net Balance Due:</td>
+                <td class="text-end pe-1" style="border: 1px solid #000 !important; padding: 2px 5px; font-size: <?= $fontSize ?>;">
+                    <?= number_format($remBalance, 0) ?>
+                </td>
+            </tr>
+            <?php endif; ?>
         </tfoot>
     </table>
 

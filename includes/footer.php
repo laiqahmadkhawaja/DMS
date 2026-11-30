@@ -358,14 +358,69 @@ if (function_exists('is_logged_in') && is_logged_in()
 <script>
 (function() {
     var key = 'dms_backup_ping_' + <?= json_encode($bToday . '_' . $bSched) ?>;
+    var postAjax = function(action, data) {
+        var fd = new FormData();
+        fd.append('action', action);
+        if (data) Object.keys(data).forEach(function(k) { fd.append(k, data[k]); });
+        return fetch(window.DMS_APP_URL + '/ajax/settings/gdrive_backup.php', {
+            method: 'POST',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            body: fd,
+            keepalive: true
+        }).then(function(r) { return r.json(); });
+    };
+    var callScript = function(url, secret, action, payload) {
+        return fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify(Object.assign({}, payload || {}, { action: action, secret: secret }))
+        }).then(function(r) { return r.json(); });
+    };
     var trigger = function() {
         var lastPing = parseInt(sessionStorage.getItem(key) || '0', 10);
         if (Date.now() - lastPing < 300000) return;
         sessionStorage.setItem(key, String(Date.now()));
-        fetch(window.DMS_APP_URL + '/ajax/settings/gdrive_backup.php?action=run_scheduled', {
-            method: 'POST',
-            headers: { 'X-Requested-With': 'XMLHttpRequest' },
-            keepalive: true
+        postAjax('run_scheduled').then(async function(res) {
+            if (res && res.needs_browser_relay && res.relay_action === 'upload') {
+                try {
+                    var up = Object.assign({}, res.upload_payload || {});
+                    var subMeta = null;
+                    if (up.business_subfolder) {
+                        var p = await callScript(res.apps_script_url, res.secret, 'ping', {});
+                        if ((p.version || 1) < 2) {
+                            var lf = await callScript(res.apps_script_url, res.secret, 'list_folders', {});
+                            var tgt = up.business_subfolder.trim().toLowerCase();
+                            var m = (lf.folders || []).find(function(f) { return (f.name || '').trim().toLowerCase() === tgt; });
+                            if (m) {
+                                up.folder_id = m.id;
+                                subMeta = { id: m.id, name: m.name, webViewLink: m.webViewLink, created: false };
+                            } else {
+                                var cr = await callScript(res.apps_script_url, res.secret, 'create_folder', {
+                                    folder_name: up.business_subfolder,
+                                    parent_id: res.fallback_create_parent_id || 'root'
+                                });
+                                up.folder_id = cr.folder.id;
+                                subMeta = Object.assign({}, cr.folder, { created: true });
+                            }
+                            up.business_subfolder = '';
+                        }
+                    }
+                    var dRes = await callScript(res.apps_script_url, res.secret, 'upload', up);
+                    if (!dRes.success) throw new Error(dRes.message || 'Drive upload failed');
+                    if (!dRes.subfolder && subMeta) dRes.subfolder = subMeta;
+                    await postAjax('confirm_upload_relay', {
+                        log_id: res.log_id,
+                        ok: '1',
+                        drive_response_json: JSON.stringify(dRes)
+                    });
+                } catch (err) {
+                    await postAjax('confirm_upload_relay', {
+                        log_id: res.log_id,
+                        ok: '0',
+                        error_message: err && err.message ? err.message : 'Relay upload failed'
+                    });
+                }
+            }
         }).catch(function() {});
     };
     var waitMs = <?= (int)$msUntilDue ?>;
