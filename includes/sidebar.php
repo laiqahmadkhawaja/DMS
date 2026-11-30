@@ -23,7 +23,7 @@ $isInventoryActive  = in_array($activeMenu, ['inventory', 'stock_ledger', 'produ
 $isAccountsActive   = in_array($activeMenu, ['accounts', 'manage_accounts', 'general_ledger', 'journal_entries', 'expenses', 'sm_ledger', 'partners', 'partner_drawings', 'partner_settle', 'partner_ledger']);
 $isOperationsActive = in_array($activeMenu, ['areas', 'bookers', 'salesmen']);
 $isReportsActive    = in_array($activeMenu, ['reports', 'rpt_closing', 'rpt_daily', 'rpt_company', 'rpt_profitability', 'rpt_tb', 'rpt_pl', 'rpt_bs', 'excel']);
-$isSettingsActive   = in_array($activeMenu, ['settings', 'users', 'audit']);
+$isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backup', 'users', 'audit']);
 ?>
 <aside class="dms-sidebar" id="dmsSidebar">
     <div class="dms-sidebar-brand d-flex align-items-center justify-content-between">
@@ -460,6 +460,16 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'users', 'audit']);
                     <li>
                         <a href="<?= APP_URL ?>/modules/settings/index.php" class="dms-menu-item <?= $activeMenu === 'settings' ? 'active' : '' ?>">
                             <i class="bi bi-sliders"></i> System Settings
+                        </a>
+                    </li>
+                    <li>
+                        <a href="<?= APP_URL ?>/modules/settings/backup.php" class="dms-menu-item <?= $activeMenu === 'backup' ? 'active' : '' ?>">
+                            <i class="bi bi-database-down"></i> Database Backup &amp; Restore
+                        </a>
+                    </li>
+                    <li>
+                        <a href="<?= APP_URL ?>/modules/settings/google_drive_backup.php" class="dms-menu-item <?= $activeMenu === 'gdrive_backup' ? 'active' : '' ?>">
+                            <i class="bi bi-cloud-arrow-up"></i> Google Drive Auto-Backup
                         </a>
                     </li>
                     <?php endif; ?>

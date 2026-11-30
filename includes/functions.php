@@ -320,6 +320,8 @@ function get_active_menu(): string {
         return 'rpt_daily';
     }
     if (strpos($script, 'modules/settings/audit.php') !== false) return 'audit';
+    if (strpos($script, 'modules/settings/backup.php') !== false) return 'backup';
+    if (strpos($script, 'modules/settings/google_drive_backup.php') !== false) return 'gdrive_backup';
 
     // General module paths
     $pathMap = [

@@ -334,5 +334,42 @@ function filterF1Guide() {
 <!-- Local Scripts (No CDNs) -->
 <script src="<?= APP_URL ?>/assets/bootstrap/bootstrap.bundle.min.js"></script>
 <script src="<?= APP_URL ?>/assets/js/app.js"></script>
+<?php
+// Lightweight background fallback trigger for daily auto-backup if scheduled time has passed
+if (function_exists('is_logged_in') && is_logged_in()
+    && get_setting('backup_auto_enabled', '0') === '1'
+    && get_setting('backup_pseudo_cron', '1') === '1'
+    && (int)get_setting('backup_lock_until', '0') <= time()
+):
+    try {
+        $bTz = new DateTimeZone(get_setting('backup_timezone', DEFAULT_TIMEZONE) ?: DEFAULT_TIMEZONE);
+    } catch (Throwable $e) {
+        $bTz = new DateTimeZone(DEFAULT_TIMEZONE);
+    }
+    $bNow = new DateTimeImmutable('now', $bTz);
+    $bToday = $bNow->format('Y-m-d');
+    $bSched = trim(get_setting('backup_schedule_time', '02:00'));
+    if (get_setting('backup_last_run_date', '') !== $bToday
+        && preg_match('/^([01]\d|2[0-3]):([0-5]\d)$/', $bSched)
+        && $bNow >= new DateTimeImmutable("{$bToday} {$bSched}:00", $bTz)
+    ):
+?>
+<script>
+(function() {
+    var key = 'dms_backup_ping_' + <?= json_encode($bToday) ?>;
+    var lastPing = parseInt(sessionStorage.getItem(key) || '0', 10);
+    if (Date.now() - lastPing < 300000) return;
+    sessionStorage.setItem(key, String(Date.now()));
+    fetch(window.DMS_APP_URL + '/ajax/settings/gdrive_backup.php?action=run_scheduled', {
+        method: 'POST',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        keepalive: true
+    }).catch(function() {});
+})();
+</script>
+<?php
+    endif;
+endif;
+?>
 </body>
 </html>
