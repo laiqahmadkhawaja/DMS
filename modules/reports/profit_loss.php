@@ -186,11 +186,11 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <!-- Quick Company Switcher Pills -->
                 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pb-3 mb-3 border-bottom">
                     <div class="d-flex align-items-center gap-2">
-                        <span class="text-muted small fw-bold"><i class="bi bi-buildings me-1"></i>کمپنی سوئچر:</span>
+                        <span class="text-muted small fw-bold"><i class="bi bi-buildings me-1"></i>Company Switcher:</span>
                         <div class="btn-group btn-group-sm" role="group">
                             <a href="profit_loss.php?from_date=<?= urlencode($fromDate) ?>&to_date=<?= urlencode($toDate) ?>&supplier_id=0" 
                                class="btn <?= $supplierFilter === 0 ? 'btn-primary fw-bold' : 'btn-outline-secondary' ?>">
-                                <i class="bi bi-collection me-1"></i> تمام کمپنیاں اکٹھا (Combined)
+                                <i class="bi bi-collection me-1"></i> All Companies (Combined)
                             </a>
                             <?php 
                             $palette = ['success', 'info', 'warning', 'dark', 'secondary', 'primary'];
@@ -207,16 +207,16 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </div>
                     <?php if ($supplierFilter > 0): ?>
                         <span class="badge bg-warning text-dark px-3 py-2 border fs-7">
-                            <i class="bi bi-funnel-fill me-1"></i> فلٹر چالو ہے: <strong><?= htmlspecialchars($activeSupName ?: "Company #{$supplierFilter}") ?></strong>
+                            <i class="bi bi-funnel-fill me-1"></i> Active Filter: <strong><?= htmlspecialchars($activeSupName ?: "Company #{$supplierFilter}") ?></strong>
                         </span>
                     <?php endif; ?>
                 </div>
 
                 <form method="GET" action="profit_loss.php" class="row g-2 align-items-end">
                     <div class="col-md-3 col-sm-6">
-                        <label class="form-label small text-muted mb-1">Company / Supplier (کمپنی)</label>
+                        <label class="form-label small text-muted mb-1">Company / Supplier</label>
                         <select name="supplier_id" class="form-select form-select-sm">
-                            <option value="0">-- All Companies (تمام کمپنیاں اکٹھا) --</option>
+                            <option value="0">-- All Companies (Combined) --</option>
                             <?php foreach ($suppliers as $s): ?>
                                 <option value="<?= $s['id'] ?>" <?= $supplierFilter === (int)$s['id'] ? 'selected' : '' ?>>
                                     <?= htmlspecialchars($s['supplier_name']) ?>

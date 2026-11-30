@@ -68,7 +68,7 @@ $filename = "dms_export_" . date('Ymd_His') . ".xlsx";
 
 switch ($exportType) {
     case 'daily_sales':
-        $filename = "Muzzam_Daily_Sales_" . $fromDate . "_to_" . $toDate . ".xlsx";
+        $filename = "Daily_Sales_" . $fromDate . "_to_" . $toDate . ".xlsx";
         $sheet->setTitle("Daily Sales");
 
         // Title Block

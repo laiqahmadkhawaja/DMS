@@ -13,12 +13,12 @@ require_once INCLUDES_PATH . '/inventory_functions.php';
 require_login();
 require_permission('loading_create');
 
-$pageTitle = 'Create Load Form (نیا لوڈ فارم) — ' . APP_NAME;
+$pageTitle = 'Create Load Sheet — ' . APP_NAME;
 $activeMenu = 'loading';
 $breadcrumbs = [
     ['label' => 'Dashboard', 'url' => APP_URL . '/dashboard.php'],
-    ['label' => 'Load Forms (لوڈ فارم)', 'url' => 'index.php'],
-    ['label' => 'New Load Form (نیا لوڈ فارم)', 'url' => '']
+    ['label' => 'Load Sheets', 'url' => 'index.php'],
+    ['label' => 'New Load Sheet', 'url' => '']
 ];
 
 $errors = [];
@@ -125,7 +125,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             if (!empty($stockErrors)) {
-                $errorMsg = "<strong>لوڈ فارم نہیں بن سکتا کیونکہ گودام میں مطلوبہ اسٹاک دستیاب نہیں ہے!</strong><br>" .
+                $errorMsg = "<strong>Cannot create Load Sheet because required warehouse stock is insufficient!</strong><br>" .
                             "Cannot create Load Form! Warehouse has insufficient stock for the following items:<br>" . 
                             implode("<br>", $stockErrors);
                 throw new Exception($errorMsg);
@@ -294,7 +294,7 @@ require_once INCLUDES_PATH . '/topbar.php';
         <div class="d-flex justify-content-between align-items-center mb-4">
             <div>
                 <h4 class="mb-1 text-navy fw-bold">
-                    <i class="bi bi-truck-flatbed me-2"></i>Create Load Form (نیا لوڈ فارم بنائیں)
+                    <i class="bi bi-truck-flatbed me-2"></i>Create Load Sheet
                 </h4>
                 <p class="text-muted small mb-0">Select route orders, review consolidated stock requirements, and issue stock for route dispatch</p>
             </div>
@@ -468,7 +468,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <div class="d-flex align-items-center">
                             <i class="bi bi-exclamation-triangle-fill fs-2 text-danger me-3"></i>
                             <div>
-                                <h6 class="fw-bold mb-1 text-danger">اسٹاک کی کمی — لوڈ فارم نہیں بن سکتا! (Stock Shortage Detected)</h6>
+                                <h6 class="fw-bold mb-1 text-danger">Stock Shortage Detected — Cannot Create Load Sheet</h6>
                                 <p class="mb-0 small text-dark">
                                     Selected orders require more items than currently available in warehouse stock. As per system restriction, <strong>Load Form cannot be created or dispatched</strong> until sufficient warehouse stock is available. Please add/receive stock or uncheck out-of-stock orders.
                                 </p>
@@ -485,8 +485,8 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     <th style="width: 100px;">Ctn Qty</th>
                                     <th style="width: 100px;">Pcs Qty</th>
                                     <th style="width: 110px;">Req. Pcs</th>
-                                    <th style="width: 130px;">Available Stock (موجود اسٹاک)</th>
-                                    <th style="width: 140px;">Stock Status (حیثیت)</th>
+                                    <th style="width: 130px;">Available Stock</th>
+                                    <th style="width: 140px;">Stock Status</th>
                                     <th style="width: 120px;">Wholesale Rate</th>
                                     <th style="width: 150px;" class="text-end pe-3">Total Amount (Rs.)</th>
                                 </tr>
@@ -828,7 +828,7 @@ function renderSummaryTable(consolidated) {
                 <td class="text-center">${sr++}</td>
                 <td class="fw-semibold text-dark">
                     ${escapeHtml(p.name)}
-                    ${isShort ? '<div class="small text-danger fw-bold"><i class="bi bi-exclamation-octagon-fill me-1"></i>گودام میں اسٹاک کم ہے</div>' : ''}
+                    ${isShort ? '<div class="small text-danger fw-bold"><i class="bi bi-exclamation-octagon-fill me-1"></i>Short Stock</div>' : ''}
                 </td>
                 <td class="text-center fw-bold">${p.carton_qty > 0 ? p.carton_qty : '-'}</td>
                 <td class="text-center">${p.pcs_qty > 0 ? p.pcs_qty : '-'}</td>
@@ -943,7 +943,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
     function validateForm() {
         if (hasStockShortage) {
-            alert('لوڈ فارم نہیں بن سکتا کیونکہ گودام میں مطلوبہ اسٹاک دستیاب نہیں ہے!\n\nCannot create Load Form! Selected orders exceed available warehouse stock. Please add inventory to the warehouse or deselect short orders.');
+            alert('Cannot create Load Sheet! Selected orders exceed available warehouse stock. Please add inventory to the warehouse or deselect short orders.');
             return false;
         }
         const sm = document.getElementById('salesmanSelect').value;

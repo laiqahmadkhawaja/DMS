@@ -415,7 +415,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                      onclick="addProductToCart(<?= $p['id'] ?>)">
                                     
                                     <span class="card-badge-cart d-none" id="badge_cart_<?= $p['id'] ?>">0 in cart</span>
-                                    <button type="button" class="btn-card-info" title="View Prices & Rates (خرید/ہول سیل/پرچون)" onclick="showProductPriceModal(event, <?= $p['id'] ?>)">
+                                    <button type="button" class="btn-card-info" title="View Product Rates & Prices" onclick="showProductPriceModal(event, <?= $p['id'] ?>)">
                                         <i class="bi bi-info-circle"></i>
                                     </button>
                                     
@@ -477,7 +477,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <div class="form-check form-switch m-0 d-inline-flex align-items-center gap-2 border-start ps-3 ms-2">
                                     <input class="form-check-input cursor-pointer" type="checkbox" role="switch" name="free_loose_pieces" id="freeLoosePiecesToggle" value="1" onchange="onFreeLoosePiecesChange()">
                                     <label class="form-check-label small fw-bold text-success cursor-pointer" for="freeLoosePiecesToggle" title="Trade Scheme: Loose pieces will be free (Rs 0) in bill total, but will be received in stock">
-                                        <i class="bi bi-gift-fill me-1 text-warning"></i> Free Loose Pcs (سکیم / بونس پیس مفت)
+                                        <i class="bi bi-gift-fill me-1 text-warning"></i> Free Loose Pieces Scheme
                                     </label>
                                 </div>
                             </div>

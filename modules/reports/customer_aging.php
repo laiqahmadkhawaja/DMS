@@ -258,11 +258,11 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <!-- Quick Company Switcher Pills -->
                 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pb-3 mb-3 border-bottom">
                     <div class="d-flex align-items-center gap-2">
-                        <span class="text-muted small fw-bold"><i class="bi bi-buildings me-1"></i>کمپنی فلٹر:</span>
+                        <span class="text-muted small fw-bold"><i class="bi bi-buildings me-1"></i>Company Filter:</span>
                         <div class="btn-group btn-group-sm" role="group">
                             <a href="customer_aging.php?area_id=<?= $areaId ?>&booker_id=<?= $bookerId ?>&min_balance=<?= $minBal ?>&supplier_id=0" 
                                class="btn <?= $supplierFilter === 0 ? 'btn-primary fw-bold' : 'btn-outline-secondary' ?>">
-                                <i class="bi bi-collection me-1"></i> تمام کمپنیاں اکٹھا (Combined)
+                                <i class="bi bi-collection me-1"></i> All Companies (Combined)
                             </a>
                             <?php 
                             $palette = ['success', 'info', 'warning', 'dark', 'secondary', 'primary'];
@@ -279,16 +279,16 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </div>
                     <?php if ($supplierFilter > 0): ?>
                         <span class="badge bg-warning text-dark px-3 py-2 border fs-7">
-                            <i class="bi bi-funnel-fill me-1"></i> صرف <strong><?= htmlspecialchars($activeSupName ?: "Company #{$supplierFilter}") ?></strong> کے بلز کا ادھار دکھایا جا رہا ہے
+                            <i class="bi bi-funnel-fill me-1"></i> Showing outstanding credit for <strong><?= htmlspecialchars($activeSupName ?: "Company #{$supplierFilter}") ?></strong> only
                         </span>
                     <?php endif; ?>
                 </div>
 
                 <form method="GET" action="customer_aging.php" class="row g-2 align-items-end">
                     <div class="col-md-3 col-sm-6">
-                        <label class="form-label small text-muted mb-1">Company / Supplier (کمپنی)</label>
+                        <label class="form-label small text-muted mb-1">Company / Supplier</label>
                         <select name="supplier_id" class="form-select form-select-sm">
-                            <option value="0">-- All Companies (تمام کمپنیاں اکٹھا) --</option>
+                            <option value="0">-- All Companies (Combined) --</option>
                             <?php foreach ($suppliers as $s): ?>
                                 <option value="<?= $s['id'] ?>" <?= $supplierFilter === (int)$s['id'] ? 'selected' : '' ?>>
                                     <?= htmlspecialchars($s['supplier_name']) ?>
@@ -339,7 +339,7 @@ require_once INCLUDES_PATH . '/topbar.php';
             <div class="col-md-3 col-sm-6">
                 <div class="card border-0 shadow-sm bg-white p-3 h-100 border-start border-4 border-warning">
                     <div class="text-muted small fw-semibold text-uppercase">
-                        <?= $supplierFilter > 0 ? htmlspecialchars($activeSupName) . ' Market Credit' : 'Total Market Credit (کل ادھار)' ?>
+                        <?= $supplierFilter > 0 ? htmlspecialchars($activeSupName) . ' Market Credit' : 'Total Market Credit' ?>
                     </div>
                     <div class="h5 fw-bold text-navy mt-1 mb-0"><?= format_currency($grandTotals['total_balance']) ?></div>
                     <div class="small text-muted mt-1"><?= count($customers) ?> parties with balances</div>
@@ -364,7 +364,7 @@ require_once INCLUDES_PATH . '/topbar.php';
             <?php endif; ?>
             <div class="col-md-3 col-sm-6">
                 <div class="card border-0 shadow-sm bg-white p-3 h-100 border-start border-4 border-danger">
-                    <div class="text-muted small fw-semibold text-uppercase">Overdue (31+ Days رسک)</div>
+                    <div class="text-muted small fw-semibold text-uppercase">Overdue (31+ Days Risk)</div>
                     <div class="h5 fw-bold text-danger mt-1 mb-0"><?= format_currency($grandTotals['days_31_60'] + $grandTotals['days_60_plus']) ?></div>
                     <div class="small text-muted mt-1">Aging risk recovery</div>
                 </div>
@@ -380,7 +380,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <div class="text-muted small">Wholesale & FMCG Distribution • Gujranwala</div>
                     <div class="mt-2">
                         <span class="badge bg-secondary text-white px-3 py-1 fs-6 text-uppercase fw-bold">
-                            Parties Credit & Aging Register <?= $supplierFilter > 0 ? ('- ' . htmlspecialchars($activeSupName)) : '(Combined / تمام کمپنیاں)' ?>
+                            Parties Credit & Aging Register <?= $supplierFilter > 0 ? ('- ' . htmlspecialchars($activeSupName)) : '(Combined / All Companies)' ?>
                         </span>
                     </div>
                     <div class="small text-muted mt-1">
@@ -479,7 +479,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </div>
                     <div class="col-6">
                         <div class="border-top border-dark pt-1 small fw-semibold">
-                            Proprietor (Muzzam Enterprises)
+                            Authorized Signature / Proprietor
                         </div>
                     </div>
                 </div>

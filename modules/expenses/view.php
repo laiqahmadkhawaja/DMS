@@ -177,7 +177,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <div class="card border border-primary-subtle bg-light mb-4">
                         <div class="card-header bg-white py-2 border-bottom border-primary-subtle d-flex justify-content-between align-items-center">
                             <span class="fw-bold text-navy small">
-                                <i class="bi bi-people-fill text-primary me-1"></i> Partner Khata Division (پارٹنرز کھاتہ تقسیم)
+                                <i class="bi bi-people-fill text-primary me-1"></i> Partner Allocation
                             </span>
                             <span class="badge bg-primary-subtle text-primary border border-primary-subtle">
                                 <?= ucfirst(str_replace('_', ' ', $expense['split_type'] ?? 'Equal')) ?>
@@ -217,9 +217,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         <td><strong><?= e($pt['partner_name']) ?></strong> <?= !empty($pt['urdu_name']) ? '(' . e($pt['urdu_name']) . ')' : '' ?></td>
                                         <td>
                                             <?php if ($pt['transaction_type'] === 'expense_paid'): ?>
-                                                <span class="badge bg-success">Expense Funded (ذاتی جیب سے دیا)</span>
+                                                <span class="badge bg-success">Expense Funded (Out of Pocket)</span>
                                             <?php else: ?>
-                                                <span class="badge bg-warning text-dark">Khata Share (حصہ خرچہ)</span>
+                                                <span class="badge bg-warning text-dark">Allocated Share</span>
                                             <?php endif; ?>
                                         </td>
                                         <td class="text-end text-danger fw-semibold"><?= (float)$pt['debit'] > 0 ? format_currency($pt['debit']) : '—' ?></td>

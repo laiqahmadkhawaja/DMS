@@ -1,7 +1,7 @@
 <?php
 /**
  * DMS - Distribution Management System
- * Record Partner Cash Drawing / Advance (پارٹنر کیش ایڈوانس / واپسی)
+ * Record Partner Cash Drawing / Advance
  */
 
 define('DMS_RUNNING', true);
@@ -12,7 +12,7 @@ require_once INCLUDES_PATH . '/permission.php';
 require_login();
 require_permission('partners_manage');
 
-$pageTitle = "Partner Cash Drawings (پارٹنر کیش ایڈوانس)";
+$pageTitle = "Partner Cash Drawings";
 $activeMenu = "partner_drawings";
 
 $partners = get_partners(true);
@@ -111,7 +111,7 @@ require_once INCLUDES_PATH . '/topbar.php';
         <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
             <div>
                 <h4 class="mb-1 text-navy fw-bold">
-                    <i class="bi bi-cash-stack text-danger me-2"></i>Record Cash Advance / Drawing (کیش ایڈوانس / واپسی)
+                    <i class="bi bi-cash-stack text-danger me-2"></i>Record Cash Advance / Drawing
                 </h4>
                 <p class="text-muted small mb-0">Record cash withdrawals or operational advances taken by partners from the Central Sales Pool.</p>
             </div>
@@ -127,36 +127,36 @@ require_once INCLUDES_PATH . '/topbar.php';
             <div class="col-lg-5">
                 <div class="card border-0 shadow-sm">
                     <div class="card-header bg-white border-bottom py-3">
-                        <h6 class="fw-bold mb-0 text-navy"><i class="bi bi-pencil-square me-2 text-primary"></i>Transaction Details (لین دین تفصیلات)</h6>
+                        <h6 class="fw-bold mb-0 text-navy"><i class="bi bi-pencil-square me-2 text-primary"></i>Transaction Details</h6>
                     </div>
                     <div class="card-body">
                         <form method="POST" action="drawings.php" id="drawingForm">
                             <!-- Direction Toggle -->
                             <div class="mb-3">
-                                <label class="form-label fw-bold small text-navy">Transaction Direction (لین دین کی نوعیت) <span class="text-danger">*</span></label>
+                                <label class="form-label fw-bold small text-navy">Transaction Direction <span class="text-danger">*</span></label>
                                 <div class="d-flex gap-2">
                                     <input type="radio" class="btn-check" name="direction" id="dir_give" value="give" checked onchange="toggleDirection('give')">
                                     <label class="btn btn-outline-danger flex-fill py-2 fw-semibold" for="dir_give">
-                                        <i class="bi bi-box-arrow-up-right me-1"></i> Give Cash to Partner (کیش ادائیگی / ایڈوانس)
+                                        <i class="bi bi-box-arrow-up-right me-1"></i> Disburse Cash to Partner (Advance / Drawing)
                                     </label>
 
                                     <input type="radio" class="btn-check" name="direction" id="dir_receive" value="receive" onchange="toggleDirection('receive')">
                                     <label class="btn btn-outline-success flex-fill py-2 fw-semibold" for="dir_receive">
-                                        <i class="bi bi-box-arrow-in-left me-1"></i> Receive Cash from Partner (کیش وصولی / واپسی)
+                                        <i class="bi bi-box-arrow-in-left me-1"></i> Receive Cash from Partner (Refund / Deposit)
                                     </label>
                                 </div>
                             </div>
 
                             <div class="mb-3" id="giveTypeWrapper">
-                                <label class="form-label fw-semibold small">Cash Outflow Head (ادائیگی کی قسم)</label>
+                                <label class="form-label fw-semibold small">Outflow Head</label>
                                 <select name="drawing_type" id="drawingTypeSelect" class="form-select">
-                                    <option value="cash_drawn" selected>Personal Advance / Cash Drawing (ذاتی کیش ایڈوانس)</option>
-                                    <option value="sales_cash_handover">Daily Sales Cash Handover (سیلز کیش سپردگی - مینجنگ پارٹنر)</option>
+                                    <option value="cash_drawn" selected>Personal Advance / Cash Drawing</option>
+                                    <option value="sales_cash_handover">Daily Sales Cash Handover (Managing Partner)</option>
                                 </select>
                             </div>
 
                             <div class="mb-3">
-                                <label class="form-label fw-semibold small" id="partnerLabel">Partner (پارٹنر) <span class="text-danger">*</span></label>
+                                <label class="form-label fw-semibold small" id="partnerLabel">Partner <span class="text-danger">*</span></label>
                                 <select name="partner_id" id="partnerSelect" class="form-select" required>
                                     <option value="">-- Choose Partner --</option>
                                     <?php foreach ($partners as $p): ?>
@@ -171,18 +171,18 @@ require_once INCLUDES_PATH . '/topbar.php';
 
                             <div class="row g-2 mb-3">
                                 <div class="col-md-6">
-                                    <label class="form-label fw-semibold small">Date (تاریخ) <span class="text-danger">*</span></label>
+                                    <label class="form-label fw-semibold small">Date <span class="text-danger">*</span></label>
                                     <input type="date" name="transaction_date" class="form-control" value="<?= date('Y-m-d') ?>" required>
                                 </div>
                                 <div class="col-md-6">
-                                    <label class="form-label fw-semibold small">Amount (رقم - PKR) <span class="text-danger">*</span></label>
+                                    <label class="form-label fw-semibold small">Amount (PKR) <span class="text-danger">*</span></label>
                                     <input type="number" name="amount" id="amountInput" step="0.01" min="1" class="form-control fw-bold text-danger fs-5" placeholder="0.00" required>
                                 </div>
                             </div>
 
                             <div class="row g-2 mb-3">
                                 <div class="col-md-7">
-                                    <label class="form-label fw-semibold small" id="accountLabel">Paid From Account (کھاتہ) <span class="text-danger">*</span></label>
+                                    <label class="form-label fw-semibold small" id="accountLabel">Paid From Account <span class="text-danger">*</span></label>
                                     <select name="paid_from_account_id" class="form-select" required>
                                         <option value="">-- Select Cash/Bank --</option>
                                         <?php foreach ($paymentAccounts as $acc): ?>
@@ -195,7 +195,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <div class="col-md-5">
                                     <label class="form-label fw-semibold small">Payment Mode</label>
                                     <select name="payment_mode" class="form-select">
-                                        <option value="cash" selected>Cash (نقد)</option>
+                                        <option value="cash" selected>Cash</option>
                                         <option value="bank_transfer">Bank Transfer</option>
                                         <option value="cheque">Cheque</option>
                                         <option value="other">Other</option>
@@ -204,7 +204,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             </div>
 
                             <div class="mb-3">
-                                <label class="form-label fw-semibold small">Remarks / Purpose (تفصیل / وجہ)</label>
+                                <label class="form-label fw-semibold small">Remarks / Purpose</label>
                                 <textarea name="description" id="remarksInput" class="form-control" rows="2" placeholder="e.g. Personal advance, emergency cash, sales handover, reimbursement..."></textarea>
                             </div>
 
@@ -214,7 +214,7 @@ require_once INCLUDES_PATH . '/topbar.php';
 
                             <div class="d-grid">
                                 <button type="submit" id="submitBtn" class="btn btn-danger fw-bold">
-                                    <i class="bi bi-check-circle me-1"></i> Save Cash Advance (ایڈوانس درج کریں)
+                                    <i class="bi bi-check-circle me-1"></i> Save Cash Advance
                                 </button>
                             </div>
                         </form>
@@ -226,7 +226,7 @@ require_once INCLUDES_PATH . '/topbar.php';
             <div class="col-lg-7">
                 <div class="card border-0 shadow-sm h-100">
                     <div class="card-header bg-white border-bottom py-3 d-flex justify-content-between align-items-center">
-                        <h6 class="fw-bold mb-0 text-navy"><i class="bi bi-clock-history me-2 text-danger"></i>Recent Partner Cash Movements (حالیہ لین دین)</h6>
+                        <h6 class="fw-bold mb-0 text-navy"><i class="bi bi-clock-history me-2 text-danger"></i>Recent Partner Cash Movements</h6>
                         <span class="badge bg-secondary-subtle text-secondary border"><?= count($recentDrawings) ?> Records</span>
                     </div>
                     <div class="card-body p-0">
@@ -301,19 +301,19 @@ function toggleDirection(dir) {
 
     if (dir === 'receive') {
         giveTypeWrapper.style.display = 'none';
-        accountLabel.innerHTML = 'Deposit To Account (کھاتہ) <span class="text-danger">*</span>';
+        accountLabel.innerHTML = 'Deposit To Account <span class="text-danger">*</span>';
         amountInput.classList.remove('text-danger');
         amountInput.classList.add('text-success');
         submitBtn.className = 'btn btn-success fw-bold';
-        submitBtn.innerHTML = '<i class="bi bi-check-circle me-1"></i> Save Cash Received (وصولی درج کریں)';
+        submitBtn.innerHTML = '<i class="bi bi-check-circle me-1"></i> Save Cash Received';
         infoAlert.innerHTML = '<i class="bi bi-info-circle me-1"></i> This transaction will credit the partner\'s personal ledger (settling drawn funds) and increase selected cash/bank balance.';
     } else {
         giveTypeWrapper.style.display = 'block';
-        accountLabel.innerHTML = 'Paid From Account (کھاتہ) <span class="text-danger">*</span>';
+        accountLabel.innerHTML = 'Paid From Account <span class="text-danger">*</span>';
         amountInput.classList.remove('text-success');
         amountInput.classList.add('text-danger');
         submitBtn.className = 'btn btn-danger fw-bold';
-        submitBtn.innerHTML = '<i class="bi bi-check-circle me-1"></i> Save Cash Advance / Handover (ادائیگی درج کریں)';
+        submitBtn.innerHTML = '<i class="bi bi-check-circle me-1"></i> Save Cash Advance / Handover';
         infoAlert.innerHTML = '<i class="bi bi-info-circle me-1"></i> This transaction will debit the partner\'s personal ledger and automatically post a journal entry reducing the selected cash/bank balance.';
     }
 }

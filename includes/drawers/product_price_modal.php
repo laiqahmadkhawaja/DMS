@@ -42,9 +42,8 @@ if (!defined('DMS_RUNNING')) {
                     <div class="col-6 col-md-3">
                         <div class="card border border-warning h-100 p-2 text-center" style="background-color: #fffbeb;">
                             <div class="text-warning-emphasis fw-bold text-uppercase small" style="font-size:0.72rem;">
-                                <i class="bi bi-cart-check me-1"></i>Purchase / Cost
+                                <i class="bi bi-cart-check me-1"></i>Purchase Cost
                             </div>
-                            <div class="small text-muted" style="font-size:0.75rem;">(خرید قیمت)</div>
                             <div class="fs-4 fw-bold text-dark mt-1" id="ppm_purchase_rate"><?= DEFAULT_CURRENCY ?> 0.00</div>
                             <div class="small text-muted fw-semibold" id="ppm_purchase_sub" style="font-size:0.75rem;">-</div>
                             <small class="text-muted d-block mt-1" style="font-size:0.68rem;">Supplier Invoice Cost</small>
@@ -57,7 +56,6 @@ if (!defined('DMS_RUNNING')) {
                             <div class="text-primary fw-bold text-uppercase small" style="font-size:0.72rem;">
                                 <i class="bi bi-tag me-1"></i>Default Sale Rate
                             </div>
-                            <div class="small text-muted" style="font-size:0.75rem;">(ڈیفالٹ قیمت)</div>
                             <div class="fs-4 fw-bold text-primary mt-1" id="ppm_default_sale_rate"><?= DEFAULT_CURRENCY ?> 0.00</div>
                             <div class="small text-muted fw-semibold" id="ppm_default_sub" style="font-size:0.75rem;">-</div>
                             <small class="text-muted d-block mt-1" style="font-size:0.68rem;">Standard Book Rate</small>
@@ -70,7 +68,6 @@ if (!defined('DMS_RUNNING')) {
                             <div class="text-success fw-bold text-uppercase small" style="font-size:0.72rem;">
                                 <i class="bi bi-shop me-1"></i>Wholesale Rate
                             </div>
-                            <div class="small text-muted" style="font-size:0.75rem;">(ہول سیل قیمت)</div>
                             <div class="fs-4 fw-bold text-success mt-1" id="ppm_wholesale_rate"><?= DEFAULT_CURRENCY ?> 0.00</div>
                             <div class="small text-muted fw-semibold" id="ppm_wholesale_sub" style="font-size:0.75rem;">-</div>
                             <small class="text-muted d-block mt-1" style="font-size:0.68rem;">Order Booker Rate</small>
@@ -83,7 +80,6 @@ if (!defined('DMS_RUNNING')) {
                             <div class="text-info-emphasis fw-bold text-uppercase small" style="font-size:0.72rem;">
                                 <i class="bi bi-cash-coin me-1"></i>Retail / MRP
                             </div>
-                            <div class="small text-muted" style="font-size:0.75rem;">(پرچون / منیمم ریٹ)</div>
                             <div class="fs-4 fw-bold text-dark mt-1" id="ppm_retail_rate"><?= DEFAULT_CURRENCY ?> 0.00</div>
                             <div class="small text-muted fw-semibold" id="ppm_retail_sub" style="font-size:0.75rem;">-</div>
                             <small class="text-muted d-block mt-1" style="font-size:0.68rem;">Consumer End Price</small>

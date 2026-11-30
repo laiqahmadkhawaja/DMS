@@ -1,7 +1,7 @@
 <?php
 /**
  * DMS - Distribution Management System
- * Inter-Partner Settlement & Mutual Adjustment (آپس کا لین دین اور کھاتہ ایڈجسٹمنٹ)
+ * Inter-Partner Settlement & Mutual Adjustment
  */
 
 define('DMS_RUNNING', true);
@@ -12,7 +12,7 @@ require_once INCLUDES_PATH . '/permission.php';
 require_login();
 require_permission('partners_manage');
 
-$pageTitle = "Inter-Partner Settlement (آپس کا لین دین)";
+$pageTitle = "Inter-Partner Settlement";
 $activeMenu = "partner_settle";
 
 $partners = get_partners(true);
@@ -93,7 +93,7 @@ require_once INCLUDES_PATH . '/topbar.php';
         <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
             <div>
                 <h4 class="mb-1 text-navy fw-bold">
-                    <i class="bi bi-arrow-left-right text-primary me-2"></i>Inter-Partner Settlement (آپس کا لین دین اور کھاتہ ایڈجسٹمنٹ)
+                    <i class="bi bi-arrow-left-right text-primary me-2"></i>Inter-Partner Settlement
                 </h4>
                 <p class="text-muted small mb-0">Record direct payments, stock transfers, return offsets, and mutual ledger reconciliations between partners.</p>
             </div>
@@ -109,13 +109,13 @@ require_once INCLUDES_PATH . '/topbar.php';
             <div class="col-lg-5">
                 <div class="card border-0 shadow-sm">
                     <div class="card-header bg-white border-bottom py-3">
-                        <h6 class="fw-bold mb-0 text-navy"><i class="bi bi-sliders me-2 text-primary"></i>Record Settlement (لین دین درج کریں)</h6>
+                        <h6 class="fw-bold mb-0 text-navy"><i class="bi bi-sliders me-2 text-primary"></i>Record Settlement</h6>
                     </div>
                     <div class="card-body">
                         <form method="POST" action="settle.php" id="settleForm">
                             <div class="row g-2 mb-3">
                                 <div class="col-md-6">
-                                    <label class="form-label fw-semibold small">Paid By / Settler (رقم دینے والا) <span class="text-danger">*</span></label>
+                                    <label class="form-label fw-semibold small">Paid By / Settler <span class="text-danger">*</span></label>
                                     <select name="from_partner_id" id="fromPartner" class="form-select" required>
                                         <option value="">-- Settling Partner --</option>
                                         <?php foreach ($partners as $p): ?>
@@ -126,7 +126,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     </select>
                                 </div>
                                 <div class="col-md-6">
-                                    <label class="form-label fw-semibold small">Received By (رقم لینے والا) <span class="text-danger">*</span></label>
+                                    <label class="form-label fw-semibold small">Received By / Recipient <span class="text-danger">*</span></label>
                                     <select name="to_partner_id" id="toPartner" class="form-select" required>
                                         <option value="">-- Receiving Partner --</option>
                                         <?php foreach ($partners as $p): ?>
@@ -140,27 +140,27 @@ require_once INCLUDES_PATH . '/topbar.php';
 
                             <div class="row g-2 mb-3">
                                 <div class="col-md-6">
-                                    <label class="form-label fw-semibold small">Date (تاریخ) <span class="text-danger">*</span></label>
+                                    <label class="form-label fw-semibold small">Date <span class="text-danger">*</span></label>
                                     <input type="date" name="settlement_date" class="form-control" value="<?= date('Y-m-d') ?>" required>
                                 </div>
                                 <div class="col-md-6">
-                                    <label class="form-label fw-semibold small">Amount (رقم - PKR) <span class="text-danger">*</span></label>
+                                    <label class="form-label fw-semibold small">Amount (PKR) <span class="text-danger">*</span></label>
                                     <input type="number" name="amount" step="0.01" min="1" class="form-control fw-bold text-primary fs-5" placeholder="0.00" required>
                                 </div>
                             </div>
 
                             <div class="mb-3">
-                                <label class="form-label fw-semibold small">Adjustment / Settlement Reason (نوعیت)</label>
+                                <label class="form-label fw-semibold small">Adjustment / Settlement Head</label>
                                 <select name="settlement_type" class="form-select">
-                                    <option value="cash" selected>Direct Cash / Bank Settlement (نقد یا بینک ادائیگی)</option>
-                                    <option value="stock_offset">Stock Exchange / Mutual Sales Offset (اسٹاک یا سیل ایڈجسٹمنٹ)</option>
-                                    <option value="return_offset">Sales Returns / Defective Claim Mutual Offset (سیلز ریٹرن کلیم ایڈجسٹمنٹ)</option>
-                                    <option value="balance_offset">General Khata Offset / Reconciliation (کھاتہ بیباقی ایڈجسٹمنٹ)</option>
+                                    <option value="cash" selected>Direct Cash / Bank Settlement</option>
+                                    <option value="stock_offset">Stock Exchange / Mutual Sales Offset</option>
+                                    <option value="return_offset">Sales Returns / Defective Claim Mutual Offset</option>
+                                    <option value="balance_offset">General Khata Offset / Mutual Settlement</option>
                                 </select>
                             </div>
 
                             <div class="mb-3">
-                                <label class="form-label fw-semibold small">Remarks / Details (تفصیل / رسید نمبر)</label>
+                                <label class="form-label fw-semibold small">Remarks / Description</label>
                                 <textarea name="remarks" class="form-control" rows="2" placeholder="e.g. Cleared 5 cartons stock difference, paid Rs. 10,000 via jazzcash..."></textarea>
                             </div>
 
@@ -172,7 +172,7 @@ require_once INCLUDES_PATH . '/topbar.php';
 
                             <div class="d-grid">
                                 <button type="submit" class="btn btn-primary fw-bold">
-                                    <i class="bi bi-check2-circle me-1"></i> Record Mutual Settlement (لین دین محفوظ کریں)
+                                    <i class="bi bi-check2-circle me-1"></i> Record Mutual Settlement
                                 </button>
                             </div>
                         </form>
@@ -184,7 +184,7 @@ require_once INCLUDES_PATH . '/topbar.php';
             <div class="col-lg-7">
                 <div class="card border-0 shadow-sm h-100">
                     <div class="card-header bg-white border-bottom py-3 d-flex justify-content-between align-items-center">
-                        <h6 class="fw-bold mb-0 text-navy"><i class="bi bi-clock-history me-2 text-primary"></i>Settlement History (حالیہ ایڈجسٹمنٹ تاریخ)</h6>
+                        <h6 class="fw-bold mb-0 text-navy"><i class="bi bi-clock-history me-2 text-primary"></i>Settlement History</h6>
                         <span class="badge bg-primary-subtle text-primary border border-primary-subtle"><?= count($recentSettlements) ?> Records</span>
                     </div>
                     <div class="card-body p-0">

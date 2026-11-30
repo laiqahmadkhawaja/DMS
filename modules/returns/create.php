@@ -484,10 +484,10 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <span class="small fw-bold text-muted text-uppercase me-1"><i class="bi bi-shuffle me-1"></i> Mode:</span>
                             <div class="btn-group btn-group-sm" role="group">
                                 <button type="button" class="btn btn-primary fw-bold" id="tabBtnBillWise" onclick="switchReturnMode('bill_wise')">
-                                    <i class="bi bi-receipt me-1"></i> Bill-Wise Return (بل کے مطابق مال واپسی)
+                                    <i class="bi bi-receipt me-1"></i> Bill-Wise Return
                                 </button>
                                 <button type="button" class="btn btn-outline-secondary" id="tabBtnLoose" onclick="switchReturnMode('loose')">
-                                    <i class="bi bi-grid me-1"></i> Loose Market Return (بغیر بل ریٹرن)
+                                    <i class="bi bi-grid me-1"></i> Loose Market Return
                                 </button>
                             </div>
                         </div>
@@ -542,7 +542,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <div class="row g-2 align-items-center" style="overflow: visible;">
                             <div class="col-md-7 position-relative" style="z-index: 1050;">
                                 <label class="form-label small fw-bold mb-1 text-primary d-flex justify-content-between align-items-center">
-                                    <span><i class="bi bi-receipt me-1"></i> Select Invoice / Bill (بل منتخب یا تلاش کریں) <span class="text-danger">*</span></span>
+                                    <span><i class="bi bi-receipt me-1"></i> Select Invoice / Bill <span class="text-danger">*</span></span>
                                     <span class="text-muted fw-normal" style="font-size: 11px;"><i class="bi bi-keyboard me-1"></i>Live Search by Bill #, Shop, or Load Sheet</span>
                                 </label>
                                 <input type="hidden" name="invoice_id" id="billWiseInvoiceSelect" value="<?= (int)$preInvoiceId ?>">
@@ -612,7 +612,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <div id="billWiseTableCard" class="card border-0 shadow-sm mb-3 d-none">
                     <div class="card-header bg-white py-2 px-3 d-flex justify-content-between align-items-center">
                         <span class="fw-bold text-navy">
-                            <i class="bi bi-box-seam me-1 text-primary"></i> Billed Items on this Invoice (اس بل کے آئٹمز)
+                            <i class="bi bi-box-seam me-1 text-primary"></i> Billed Items on this Invoice
                         </span>
                         <div class="d-flex gap-2">
                             <button type="button" class="btn btn-xs btn-outline-success" onclick="billWiseReturnAll()">
@@ -817,7 +817,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                      onclick="addProductToCart(<?= $p['id'] ?>)">
                                     
                                     <span class="card-badge-cart d-none" id="badge_cart_<?= $p['id'] ?>">0 in return</span>
-                                    <button type="button" class="btn-card-info" title="View Prices & Rates (خرید/ہول سیل/پرچون)" onclick="showProductPriceModal(event, <?= $p['id'] ?>)">
+                                    <button type="button" class="btn-card-info" title="View Product Rates & Prices" onclick="showProductPriceModal(event, <?= $p['id'] ?>)">
                                         <i class="bi bi-info-circle"></i>
                                     </button>
                                     
@@ -876,7 +876,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <div class="form-check form-switch m-0 d-inline-flex align-items-center gap-2">
                                     <input class="form-check-input cursor-pointer" type="checkbox" role="switch" name="free_loose_pieces" id="freeLoosePiecesToggle" value="1" onchange="onFreeLoosePiecesChange()">
                                     <label class="form-check-label small fw-bold text-success cursor-pointer" for="freeLoosePiecesToggle" title="Trade Scheme: Returned loose pieces will be zero-credit (Rs 0), but will be restocked in warehouse">
-                                        <i class="bi bi-gift-fill me-1 text-warning"></i> Free Loose Pcs (سکیم / بونس پیس مفت)
+                                        <i class="bi bi-gift-fill me-1 text-warning"></i> Free Loose Pieces Scheme
                                     </label>
                                 </div>
                             </div>

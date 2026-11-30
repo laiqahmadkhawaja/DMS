@@ -1,7 +1,7 @@
 <?php
 /**
  * DMS - Distribution Management System
- * Partner Khata Ledger Statement (پارٹنر تفصیلی کھاتہ اسٹیٹمنٹ)
+ * Partner Khata Ledger Statement
  */
 
 define('DMS_RUNNING', true);
@@ -12,7 +12,7 @@ require_once INCLUDES_PATH . '/permission.php';
 require_login();
 require_permission('partners_view');
 
-$pageTitle = "Partner Khata Ledger (پارٹنر کھاتہ اسٹیٹمنٹ)";
+$pageTitle = "Partner Khata Ledger";
 $activeMenu = "partner_ledger";
 
 $partners = get_partners(false);
@@ -87,7 +87,7 @@ require_once INCLUDES_PATH . '/topbar.php';
         <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom no-print">
             <div>
                 <h4 class="mb-1 text-navy fw-bold">
-                    <i class="bi bi-journal-text text-primary me-2"></i>Partner Khata Ledger (پارٹنر کھاتہ اسٹیٹمنٹ)
+                    <i class="bi bi-journal-text text-primary me-2"></i>Partner Khata Ledger
                 </h4>
                 <p class="text-muted small mb-0">Detailed transaction statement with opening balance, debits, credits, and running balance.</p>
             </div>
@@ -99,7 +99,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <i class="bi bi-cash me-1"></i> Cash Advance / Return
                 </a>
                 <a href="<?= APP_URL ?>/modules/reports/daily_closing.php" class="btn btn-outline-primary btn-sm">
-                    <i class="bi bi-journal-bookmark-fill me-1"></i> Day Closing (روزنامچہ)
+                    <i class="bi bi-journal-bookmark-fill me-1"></i> Day Closing
                 </a>
                 <a href="settle.php?from_partner_id=<?= $selectedPartnerId ?>" class="btn btn-primary btn-sm">
                     <i class="bi bi-arrow-left-right me-1"></i> Settle
@@ -108,7 +108,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <i class="bi bi-file-earmark-excel me-1"></i> Export Excel
                 </a>
                 <button type="button" class="btn btn-navy btn-sm" onclick="window.print()">
-                    <i class="bi bi-printer me-1"></i> Print Khata (پرنٹ)
+                    <i class="bi bi-printer me-1"></i> Print Statement
                 </button>
             </div>
         </div>
@@ -118,7 +118,7 @@ require_once INCLUDES_PATH . '/topbar.php';
             <div class="card-body py-3">
                 <form method="GET" action="ledger.php" class="row g-2 align-items-end">
                     <div class="col-md-4">
-                        <label class="form-label small fw-bold text-navy mb-1">Select Partner (پارٹنر منتخب کریں)</label>
+                        <label class="form-label small fw-bold text-navy mb-1">Select Partner</label>
                         <select name="partner_id" class="form-select form-select-sm" onchange="this.form.submit()">
                             <?php foreach ($partners as $p): ?>
                                 <option value="<?= $p['id'] ?>" <?= ($selectedPartnerId === (int)$p['id']) ? 'selected' : '' ?>>
@@ -209,13 +209,13 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </div>
                     <div class="col-3">
                         <div class="p-2 border rounded bg-light text-center">
-                            <div class="text-muted small">Period Debits (وصول کیا)</div>
+                            <div class="text-muted small">Period Debits</div>
                             <div class="fw-bold fs-6 text-danger"><?= format_currency($periodDebits) ?></div>
                         </div>
                     </div>
                     <div class="col-3">
                         <div class="p-2 border rounded bg-light text-center">
-                            <div class="text-muted small">Period Credits (ادا کیا)</div>
+                            <div class="text-muted small">Period Credits</div>
                             <div class="fw-bold fs-6 text-success"><?= format_currency($periodCredits) ?></div>
                         </div>
                     </div>
@@ -238,8 +238,8 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <th style="width: 140px;">Doc / Txn #</th>
                                 <th style="width: 150px;">Type</th>
                                 <th>Description / Narration</th>
-                                <th style="width: 130px;" class="text-end">Debit (نام)</th>
-                                <th style="width: 130px;" class="text-end">Credit (جمع)</th>
+                                <th style="width: 130px;" class="text-end">Debit</th>
+                                <th style="width: 130px;" class="text-end">Credit</th>
                                 <th style="width: 140px;" class="text-end">Running Balance</th>
                             </tr>
                         </thead>
@@ -278,10 +278,10 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     $badgeLabel = 'Cash Advance';
                                 } elseif ($t['transaction_type'] === 'sales_cash_handover') {
                                     $badgeClass = 'bg-danger text-white';
-                                    $badgeLabel = 'Sales Handover (سیلز کیش)';
+                                    $badgeLabel = 'Sales Handover';
                                 } elseif ($t['transaction_type'] === 'cash_returned') {
                                     $badgeClass = 'bg-success text-white';
-                                    $badgeLabel = 'Cash Returned (واپسی)';
+                                    $badgeLabel = 'Cash Returned';
                                 } elseif ($t['transaction_type'] === 'inter_settlement') {
                                     $badgeClass = 'bg-primary';
                                     $badgeLabel = 'Settlement';
@@ -322,18 +322,18 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <div class="p-3 rounded border mb-4 <?= $closingBal > 0 ? 'bg-success-subtle border-success' : ($closingBal < 0 ? 'bg-danger-subtle border-danger' : 'bg-light border-secondary') ?>">
                     <div class="d-flex align-items-center justify-content-between">
                         <div>
-                            <strong>Final Khata Status (کھاتہ پوزیشن):</strong>
+                            <strong>Final Account Position:</strong>
                             <?php if ($closingBal > 0): ?>
                                 <span class="text-success ms-2">
-                                    <i class="bi bi-arrow-up-circle-fill me-1"></i> Business owes <strong><?= format_currency($closingBal) ?></strong> to <?= e($partner['partner_name']) ?> (کاروبار نے پارٹنر کو دینے ہیں).
+                                    <i class="bi bi-arrow-up-circle-fill me-1"></i> Business owes <strong><?= format_currency($closingBal) ?></strong> to <?= e($partner['partner_name']) ?> .
                                 </span>
                             <?php elseif ($closingBal < 0): ?>
                                 <span class="text-danger ms-2">
-                                    <i class="bi bi-arrow-down-circle-fill me-1"></i> <?= e($partner['partner_name']) ?> has drawn excess / owes <strong><?= format_currency(abs($closingBal)) ?></strong> to Business (پارٹنر کے ذمے بقایا ہیں).
+                                    <i class="bi bi-arrow-down-circle-fill me-1"></i> <?= e($partner['partner_name']) ?> has drawn excess / owes <strong><?= format_currency(abs($closingBal)) ?></strong> to Business .
                                 </span>
                             <?php else: ?>
                                 <span class="text-muted ms-2">
-                                    <i class="bi bi-check2-circle me-1"></i> Khata is Nil / Fully Settled (کھاتہ بیباق ہے).
+                                    <i class="bi bi-check2-circle me-1"></i> Account is Settled / Nil.
                                 </span>
                             <?php endif; ?>
                         </div>
@@ -347,7 +347,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <div class="row pt-5 mt-4 text-center">
                     <div class="col-4">
                         <div class="border-top border-dark pt-1 small fw-semibold">
-                            Partner Signature (دستخط پارٹنر)
+                            Partner Signature
                         </div>
                     </div>
                     <div class="col-4">

@@ -1,7 +1,7 @@
 <?php
 /**
  * DMS - Distribution Management System
- * Daily Business Closing Sheet & Roznamcha (یومیہ کلوزنگ شیٹ و منافع سمری)
+ * Daily Business Closing Sheet & Reconciliation
  * Unified executive report: Sales, Cash Recoveries, Udhaar/Credit, Returns, Expenses, Profitability, and Cash Drawer Position
  */
 
@@ -465,7 +465,7 @@ require_once INCLUDES_PATH . '/topbar.php';
         <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom no-print">
             <div>
                 <h4 class="mb-0 text-navy fw-bold">
-                    <i class="bi bi-journal-bookmark-fill me-2 text-primary"></i>Daily Closing Sheet & Roznamcha (یومیہ کلوزنگ)
+                    <i class="bi bi-journal-bookmark-fill me-2 text-primary"></i>Daily Closing Sheet & Reconciliation
                 </h4>
                 <small class="text-muted">Master daily reconciliation: Sales billing, Cash recovered, New Udhaar, Returns, Expenses, and Profit margins</small>
             </div>
@@ -492,19 +492,19 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <div class="col-md-4 d-flex gap-1">
                         <a href="daily_closing.php?period=today&area_id=<?= $areaFilter ?>" 
                            class="btn btn-sm <?= $period === 'today' ? 'btn-primary fw-bold' : 'btn-outline-secondary bg-white' ?> flex-fill">
-                            Today (آج)
+                            Today
                         </a>
                         <a href="daily_closing.php?period=yesterday&area_id=<?= $areaFilter ?>" 
                            class="btn btn-sm <?= $period === 'yesterday' ? 'btn-primary fw-bold' : 'btn-outline-secondary bg-white' ?> flex-fill">
-                            Yesterday (کل)
+                            Yesterday
                         </a>
                         <a href="daily_closing.php?period=week&area_id=<?= $areaFilter ?>" 
                            class="btn btn-sm <?= $period === 'week' ? 'btn-primary fw-bold' : 'btn-outline-secondary bg-white' ?> flex-fill">
-                            This Week (ہفتہ)
+                            This Week
                         </a>
                         <a href="daily_closing.php?period=month&area_id=<?= $areaFilter ?>" 
                            class="btn btn-sm <?= $period === 'month' ? 'btn-primary fw-bold' : 'btn-outline-secondary bg-white' ?> flex-fill">
-                            This Month (ماہ)
+                            This Month
                         </a>
                     </div>
 
@@ -537,7 +537,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <!-- Company / Supplier Filter -->
                     <div class="col-md-2">
                         <select name="supplier_id" class="form-select form-select-sm fw-semibold">
-                            <option value="0">🏢 All Companies (اکٹھا)</option>
+                            <option value="0">🏢 All Companies (Combined)</option>
                             <?php foreach ($suppliers as $s): ?>
                                 <option value="<?= $s['id'] ?>" <?= $supplierFilter === (int)$s['id'] ? 'selected' : '' ?>>
                                     <?= htmlspecialchars($s['supplier_name']) ?>
@@ -568,10 +568,10 @@ require_once INCLUDES_PATH . '/topbar.php';
                 ?>
                 <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 pt-2 mt-2 border-top">
                     <div class="d-flex align-items-center flex-wrap gap-1">
-                        <span class="small fw-bold text-secondary me-1"><i class="bi bi-building me-1 text-primary"></i> Company Filter (کمپنی وائز فلٹر):</span>
+                        <span class="small fw-bold text-secondary me-1"><i class="bi bi-building me-1 text-primary"></i> Company Filter:</span>
                         <a href="daily_closing.php?period=<?= $period ?>&from_date=<?= $fromDate ?>&to_date=<?= $toDate ?>&area_id=<?= $areaFilter ?>&supplier_id=0&tab=<?= $activeTab ?>" 
                            class="btn btn-xs rounded-pill px-3 <?= $supplierFilter === 0 ? 'btn-navy fw-bold shadow-sm' : 'btn-outline-secondary bg-white' ?>">
-                            <i class="bi bi-grid-fill me-1"></i> All Companies / Combined (تمام کمپنیاں / اکٹھا)
+                            <i class="bi bi-grid-fill me-1"></i> All Companies / Combined
                         </a>
                         <?php foreach ($suppliers as $sIdx => $s): 
                             $btnColor = $palette[$sIdx % count($palette)];
@@ -597,7 +597,7 @@ require_once INCLUDES_PATH . '/topbar.php';
             <h3 class="fw-bold mb-1"><?= e(CLIENT_NAME) ?></h3>
             <p class="mb-1 text-muted small"><?= htmlspecialchars(get_setting('distributor_address', 'Jandiala Bhagwala G.T. Road Gujranwala')) ?> | Ph: <?= htmlspecialchars(get_setting('distributor_phone', '03000673276')) ?></p>
             <h5 class="fw-bold text-uppercase mt-2 border-top border-bottom py-1 d-inline-block">
-                Daily Business Closing Sheet & Roznamcha (یومیہ کلوزنگ شیٹ)
+                Daily Business Closing Sheet
             </h5>
             <div class="d-flex justify-content-between mt-2 small text-muted">
                 <span>Period: <strong><?= date('d-M-Y', strtotime($fromDate)) ?></strong> to <strong><?= date('d-M-Y', strtotime($toDate)) ?></strong></span>
@@ -611,7 +611,7 @@ require_once INCLUDES_PATH . '/topbar.php';
             <div class="col-md-4 col-sm-6">
                 <div class="card border-0 shadow-sm border-start border-4 border-primary h-100 p-3 bg-white">
                     <div class="d-flex justify-content-between align-items-center">
-                        <span class="text-muted small fw-bold text-uppercase">Total Net Billed Sales (کل سیل)</span>
+                        <span class="text-muted small fw-bold text-uppercase">Total Net Billed Sales</span>
                         <span class="badge bg-primary-subtle text-primary"><?= number_format($salesSummary['total_bills']) ?> Bills</span>
                     </div>
                     <div class="fs-4 fw-bold text-navy mt-1"><?= format_currency((float)$salesSummary['total_net']) ?></div>
@@ -625,7 +625,7 @@ require_once INCLUDES_PATH . '/topbar.php';
             <div class="col-md-4 col-sm-6">
                 <div class="card border-0 shadow-sm border-start border-4 border-success h-100 p-3 bg-white">
                     <div class="d-flex justify-content-between align-items-center">
-                        <span class="text-muted small fw-bold text-uppercase">Gross Profit & Margin (منافع)</span>
+                        <span class="text-muted small fw-bold text-uppercase">Gross Profit & Margin</span>
                         <span class="badge bg-success-subtle text-success"><?= $grossMarginPct ?>% Margin</span>
                     </div>
                     <div class="fs-4 fw-bold text-success mt-1"><?= format_currency($grossProfit) ?></div>
@@ -639,7 +639,7 @@ require_once INCLUDES_PATH . '/topbar.php';
             <div class="col-md-4 col-sm-6">
                 <div class="card border-0 shadow-sm border-start border-4 border-info h-100 p-3 bg-white">
                     <div class="d-flex justify-content-between align-items-center">
-                        <span class="text-muted small fw-bold text-uppercase">Cash Collections (نقدی وصولیاں)</span>
+                        <span class="text-muted small fw-bold text-uppercase">Cash Collections</span>
                         <span class="badge bg-info-subtle text-info"><?= number_format($recoverySummary['total_receipts']) ?> Receipts</span>
                     </div>
                     <?php $totalCashCollected = (float)$salesSummary['spot_cash_paid'] + (float)$recoverySummary['cash_recovered']; ?>
@@ -654,7 +654,7 @@ require_once INCLUDES_PATH . '/topbar.php';
             <div class="col-md-4 col-sm-6">
                 <div class="card border-0 shadow-sm border-start border-4 border-warning h-100 p-3 bg-white">
                     <div class="d-flex justify-content-between align-items-center">
-                        <span class="text-muted small fw-bold text-uppercase">New Credit Extended (نیا ادھار)</span>
+                        <span class="text-muted small fw-bold text-uppercase">New Credit Extended</span>
                         <span class="badge bg-warning-subtle text-warning">Market Credit</span>
                     </div>
                     <div class="fs-4 fw-bold text-dark mt-1"><?= format_currency((float)$salesSummary['credit_extended']) ?></div>
@@ -668,7 +668,7 @@ require_once INCLUDES_PATH . '/topbar.php';
             <div class="col-md-4 col-sm-6">
                 <div class="card border-0 shadow-sm border-start border-4 border-danger h-100 p-3 bg-white">
                     <div class="d-flex justify-content-between align-items-center">
-                        <span class="text-muted small fw-bold text-uppercase">Daily Expenses (روزمرہ اخراجات)</span>
+                        <span class="text-muted small fw-bold text-uppercase">Daily Expenses</span>
                         <span class="badge bg-danger-subtle text-danger"><?= number_format($expenseSummary['expense_count']) ?> Vouchers</span>
                     </div>
                     <div class="fs-4 fw-bold text-danger mt-1"><?= format_currency((float)$expenseSummary['total_expenses']) ?></div>
@@ -682,7 +682,7 @@ require_once INCLUDES_PATH . '/topbar.php';
             <div class="col-md-4 col-sm-6">
                 <div class="card border-0 shadow-sm border-start border-4 border-secondary h-100 p-3 bg-white">
                     <div class="d-flex justify-content-between align-items-center">
-                        <span class="text-muted small fw-bold text-uppercase">Net Profit after Expenses (خالص بچت)</span>
+                        <span class="text-muted small fw-bold text-uppercase">Net Profit after Expenses</span>
                         <span class="badge bg-secondary-subtle text-secondary">Final Net</span>
                     </div>
                     <div class="fs-4 fw-bold <?= $netOperatingProfit >= 0 ? 'text-success' : 'text-danger' ?> mt-1">
@@ -702,7 +702,7 @@ require_once INCLUDES_PATH . '/topbar.php';
         ?>
             <div class="card border-0 shadow-sm mb-4">
                 <div class="card-header bg-white py-2 d-flex justify-content-between align-items-center">
-                    <span class="fw-bold text-navy"><i class="bi bi-buildings-fill text-primary me-2"></i>Company-Wise Sales & Market Udhar (کمپنی وائز سیلز اور ادھار سمری)</span>
+                    <span class="fw-bold text-navy"><i class="bi bi-buildings-fill text-primary me-2"></i>Company-Wise Sales & Market Credit</span>
                     <a href="company_sales.php?period=<?= $period ?>&from_date=<?= $fromDate ?>&to_date=<?= $toDate ?>" class="btn btn-xs btn-outline-primary">
                         <i class="bi bi-box-arrow-up-right me-1"></i> Full Company Exposure Report
                     </a>
@@ -740,7 +740,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                             <small class="text-muted">Proportional cash</small>
                                         </div>
                                         <div class="col-4">
-                                            <div class="text-muted small">Market Udhar (ادھار):</div>
+                                            <div class="text-muted small">Market Credit:</div>
                                             <div class="fw-bold text-danger fs-6"><?= format_currency((float)$cb['udhar_extended']) ?></div>
                                             <small class="text-danger">Unpaid balance</small>
                                         </div>
@@ -760,31 +760,31 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <li class="nav-item">
                         <button class="nav-link fw-semibold py-3 <?= $activeTab === 'overview' ? 'active text-primary' : 'text-muted' ?>" 
                                 id="overview-tab" data-bs-toggle="tab" data-bs-target="#overview-pane" type="button" role="tab">
-                            <i class="bi bi-wallet2 me-1"></i> 1. Cash Roznamcha (کیش بک سمری)
+                            <i class="bi bi-wallet2 me-1"></i> 1. Cash Reconciliation (Daily Summary)
                         </button>
                     </li>
                     <li class="nav-item">
                         <button class="nav-link fw-semibold py-3 <?= $activeTab === 'companies' ? 'active text-primary' : 'text-muted' ?>" 
                                 id="companies-tab" data-bs-toggle="tab" data-bs-target="#companies-pane" type="button" role="tab">
-                            <i class="bi bi-buildings-fill me-1"></i> 2. Company-Wise Sales & Udhar (کمپنی وائز حساب)
+                            <i class="bi bi-buildings-fill me-1"></i> 2. Company-Wise Sales & Credit
                         </button>
                     </li>
                     <li class="nav-item">
                         <button class="nav-link fw-semibold py-3 <?= $activeTab === 'items' ? 'active text-primary' : 'text-muted' ?>" 
                                 id="items-tab" data-bs-toggle="tab" data-bs-target="#items-pane" type="button" role="tab">
-                            <i class="bi bi-boxes me-1"></i> 3. Item-Wise Sales & Profitability (اشیاء اور منافع)
+                            <i class="bi bi-boxes me-1"></i> 3. Product-Wise Sales & Margins
                         </button>
                     </li>
                     <li class="nav-item">
                         <button class="nav-link fw-semibold py-3 <?= $activeTab === 'bills' ? 'active text-primary' : 'text-muted' ?>" 
                                 id="bills-tab" data-bs-toggle="tab" data-bs-target="#bills-pane" type="button" role="tab">
-                            <i class="bi bi-receipt me-1"></i> 4. Customer Billing & Udhaar Register (بل اور ادھار)
+                            <i class="bi bi-receipt me-1"></i> 4. Customer Invoices & Credit Register
                         </button>
                     </li>
                     <li class="nav-item">
                         <button class="nav-link fw-semibold py-3 <?= $activeTab === 'expenses' ? 'active text-primary' : 'text-muted' ?>" 
                                 id="expenses-tab" data-bs-toggle="tab" data-bs-target="#expenses-pane" type="button" role="tab">
-                            <i class="bi bi-cash-stack me-1"></i> 5. Daily Expenses (اخراجات)
+                            <i class="bi bi-cash-stack me-1"></i> 5. Daily Operational Expenses
                         </button>
                     </li>
                 </ul>
@@ -797,14 +797,14 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <div class="tab-pane fade <?= $activeTab === 'overview' ? 'show active' : '' ?>" id="overview-pane" role="tabpanel">
                         <div class="p-4">
                             <div class="d-flex justify-content-between align-items-center mb-3">
-                                <h6 class="fw-bold text-navy mb-0"><i class="bi bi-cash-coin text-success me-2"></i>Day End Cash Reconciliation (یومیہ کیش روزنامچہ)</h6>
+                                <h6 class="fw-bold text-navy mb-0"><i class="bi bi-cash-coin text-success me-2"></i>Day End Cash Reconciliation</h6>
                                 <?php if (is_partner_expense_sharing_enabled()): ?>
                                 <div class="d-flex gap-2 no-print">
                                     <button type="button" class="btn btn-sm btn-danger shadow-xs" data-bs-toggle="modal" data-bs-target="#handoverCashModal">
-                                        <i class="bi bi-box-arrow-up-right me-1"></i> Handover Cash to Partner (مینجنگ پارٹنر کو کیش سپردگی)
+                                        <i class="bi bi-box-arrow-up-right me-1"></i> Handover Cash to Partner
                                     </button>
                                     <button type="button" class="btn btn-sm btn-outline-success shadow-xs" data-bs-toggle="modal" data-bs-target="#receiveCashModal">
-                                        <i class="bi bi-box-arrow-in-left me-1"></i> Receive Cash from Partner (پارٹنر سے کیش واپسی)
+                                        <i class="bi bi-box-arrow-in-left me-1"></i> Receive Cash from Partner
                                     </button>
                                 </div>
                                 <?php endif; ?>
@@ -813,41 +813,41 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <table class="table table-bordered table-striped align-middle mb-0 font-monospace">
                                     <thead class="table-light text-uppercase small">
                                         <tr>
-                                            <th>Description / Transaction Head (تفصیل)</th>
-                                            <th class="text-end" style="width: 200px;">Cash Inflow (آمدن)</th>
-                                            <th class="text-end" style="width: 200px;">Cash Outflow (خرچ / ادائیگی)</th>
-                                            <th class="text-end" style="width: 220px;">Net Position (بیلنس)</th>
+                                            <th>Description / Transaction Head</th>
+                                            <th class="text-end" style="width: 200px;">Cash Inflow</th>
+                                            <th class="text-end" style="width: 200px;">Cash Outflow</th>
+                                            <th class="text-end" style="width: 220px;">Net Position</th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         <tr>
-                                            <td><i class="bi bi-receipt text-primary me-2"></i> Spot Cash Sales (آج کی نقد بلنگ)</td>
+                                            <td><i class="bi bi-receipt text-primary me-2"></i> Spot Cash Sales</td>
                                             <td class="text-end text-success fw-bold"><?= format_currency((float)$salesSummary['spot_cash_paid']) ?></td>
                                             <td class="text-end text-muted">-</td>
                                             <td class="text-end">-</td>
                                         </tr>
                                         <tr>
-                                            <td><i class="bi bi-person-check text-info me-2"></i> Market Customer Cash Recoveries (مارکیٹ کیش وصولیاں)</td>
+                                            <td><i class="bi bi-person-check text-info me-2"></i> Market Customer Cash Recoveries</td>
                                             <td class="text-end text-success fw-bold"><?= format_currency((float)$recoverySummary['cash_recovered']) ?></td>
                                             <td class="text-end text-muted">-</td>
                                             <td class="text-end">-</td>
                                         </tr>
                                         <?php if (is_partner_expense_sharing_enabled() && (float)$partnerCashSummary['total_returned'] > 0): ?>
                                         <tr>
-                                            <td><i class="bi bi-arrow-down-left-circle-fill text-success me-2"></i> Cash Received Back from Partner (پارٹنر سے کیش واپسی / وصولی)</td>
+                                            <td><i class="bi bi-arrow-down-left-circle-fill text-success me-2"></i> Cash Received Back from Partner</td>
                                             <td class="text-end text-success fw-bold"><?= format_currency((float)$partnerCashSummary['total_returned']) ?></td>
                                             <td class="text-end text-muted">-</td>
                                             <td class="text-end">-</td>
                                         </tr>
                                         <?php endif; ?>
                                         <tr>
-                                            <td><i class="bi bi-wallet2 text-danger me-2"></i> Daily Operational Expenses Paid in Cash (روزمرہ کیش اخراجات)</td>
+                                            <td><i class="bi bi-wallet2 text-danger me-2"></i> Daily Operational Expenses Paid in Cash</td>
                                             <td class="text-end text-muted">-</td>
                                             <td class="text-end text-danger fw-bold"><?= format_currency((float)$expenseSummary['cash_expenses']) ?></td>
                                             <td class="text-end">-</td>
                                         </tr>
                                         <tr>
-                                            <td><i class="bi bi-building text-warning me-2"></i> Cash Paid to Suppliers / Vendors (فیکٹری کیش ادائیگی)</td>
+                                            <td><i class="bi bi-building text-warning me-2"></i> Cash Paid to Suppliers / Vendors</td>
                                             <td class="text-end text-muted">-</td>
                                             <td class="text-end text-danger fw-bold"><?= format_currency((float)$supplierPaymentSummary['cash_supplier_paid']) ?></td>
                                             <td class="text-end">-</td>
@@ -856,7 +856,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         <tr>
                                             <td>
                                                 <i class="bi bi-person-fill-up text-danger me-2"></i> 
-                                                Sales Cash Handed Over to Managing Partner (مینجنگ پارٹنر کو کیش سپردگی)
+                                                Sales Cash Handed Over to Managing Partner
                                                 <?php if ($managingPartner): ?>
                                                     <span class="badge bg-danger-subtle text-danger border ms-1 font-sans-serif"><?= htmlspecialchars($managingPartner['partner_name']) ?></span>
                                                 <?php endif; ?>
@@ -872,7 +872,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         $netCashDrawerMovement = $totalDayInflow - $totalDayOutflow;
                                         ?>
                                         <tr class="table-warning fw-bold fs-6">
-                                            <td class="text-uppercase"><i class="bi bi-safe2 text-dark me-2"></i> Net Office Cash Drawer Balance (دراز میں باقی کیش)</td>
+                                            <td class="text-uppercase"><i class="bi bi-safe2 text-dark me-2"></i> Net Office Cash Drawer Balance</td>
                                             <td class="text-end text-success"><?= format_currency($totalDayInflow) ?></td>
                                             <td class="text-end text-danger"><?= format_currency($totalDayOutflow) ?></td>
                                             <td class="text-end text-navy fw-bold"><?= format_currency($netCashDrawerMovement) ?></td>
@@ -915,17 +915,17 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                         Current Khata Balance: 
                                                         <strong class="<?= $mpBal < 0 ? 'text-danger' : ($mpBal > 0 ? 'text-success' : 'text-muted') ?>">
                                                             <?= format_currency(abs($mpBal)) ?> 
-                                                            <?= $mpBal < 0 ? '(Receivable / بقایا)' : ($mpBal > 0 ? '(Payable / واجب الادا)' : '(Nil)') ?>
+                                                            <?= $mpBal < 0 ? '(Receivable)' : ($mpBal > 0 ? '(Payable)' : '(Settled)') ?>
                                                         </strong>
                                                     </span>
                                                 </div>
                                             </div>
                                             <div class="col-md-5 text-md-end mt-3 mt-md-0 d-flex flex-wrap justify-content-md-end gap-2 no-print">
                                                 <button type="button" class="btn btn-danger btn-sm shadow-xs" data-bs-toggle="modal" data-bs-target="#handoverCashModal">
-                                                    <i class="bi bi-box-arrow-up-right me-1"></i> Handover Cash (کیش سپردگی)
+                                                    <i class="bi bi-box-arrow-up-right me-1"></i> Handover Cash
                                                 </button>
                                                 <button type="button" class="btn btn-success btn-sm shadow-xs" data-bs-toggle="modal" data-bs-target="#receiveCashModal">
-                                                    <i class="bi bi-box-arrow-in-left me-1"></i> Receive Cash (کیش واپسی)
+                                                    <i class="bi bi-box-arrow-in-left me-1"></i> Receive Cash
                                                 </button>
                                                 <a href="<?= APP_URL ?>/modules/partners/ledger.php?partner_id=<?= $managingPartner['id'] ?>" class="btn btn-outline-secondary btn-sm shadow-xs" title="View Full Khata Ledger">
                                                     <i class="bi bi-journal-text me-1"></i> Khata Ledger
@@ -938,7 +938,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     <?php if (!empty($partnerHandoversToday)): ?>
                                     <div class="border-top bg-white p-3">
                                         <div class="d-flex justify-content-between align-items-center mb-2">
-                                            <span class="small fw-bold text-navy"><i class="bi bi-clock-history me-1 text-danger"></i>Recorded Partner Cash Movements for Period (درج شدہ سپردگی و واپسی):</span>
+                                            <span class="small fw-bold text-navy"><i class="bi bi-clock-history me-1 text-danger"></i>Recorded Partner Cash Movements for Period:</span>
                                             <span class="badge bg-secondary-subtle text-secondary font-monospace"><?= count($partnerHandoversToday) ?> records</span>
                                         </div>
                                         <div class="table-responsive">
@@ -948,7 +948,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                         <th style="width: 110px;">Date</th>
                                                         <th>Txn #</th>
                                                         <th>Partner</th>
-                                                        <th>Type (قسم)</th>
+                                                        <th>Type</th>
                                                         <th>Description / Remarks</th>
                                                         <th class="text-end">Amount (PKR)</th>
                                                         <th class="text-center">Recorded By</th>
@@ -969,9 +969,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                         </td>
                                                         <td>
                                                             <?php if ($isHandover): ?>
-                                                                <span class="badge bg-danger text-white">Sales Cash Handover (سپردگی)</span>
+                                                                <span class="badge bg-danger text-white">Sales Cash Handover</span>
                                                             <?php else: ?>
-                                                                <span class="badge bg-success text-white">Cash Returned (واپسی)</span>
+                                                                <span class="badge bg-success text-white">Cash Returned</span>
                                                             <?php endif; ?>
                                                         </td>
                                                         <td class="text-muted"><?= htmlspecialchars($pht['description']) ?></td>
@@ -993,7 +993,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <!-- Live Liquid Accounts Balance Position -->
                             <div class="mt-4 pt-3 border-top">
                                 <div class="d-flex justify-content-between align-items-center mb-2">
-                                    <h6 class="fw-bold text-navy mb-0"><i class="bi bi-wallet2 me-2"></i>Current Liquid Position (موجودہ کیش، بینک اور والٹس پوزیشن)</h6>
+                                    <h6 class="fw-bold text-navy mb-0"><i class="bi bi-wallet2 me-2"></i>Current Liquid Position (Cash & Bank Balances)</h6>
                                     <a href="<?= APP_URL ?>/modules/accounts/manage_accounts.php" class="small text-decoration-none fw-semibold no-print">
                                         Manage Accounts <i class="bi bi-arrow-right"></i>
                                     </a>
@@ -1020,7 +1020,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <!-- TAB 2: COMPANY-WISE SALES & MARKET UDHAR BREAKDOWN -->
                     <div class="tab-pane fade <?= $activeTab === 'companies' ? 'show active' : '' ?>" id="companies-pane" role="tabpanel">
                         <div class="p-3 bg-light border-bottom d-flex justify-content-between align-items-center">
-                            <span class="small text-muted">Multi-Brand Separation: Company sales revenue, cash recoveries, and market credit (ادھار) balance</span>
+                            <span class="small text-muted">Multi-Brand Separation: Company sales revenue, cash recoveries, and market credit balance</span>
                             <a href="company_sales.php?period=<?= $period ?>&from_date=<?= $fromDate ?>&to_date=<?= $toDate ?>" class="btn btn-xs btn-primary shadow-xs">
                                 <i class="bi bi-box-arrow-up-right me-1"></i> Open In-Depth Company Exposure Report
                             </a>
@@ -1034,8 +1034,8 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         <th class="text-center">Bills Count</th>
                                         <th class="text-end">Gross Sales</th>
                                         <th class="text-end">Discounts</th>
-                                        <th class="text-end">Cash Inflow (نقد وصولی)</th>
-                                        <th class="text-end">Market Udhar (مارکیٹ ادھار)</th>
+                                        <th class="text-end">Cash Inflow</th>
+                                        <th class="text-end">Market Credit</th>
                                         <th class="text-end">Share %</th>
                                         <th class="text-center no-print">Action</th>
                                     </tr>
@@ -1206,7 +1206,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         <th>Booker</th>
                                         <th class="text-end">Net Bill</th>
                                         <th class="text-end">Cash Paid</th>
-                                        <th class="text-end">Credit (ادھار)</th>
+                                        <th class="text-end">Credit</th>
                                         <th class="text-center">Status</th>
                                         <th class="text-end no-print">Actions</th>
                                     </tr>
@@ -1358,7 +1358,7 @@ require_once INCLUDES_PATH . '/topbar.php';
 
                 <div class="modal-header bg-danger text-white py-3">
                     <h6 class="modal-title fw-bold" id="handoverCashModalLabel">
-                        <i class="bi bi-box-arrow-up-right me-2"></i>Handover Sales Cash to Managing Partner (مینجنگ پارٹنر کو کیش سپردگی)
+                        <i class="bi bi-box-arrow-up-right me-2"></i>Handover Sales Cash to Managing Partner
                     </h6>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
@@ -1369,7 +1369,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label small fw-bold text-navy">Managing Partner (پارٹنر) <span class="text-danger">*</span></label>
+                        <label class="form-label small fw-bold text-navy">Managing Partner <span class="text-danger">*</span></label>
                         <select name="partner_id" class="form-select" required>
                             <?php foreach ($allPartners as $p): ?>
                                 <option value="<?= $p['id'] ?>" <?= ($managingPartner && (int)$managingPartner['id'] === (int)$p['id']) ? 'selected' : '' ?>>
@@ -1381,17 +1381,17 @@ require_once INCLUDES_PATH . '/topbar.php';
 
                     <div class="row g-2 mb-3">
                         <div class="col-6">
-                            <label class="form-label small fw-bold text-navy">Handover Date (تاریخ) <span class="text-danger">*</span></label>
+                            <label class="form-label small fw-bold text-navy">Handover Date <span class="text-danger">*</span></label>
                             <input type="date" name="transaction_date" class="form-control" value="<?= htmlspecialchars($toDate) ?>" required>
                         </div>
                         <div class="col-6">
-                            <label class="form-label small fw-bold text-navy">Amount (رقم - PKR) <span class="text-danger">*</span></label>
+                            <label class="form-label small fw-bold text-navy">Amount (PKR) <span class="text-danger">*</span></label>
                             <input type="number" name="amount" step="0.01" min="1" class="form-control form-control-lg fw-bold text-danger" placeholder="0.00" required autofocus>
                         </div>
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label small fw-bold text-navy">Paid From Drawer / Account (کھاتہ) <span class="text-danger">*</span></label>
+                        <label class="form-label small fw-bold text-navy">Paid From Drawer / Account <span class="text-danger">*</span></label>
                         <select name="paid_from_account_id" class="form-select" required>
                             <?php foreach ($closingLiquidAccounts as $cla): ?>
                                 <option value="<?= $cla['id'] ?>" <?= ($cla['account_code'] === '1001' || $cla['account_code'] === '1010' || $cla['sub_type'] === 'cash') ? 'selected' : '' ?>>
@@ -1402,14 +1402,14 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label small fw-bold text-navy">Remarks / Notes (تفصیل / وجہ)</label>
+                        <label class="form-label small fw-bold text-navy">Remarks / Notes</label>
                         <textarea name="description" class="form-control" rows="2" placeholder="e.g. Daily sales cash collection handover to managing partner at closing..."></textarea>
                     </div>
                 </div>
                 <div class="modal-footer bg-light py-2">
                     <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
                     <button type="submit" class="btn btn-danger btn-sm fw-bold">
-                        <i class="bi bi-check-circle me-1"></i> Save Cash Handover (سپردگی درج کریں)
+                        <i class="bi bi-check-circle me-1"></i> Save Cash Handover
                     </button>
                 </div>
             </form>
@@ -1429,7 +1429,7 @@ require_once INCLUDES_PATH . '/topbar.php';
 
                 <div class="modal-header bg-success text-white py-3">
                     <h6 class="modal-title fw-bold" id="receiveCashModalLabel">
-                        <i class="bi bi-box-arrow-in-left me-2"></i>Receive Cash from Partner (پارٹنر سے کیش واپسی / وصولی)
+                        <i class="bi bi-box-arrow-in-left me-2"></i>Receive Cash from Partner
                     </h6>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
@@ -1440,7 +1440,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label small fw-bold text-navy">Partner Returning Cash (پارٹنر) <span class="text-danger">*</span></label>
+                        <label class="form-label small fw-bold text-navy">Partner Returning Cash <span class="text-danger">*</span></label>
                         <select name="partner_id" class="form-select" required>
                             <?php foreach ($allPartners as $p): ?>
                                 <option value="<?= $p['id'] ?>" <?= ($managingPartner && (int)$managingPartner['id'] === (int)$p['id']) ? 'selected' : '' ?>>
@@ -1452,18 +1452,18 @@ require_once INCLUDES_PATH . '/topbar.php';
 
                     <div class="row g-2 mb-3">
                         <div class="col-6">
-                            <label class="form-label small fw-bold text-navy">Date (تاریخ) <span class="text-danger">*</span></label>
+                            <label class="form-label small fw-bold text-navy">Date <span class="text-danger">*</span></label>
                             <input type="date" name="transaction_date" class="form-control" value="<?= htmlspecialchars($toDate) ?>" required>
                         </div>
                         <div class="col-6">
-                            <label class="form-label small fw-bold text-navy">Amount (رقم - PKR) <span class="text-danger">*</span></label>
+                            <label class="form-label small fw-bold text-navy">Amount (PKR) <span class="text-danger">*</span></label>
                             <input type="number" name="amount" step="0.01" min="1" class="form-control form-control-lg fw-bold text-success" placeholder="0.00" required>
                         </div>
                     </div>
 
                     <div class="row g-2 mb-3">
                         <div class="col-7">
-                            <label class="form-label small fw-bold text-navy">Deposit To Account (کھاتہ) <span class="text-danger">*</span></label>
+                            <label class="form-label small fw-bold text-navy">Deposit To Account <span class="text-danger">*</span></label>
                             <select name="deposit_to_account_id" class="form-select" required>
                                 <?php foreach ($closingLiquidAccounts as $cla): ?>
                                     <option value="<?= $cla['id'] ?>" <?= ($cla['account_code'] === '1001' || $cla['account_code'] === '1010' || $cla['sub_type'] === 'cash') ? 'selected' : '' ?>>
@@ -1475,7 +1475,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <div class="col-5">
                             <label class="form-label small fw-bold text-navy">Payment Mode</label>
                             <select name="payment_mode" class="form-select">
-                                <option value="cash" selected>Cash (نقد)</option>
+                                <option value="cash" selected>Cash</option>
                                 <option value="bank_transfer">Bank Transfer</option>
                                 <option value="cheque">Cheque</option>
                             </select>
@@ -1483,14 +1483,14 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label small fw-bold text-navy">Remarks / Notes (تفصیل / وجہ)</label>
+                        <label class="form-label small fw-bold text-navy">Remarks / Notes</label>
                         <textarea name="description" class="form-control" rows="2" placeholder="e.g. Cash returned by partner for expenses or reimbursement..."></textarea>
                     </div>
                 </div>
                 <div class="modal-footer bg-light py-2">
                     <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
                     <button type="submit" class="btn btn-success btn-sm fw-bold">
-                        <i class="bi bi-check-circle me-1"></i> Save Cash Received (وصولی درج کریں)
+                        <i class="bi bi-check-circle me-1"></i> Save Cash Received
                     </button>
                 </div>
             </form>

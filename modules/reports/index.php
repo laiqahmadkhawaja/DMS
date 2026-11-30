@@ -120,7 +120,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <span class="badge bg-warning text-dark fw-bold text-uppercase px-2 py-1">Master Closing Sheet</span>
                             <span class="text-light small"><i class="bi bi-clock me-1"></i> End of Day Settlement</span>
                         </div>
-                        <h4 class="fw-bold mb-2 text-white">Daily Business Closing Sheet & Roznamcha (یومیہ کلوزنگ شیٹ)</h4>
+                        <h4 class="fw-bold mb-2 text-white">Daily Business Closing Sheet & Reconciliation</h4>
                         <p class="text-light mb-0 small opacity-75">
                             Unified executive audit: Today's sales revenue, gross profit & margins, cash recoveries, customer udhaar extended, sales returns, and cash in hand closing balance.
                         </p>
@@ -173,7 +173,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <div>
                                     <div class="fw-bold text-navy mb-1">
                                         <i class="bi bi-building-check text-primary me-2"></i>Company-Wise Sales & Market Receivables Exposure
-                                        <span class="badge bg-warning text-dark ms-2">پھنسا ہوا ادھار</span>
+                                        <span class="badge bg-warning text-dark ms-2">Market Aging</span>
                                     </div>
                                     <div class="text-muted small">Volume & revenue per company, gross profit earned, and market credit (udhaar) tied to each company's items.</div>
                                 </div>
@@ -184,7 +184,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <div>
                                     <div class="fw-bold text-navy mb-1">
                                         <i class="bi bi-trophy-fill text-warning me-2"></i>Product Profitability & Top 5 / Top 10 Ranking
-                                        <span class="badge bg-success ms-2">ٹاپ منافع بخش اشیاء</span>
+                                        <span class="badge bg-success ms-2">High Margin Items</span>
                                     </div>
                                     <div class="text-muted small">Most profitable products, gross margins %, ranking presets (Top 5, 10, 20) and volume bestsellers.</div>
                                 </div>

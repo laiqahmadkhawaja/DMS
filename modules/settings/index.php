@@ -128,7 +128,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <div class="mb-3">
                                 <label class="form-label fw-semibold">Distributor Business Name</label>
                                 <input type="text" name="settings[distributor_name]" class="form-control" 
-                                       value="<?= htmlspecialchars(get_setting('distributor_name', 'Muzzam Enterprises')) ?>" required>
+                                       value="<?= htmlspecialchars(get_setting('distributor_name', 'Distribution Enterprise')) ?>" required>
                             </div>
 
                             <div class="row g-2 mb-3">
@@ -193,8 +193,8 @@ require_once INCLUDES_PATH . '/topbar.php';
                             </div>
 
                             <div class="mb-0">
-                                <label class="form-label fw-semibold">Bill Terms & Customer Instructions (بل پر پرنٹ ہونے والی ہدایات / شرائط)</label>
-                                <textarea name="settings[bill_instructions]" class="form-control" rows="2" placeholder="e.g. مال چیک کر کے وصول کریں، بعد میں واپسی یا کلیم قابل قبول نہیں ہوگا۔"><?= htmlspecialchars(get_setting('bill_instructions', 'نوٹ: برائے مہربانی مال گن کر اور چیک کر کے وصول کریں۔ بعد میں کسی کمی بیشی کی شکایت قابل قبول نہیں ہوگی۔')) ?></textarea>
+                                <label class="form-label fw-semibold">Bill Terms & Customer Instructions</label>
+                                <textarea name="settings[bill_instructions]" class="form-control" rows="2" placeholder="e.g. Please verify goods upon receipt. Claims or returns will not be entertained afterwards."><?= htmlspecialchars(get_setting('bill_instructions', 'Please verify goods upon receipt. Claims or returns will not be entertained afterwards.')) ?></textarea>
                                 <small class="text-muted d-block mt-1">These notes/terms will be neatly printed at the bottom of customer sales bills and invoices. Leave blank if not needed.</small>
                             </div>
                         </div>
@@ -259,7 +259,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <div class="card border-0 shadow-sm mb-4">
                         <div class="card-header bg-white py-3 border-bottom d-flex align-items-center">
                             <i class="bi bi-pie-chart-fill text-primary me-2 fs-5"></i>
-                            <h6 class="mb-0 fw-bold text-navy">Business Model & Expense Policy (کاروباری ماڈل و اخراجات)</h6>
+                            <h6 class="mb-0 fw-bold text-navy">Business Model & Expense Policy</h6>
                         </div>
                         <div class="card-body">
                             <p class="text-muted small mb-3">
@@ -274,7 +274,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <div class="form-check p-3 border rounded mb-3 <?= $currentExpenseMode === 'standard' ? 'border-primary bg-primary bg-opacity-10' : 'bg-light' ?>">
                                     <input class="form-check-input" type="radio" name="settings[expense_management_mode]" id="modeStandard" value="standard" <?= $currentExpenseMode === 'standard' ? 'checked' : '' ?>>
                                     <label class="form-check-label fw-bold text-dark d-block" for="modeStandard">
-                                        🏢 Standard Business Mode (سادہ کاروباری طریقہ کار - سنگل اونر / کمپنی اکاؤنٹ)
+                                        🏢 Standard Business Mode (Single Owner / Company Account)
                                     </label>
                                     <small class="text-muted d-block mt-1">
                                         For single-proprietorship or standard corporate businesses. Operating expenses are paid directly from Company Cash/Bank with simple, fast entry. Partner Khata splits, 50/50 options, and partner ledgers are hidden.
@@ -284,7 +284,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <div class="form-check p-3 border rounded mb-0 <?= $currentExpenseMode === 'partnership' ? 'border-primary bg-primary bg-opacity-10' : 'bg-light' ?>">
                                     <input class="form-check-input" type="radio" name="settings[expense_management_mode]" id="modePartnership" value="partnership" <?= $currentExpenseMode === 'partnership' ? 'checked' : '' ?>>
                                     <label class="form-check-label fw-bold text-dark d-block" for="modePartnership">
-                                        👥 Multi-Partner Sharing Mode (پارٹنرشپ ماڈل - مشترکہ اخراجات و پارٹنرز کھاتہ)
+                                        👥 Multi-Partner Sharing Mode (Partnership Model & Capital Accounts)
                                     </label>
                                     <small class="text-muted d-block mt-1">
                                         For partnership distribution businesses. Enables shared expense division (50/50, custom, etc.), personal pocket funding, partner cash drawings, and automated partner ledger accounts.
@@ -420,12 +420,12 @@ require_once INCLUDES_PATH . '/topbar.php';
 
                             <div class="row g-2 mb-2">
                                 <div class="col-md-6">
-                                    <label class="form-label small fw-semibold">Load Form Prefix (لوڈ فارم)</label>
+                                    <label class="form-label small fw-semibold">Load Sheet Prefix</label>
                                     <input type="text" name="settings[load_prefix]" class="form-control form-control-sm" 
                                            value="<?= htmlspecialchars(get_setting('load_prefix', 'LOAD')) ?>" required>
                                 </div>
                                 <div class="col-md-6">
-                                    <label class="form-label small fw-semibold">Credit Sheet Prefix (کریڈٹ شیٹ)</label>
+                                    <label class="form-label small fw-semibold">Credit Sheet Prefix</label>
                                     <input type="text" name="settings[run_prefix]" class="form-control form-control-sm" 
                                            value="<?= htmlspecialchars(get_setting('run_prefix', 'RUN')) ?>" required>
                                 </div>

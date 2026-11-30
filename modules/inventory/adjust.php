@@ -2,7 +2,7 @@
 /**
  * DMS - Distribution Management System
  * Inventory - High-Speed POS-Style Physical Stock Audit & Opening Stock Adjustment
- * (فزیکل سٹاک آڈٹ اور اوپننگ سٹاک اندراج)
+ * Physical Stock Audit & Opening Stock Initialization
  */
 
 define('DMS_RUNNING', true);
@@ -304,7 +304,7 @@ require_once INCLUDES_PATH . '/topbar.php';
         <div class="d-flex align-items-center justify-content-between mb-3 pb-2 border-bottom">
             <div>
                 <h4 class="mb-0 fw-bold text-navy">
-                    <i class="bi bi-box-seam-fill text-warning me-2"></i>Physical Stock Audit & Opening Stock (سٹاک اندراج و آڈٹ)
+                    <i class="bi bi-box-seam-fill text-warning me-2"></i>Physical Stock Audit & Opening Stock Initialization
                 </h4>
                 <small class="text-muted">High-speed card selection: initialize opening stock, physical count variance, or damage write-offs with live cost rates and valuation</small>
             </div>
@@ -337,24 +337,24 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <div class="row g-2 align-items-center">
                         <div class="col-md-3">
                             <label class="form-label small fw-bold mb-1">
-                                <i class="bi bi-lightning-charge text-warning me-1"></i>Adjustment Purpose (مقصد / نوعیت) <span class="text-danger">*</span>
+                                <i class="bi bi-lightning-charge text-warning me-1"></i>Adjustment Purpose <span class="text-danger">*</span>
                             </label>
                             <select name="audit_preset" id="auditPresetSelect" class="form-select form-select-sm fw-bold border-primary" onchange="onPresetChange()">
-                                <option value="opening_stock" selected>📦 Opening Stock (اوپننگ سٹاک کا اندراج - نیا آغاز)</option>
-                                <option value="physical_audit">🔍 Physical Audit Variance (فزیکل آڈٹ سرپلس / شارٹیج)</option>
-                                <option value="breakage_damage">⚠️ Breakage & Damage Write-Off (ٹوٹ پھوٹ اور ڈیمیج)</option>
-                                <option value="expired_goods">⏳ Expired Stock Write-Off (ایکسپائر شدہ مال کا اخراج)</option>
-                                <option value="other">📝 Custom / Other (دیگر ایڈجسٹمنٹ)</option>
+                                <option value="opening_stock" selected>📦 Opening Stock Initialization</option>
+                                <option value="physical_audit">🔍 Physical Audit Variance (Surplus / Shortage)</option>
+                                <option value="breakage_damage">⚠️ Breakage & Damage Write-Off</option>
+                                <option value="expired_goods">⏳ Expired Stock Write-Off</option>
+                                <option value="other">📝 Custom / Other Adjustment</option>
                             </select>
                         </div>
 
                         <div class="col-md-2">
-                            <label class="form-label small fw-bold mb-1">Adjustment Date (تاریخ)</label>
+                            <label class="form-label small fw-bold mb-1">Adjustment Date</label>
                             <input type="date" name="adjustment_date" class="form-control form-control-sm" value="<?= date('Y-m-d') ?>" required>
                         </div>
 
                         <div class="col-md-2">
-                            <label class="form-label small fw-bold mb-1">Target Warehouse (گودام)</label>
+                            <label class="form-label small fw-bold mb-1">Target Warehouse</label>
                             <select name="warehouse_id" class="form-select form-select-sm" required>
                                 <?php foreach ($warehouses as $wh): ?>
                                     <option value="<?= $wh['id'] ?>"><?= htmlspecialchars($wh['warehouse_name']) ?></option>
@@ -363,7 +363,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         </div>
 
                         <div class="col-md-4">
-                            <label class="form-label small fw-bold mb-1">Reason / Description (تفصیل / وجہ) <span class="text-danger">*</span></label>
+                            <label class="form-label small fw-bold mb-1">Reason / Description <span class="text-danger">*</span></label>
                             <input type="text" name="reason" id="auditReasonInput" class="form-control form-control-sm" 
                                    value="Opening Stock Initialization" placeholder="e.g. Initial inventory count on software handover" required>
                         </div>
@@ -378,7 +378,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <div>
                             <i class="bi bi-info-circle-fill me-1 text-primary"></i>
                             <span id="presetBannerText">
-                                <strong>اوپننگ سٹاک موڈ:</strong> آئٹمز پر کلک کر کے مقدار درج کریں۔ خریداری ریٹ خودبخود آ جائے گا اور کل مالیت کا حساب بن جائے گا تاکہ ڈبل چیک کر کے انیشیلائز کیا جا سکے۔
+                                <strong>Opening Stock Mode:</strong> Select products and enter quantities. Cost rates and valuations will calculate automatically.
                             </span>
                         </div>
                         <span class="badge bg-success-subtle text-success border border-success-subtle fw-bold">Default: Add (Surplus / Inward)</span>
@@ -557,11 +557,11 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
                                 <div class="small text-muted">
                                     <i class="bi bi-check-all text-success me-1"></i>
-                                    <span>برائے مہربانی کل مالیت (Valuation) اور مقدار ڈبل چیک کر کے بٹن دبائیں تاکہ انیشیالائزیشن مکمل ہو۔</span>
+                                    <span>Please review total valuation and quantities before applying adjustments.</span>
                                 </div>
                                 <div>
                                     <button type="submit" class="btn btn-warning text-dark px-4 fw-bold shadow-sm" id="btnSubmitAdjustment">
-                                        <i class="bi bi-check2-circle me-1"></i> Apply Physical Adjustment (سٹاک محفوظ کریں)
+                                        <i class="bi bi-check2-circle me-1"></i> Apply Physical Adjustment
                                     </button>
                                 </div>
                             </div>
@@ -586,19 +586,19 @@ require_once INCLUDES_PATH . '/topbar.php';
             <div class="modal-body p-3">
                 <table class="table table-sm table-borderless mb-0" style="font-size: 13px;">
                     <tr>
-                        <td class="text-muted">Purchase Rate (خرید):</td>
+                        <td class="text-muted">Purchase Rate:</td>
                         <td class="text-end fw-bold text-danger" id="priceModalCost">-</td>
                     </tr>
                     <tr>
-                        <td class="text-muted">Wholesale Rate (ہول سیل):</td>
+                        <td class="text-muted">Wholesale Rate:</td>
                         <td class="text-end fw-bold text-primary" id="priceModalWholesale">-</td>
                     </tr>
                     <tr>
-                        <td class="text-muted">Carton Rate (سیلز):</td>
+                        <td class="text-muted">Carton Rate:</td>
                         <td class="text-end fw-bold text-navy" id="priceModalCarton">-</td>
                     </tr>
                     <tr>
-                        <td class="text-muted">Piece Rate (پرچون):</td>
+                        <td class="text-muted">Piece Rate:</td>
                         <td class="text-end fw-bold text-dark" id="priceModalPiece">-</td>
                     </tr>
                     <tr class="border-top">
@@ -639,27 +639,27 @@ document.addEventListener('DOMContentLoaded', function () {
 
         if (val === 'opening_stock') {
             reasonInput.value = 'Opening Stock Initialization';
-            presetBannerText.innerHTML = '<strong>اوپننگ سٹاک موڈ:</strong> آئٹمز پر کلک کر کے مقدار درج کریں۔ خریداری ریٹ خودبخود آ جائے گا اور کل مالیت کا حساب بن جائے گا تاکہ ڈبل چیک کر کے انیشیلائز کیا جا سکے۔';
+            presetBannerText.innerHTML = '<strong>Opening Stock Mode:</strong> Select products and enter quantities. Cost rates and valuations will calculate automatically.';
             addRadio.checked = true;
             window.defaultAction = 'add';
         } else if (val === 'physical_audit') {
             reasonInput.value = 'Periodic Physical Stock Audit Variance';
-            presetBannerText.innerHTML = '<strong>فزیکل آڈٹ موڈ:</strong> گودام کی فزیکل گنتی میں پائے جانے والے سرپلس (+) یا شارٹیج (-) کا اندراج کریں تاکہ سسٹم سٹاک اصل فزیکل سٹاک کے مطابق ہو جائے۔';
+            presetBannerText.innerHTML = '<strong>Physical Audit Mode:</strong> Record physical count variance (surplus or shortage) to reconcile system inventory with warehouse stock.';
             addRadio.checked = true;
             window.defaultAction = 'add';
         } else if (val === 'breakage_damage') {
             reasonInput.value = 'Warehouse Breakage & Transit Damage Write-off';
-            presetBannerText.innerHTML = '<strong>ٹوٹ پھوٹ نقصان موڈ:</strong> گودام یا دوران نقل و حمل ضائع شدہ مال کی کٹوتی (-) درج کریں۔ تمام آئٹمز بذریعہ Subtract منفی ہوں گے۔';
+            presetBannerText.innerHTML = '<strong>Breakage & Damage Mode:</strong> Write off broken, damaged, or spilled inventory from the warehouse.';
             subRadio.checked = true;
             window.defaultAction = 'subtract';
         } else if (val === 'expired_goods') {
             reasonInput.value = 'Expired & Spoiled Stock Write-off';
-            presetBannerText.innerHTML = '<strong>ایکسپائرڈ مال کا اخراج:</strong> ایکسپائر شدہ مال کو سسٹم سے رائٹ آف (-) کریں۔ تمام آئٹمز بذریعہ Subtract منفی ہوں گے۔';
+            presetBannerText.innerHTML = '<strong>Expired Stock Mode:</strong> Write off expired or unsaleable stock from warehouse inventory.';
             subRadio.checked = true;
             window.defaultAction = 'subtract';
         } else {
             reasonInput.value = 'Manual Stock Adjustment';
-            presetBannerText.innerHTML = '<strong>کسٹم ایڈجسٹمنٹ موڈ:</strong> ضرورت کے مطابق مقدار، لاگت اور نوعیت درج کر کے سٹاک ایڈجسٹ کریں۔';
+            presetBannerText.innerHTML = '<strong>Custom Adjustment Mode:</strong> Manually adjust quantities, costs, and reason heads as required.';
         }
     };
 
@@ -907,9 +907,9 @@ document.addEventListener('DOMContentLoaded', function () {
             </td>
             <td>
                 <select name="items[${pid}][condition_type]" class="form-select form-select-sm" onchange="onRowConditionChange(${pid}, this)">
-                    <option value="saleable" ${item.condition_type === 'saleable' ? 'selected' : ''}>Saleable (صحیح)</option>
-                    <option value="damaged" ${item.condition_type === 'damaged' ? 'selected' : ''}>Damaged (ڈیمیج)</option>
-                    <option value="expired" ${item.condition_type === 'expired' ? 'selected' : ''}>Expired (ایکسپائر)</option>
+                    <option value="saleable" ${item.condition_type === 'saleable' ? 'selected' : ''}>Saleable</option>
+                    <option value="damaged" ${item.condition_type === 'damaged' ? 'selected' : ''}>Damaged</option>
+                    <option value="expired" ${item.condition_type === 'expired' ? 'selected' : ''}>Expired</option>
                 </select>
             </td>
             <td>

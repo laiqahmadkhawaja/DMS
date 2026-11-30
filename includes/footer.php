@@ -192,17 +192,17 @@ if (!defined('DMS_RUNNING')) {
                     </div>
 
                     <!-- 7. Partners Khata & Shared Expenses -->
-                    <div class="card border-0 shadow-sm mb-2 f1-guide-item" data-keywords="partner khata expense خرچہ پارٹنر معظم حامد لائق مشترکہ خرچہ ڈیزل کرایہ ڈرائنگ">
+                    <div class="card border-0 shadow-sm mb-2 f1-guide-item" data-keywords="partner khata expense partner equity shared expenses capital ledger">
                         <div class="card-header bg-white py-2 d-flex justify-content-between align-items-center">
-                            <span class="fw-bold text-navy small"><i class="bi bi-people-fill text-warning me-2"></i> 7. پارٹنرز کھاتہ اور مشترکہ اخراجات (Partners & Expenses)</span>
-                            <a href="<?= APP_URL ?>/modules/partners/index.php" class="btn btn-xs btn-outline-warning text-dark py-0 px-2" style="font-size:0.75rem;">کھولیں</a>
+                            <span class="fw-bold text-navy small"><i class="bi bi-people-fill text-warning me-2"></i> 7. Partners Accounts & Shared Expenses</span>
+                            <a href="<?= APP_URL ?>/modules/partners/index.php" class="btn btn-xs btn-outline-warning text-dark py-0 px-2" style="font-size:0.75rem;">Open</a>
                         </div>
-                        <div class="card-body p-2 small text-secondary" dir="rtl">
-                            <p class="mb-1"><strong>کہاں جانا ہے:</strong> بائیں مینو میں <code>Accounts & Finance &rarr; Partners & Khatas</code>۔</p>
-                            <ul class="mb-1 pe-3" style="line-height:1.5;">
-                                <li><strong>مشترکہ خرچے:</strong> جب بھی کوئی خرچہ (کرایہ، بل، پیٹرول، چائے) درج کریں، وہ تینوں پارٹنرز (معظم، حامد، لائق) میں خودکار 33.33% تقسیم ہو جاتا ہے۔</li>
-                                <li><strong>ذاتی کیش ایڈوانس:</strong> اگر کسی پارٹنر نے ذاتی خرچ کے لیے پیسے نکالے ہوں تو وہ اس کے ذاتی کھاتے میں درج ہوتے ہیں۔</li>
-                                <li><strong>ایجنسی وائز منافع:</strong> یوجب (Ujab) اور ایس ایم ایس (SMS) کا ایجنسی وائز پرافٹ اور اخراجات کا حصہ خودکار بنتا ہے۔</li>
+                        <div class="card-body p-2 small text-secondary">
+                            <p class="mb-1"><strong>Navigation:</strong> <code>Accounts & Finance &rarr; Partner Accounts</code>.</p>
+                            <ul class="mb-1 ps-3" style="line-height:1.5;">
+                                <li><strong>Shared Expenses:</strong> Operating expenses (rent, utilities, fuel, maintenance) split across active partners according to configured partnership ratios.</li>
+                                <li><strong>Cash Advances & Drawings:</strong> Personal partner drawings and sales cash handovers are tracked directly in individual capital accounts.</li>
+                                <li><strong>Agency / Brand Profitability:</strong> Agency-wise profit margins and operational cost allocations are calculated automatically across all suppliers.</li>
                             </ul>
                         </div>
                     </div>

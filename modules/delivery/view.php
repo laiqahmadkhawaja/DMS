@@ -87,7 +87,7 @@ $pageTitle = 'Delivery Run ' . $run['run_number'];
 $activeMenu = 'delivery';
 $breadcrumbs = [
     ['label' => 'Dashboard', 'url' => APP_URL . '/dashboard.php'],
-    ['label' => 'Credit Sheets (کریڈٹ شیٹ)', 'url' => 'index.php'],
+    ['label' => 'Credit Sheets', 'url' => 'index.php'],
     ['label' => $run['run_number'], 'url' => '']
 ];
 
@@ -138,7 +138,7 @@ require_once INCLUDES_PATH . '/topbar.php';
         <div class="d-flex justify-content-between align-items-center mb-4 no-print">
             <div>
                 <h4 class="mb-1 text-navy fw-bold">
-                    <i class="bi bi-journal-check me-2"></i>Credit Sheet (کریڈٹ شیٹ): <?= htmlspecialchars($run['run_number']) ?>
+                    <i class="bi bi-journal-check me-2"></i>Credit Sheet: <?= htmlspecialchars($run['run_number']) ?>
                 </h4>
                 <div class="d-flex gap-2 align-items-center">
                     <?php if ($run['status'] === 'completed'): ?>
@@ -210,12 +210,12 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <th style="width: 4%; border: 1px solid #000;">Sr.</th>
                                 <th style="width: 25%; border: 1px solid #000;" class="text-start ps-2">Shop Name & Route</th>
                                 <th style="width: 10%; border: 1px solid #000;">Bill No.</th>
-                                <th style="width: 11%; border: 1px solid #000;">Prev Bal (سابقہ)</th>
-                                <th style="width: 11%; border: 1px solid #000;">Bill Amt (بل)</th>
-                                <th style="width: 12%; border: 1px solid #000; background-color: #c4ab0c;">Credit (کریڈٹ)</th>
-                                <th style="width: 10%; border: 1px solid #000;">Cash (کیش)</th>
-                                <th style="width: 8%; border: 1px solid #000;">Return (ریٹرن)</th>
-                                <th style="width: 9%; border: 1px solid #000;">Balance (بقایا)</th>
+                                <th style="width: 11%; border: 1px solid #000;">Prev Balance</th>
+                                <th style="width: 11%; border: 1px solid #000;">Bill Amount</th>
+                                <th style="width: 12%; border: 1px solid #000; background-color: #c4ab0c;">Credit Amount</th>
+                                <th style="width: 10%; border: 1px solid #000;">Cash</th>
+                                <th style="width: 8%; border: 1px solid #000;">Returns</th>
+                                <th style="width: 9%; border: 1px solid #000;">Balance</th>
                             </tr>
                         </thead>
                         <tbody>

@@ -360,7 +360,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 </button>
                                                 <?php endif; ?>
                                                 <?php if ($inv['status'] !== 'cancelled'): ?>
-                                                    <a href="../returns/create.php?invoice_id=<?= $inv['id'] ?>" class="btn btn-outline-danger" title="Sales Return (مال واپسی)">
+                                                    <a href="../returns/create.php?invoice_id=<?= $inv['id'] ?>" class="btn btn-outline-danger" title="Sales Return">
                                                         <i class="bi bi-arrow-return-left"></i>
                                                     </a>
                                                 <?php endif; ?>
@@ -430,7 +430,7 @@ function updateSelectedCount() {
 function batchPrintSelected() {
     var checked = document.querySelectorAll('.bill-select-cb:checked');
     if (checked.length === 0) {
-        alert('براہ کرم پرنٹ کرنے کے لیے کم از کم ایک بل منتخب کریں۔');
+        alert('Please select at least one invoice to print.');
         return;
     }
     var ids = [];

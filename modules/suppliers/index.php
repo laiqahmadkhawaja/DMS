@@ -211,7 +211,7 @@ require_once INCLUDES_PATH . '/topbar.php';
             </div>
             <div class="mb-3">
                 <label class="form-label small fw-semibold">Supplier / Firm Name <span class="text-danger">*</span></label>
-                <input type="text" name="supplier_name" class="form-control form-control-sm" placeholder="e.g. Muzzam Foods Gujranwala" required autofocus>
+                <input type="text" name="supplier_name" class="form-control form-control-sm" placeholder="e.g. National Foods / FMCG Supplier" required autofocus>
             </div>
             <div class="row g-2 mb-3">
                 <div class="col-md-6">

@@ -235,7 +235,7 @@ $padRows = max(8, count($items));
                                     <span style="font-size: 8.5px; border: 1px solid #198754; color: #198754; padding: 0 4px; border-radius: 2px; font-weight: bold; margin-left: 4px;">MRP PRICE</span>
                                 <?php endif; ?>
                                 <?php if (!empty($order['free_loose_pieces'])): ?>
-                                    <span style="font-size: 8.5px; border: 1px solid #000; padding: 0 4px; border-radius: 2px; font-weight: bold; margin-left: 4px;">BONUS/سکیم</span>
+                                    <span style="font-size: 8.5px; border: 1px solid #000; padding: 0 4px; border-radius: 2px; font-weight: bold; margin-left: 4px;">BONUS</span>
                                 <?php endif; ?>
                             </td>
                             <td style="width: 16%; padding: 1px 3px;" class="text-end">Order Booker:</td>
@@ -366,7 +366,7 @@ $padRows = max(8, count($items));
 
             <!-- Footer Instructions / Terms (from Settings) -->
             <?php 
-                $billInstructions = get_setting('bill_instructions', 'نوٹ: برائے مہربانی مال گن کر اور چیک کر کے وصول کریں۔ بعد میں کسی کمی بیشی کی شکایت قابل قبول نہیں ہوگی۔');
+                $billInstructions = get_setting('bill_instructions', 'Please verify goods upon receipt. Claims or returns will not be entertained afterwards.');
             ?>
             <?php if (!empty($billInstructions)): ?>
                 <div class="bill-instructions text-center mt-2 mb-2 px-2 py-1" style="font-size: 10px; border-top: 1px dashed #555; border-bottom: 1px dashed #555; color: #000; font-weight: 600; line-height: 1.35;">

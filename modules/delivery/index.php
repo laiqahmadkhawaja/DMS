@@ -12,11 +12,11 @@ require_once INCLUDES_PATH . '/permission.php';
 require_login();
 require_permission('delivery_view');
 
-$pageTitle = 'Credit Sheets (کریڈٹ شیٹ / سیلز مین شیٹ)';
+$pageTitle = 'Credit Sheets';
 $activeMenu = 'delivery';
 $breadcrumbs = [
     ['label' => 'Dashboard', 'url' => APP_URL . '/dashboard.php'],
-    ['label' => 'Credit Sheets (کریڈٹ شیٹ)', 'url' => '']
+    ['label' => 'Credit Sheets', 'url' => '']
 ];
 
 // Filters
@@ -114,17 +114,17 @@ require_once INCLUDES_PATH . '/topbar.php';
         <div class="d-flex justify-content-between align-items-center mb-4">
             <div>
                 <h4 class="mb-1 text-navy fw-bold">
-                    <i class="bi bi-journal-check me-2"></i>Credit Sheets (کریڈٹ شیٹ / سیلز مین شیٹ)
+                    <i class="bi bi-journal-check me-2"></i>Credit Sheets
                 </h4>
                 <p class="text-muted small mb-0">Salesman recovery sheets, credit given to shops, and field collection records</p>
             </div>
             <div class="d-flex gap-2">
                 <?php if (has_permission('delivery_manage')): ?>
                     <a href="create.php" class="btn btn-outline-primary shadow-sm">
-                        <i class="bi bi-truck-flatbed me-1"></i> From Load Form (لوڈ فارم سے)
+                        <i class="bi bi-truck-flatbed me-1"></i> From Load Sheet
                     </a>
                     <a href="create_manual.php" class="btn btn-primary shadow-sm fw-bold">
-                        <i class="bi bi-pencil-square me-1"></i> New Manual Credit Sheet (دستی کریڈٹ شیٹ)
+                        <i class="bi bi-pencil-square me-1"></i> New Manual Credit Sheet
                     </a>
                 <?php endif; ?>
             </div>
@@ -205,7 +205,7 @@ require_once INCLUDES_PATH . '/topbar.php';
         <div class="card border-0 shadow-sm">
             <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                 <span class="fw-bold text-navy">
-                    <i class="bi bi-journal-check me-1"></i> Credit Sheets Register (کریڈٹ شیٹ رجسٹر) (<?= number_format($totalRows) ?>)
+                    <i class="bi bi-journal-check me-1"></i> Credit Sheets Register (<?= number_format($totalRows) ?>)
                 </span>
             </div>
             <div class="card-body p-0">

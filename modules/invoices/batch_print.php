@@ -263,7 +263,7 @@ $loadSheetNumber = $invoices[0]['load_number'] ?? '';
             <!-- Layout Selector -->
             <div class="btn-group btn-group-sm" role="group">
                 <button type="button" class="btn <?= $layoutMode === 'auto' ? 'btn-warning fw-bold' : 'btn-outline-light' ?>" onclick="setLayout('auto')" title="Smart Auto-Packing (Packs 2, 3, or 4 bills per page based on items to avoid paper waste)">
-                    <i class="bi bi-magic me-1"></i> Auto-Fit (خودکار فل)
+                    <i class="bi bi-magic me-1"></i> Auto-Fit
                 </button>
                 <button type="button" class="btn <?= $layoutMode === '2-up' ? 'btn-warning fw-bold' : 'btn-outline-light' ?>" onclick="setLayout('2-up')" title="Fixed 2 bills per page">
                     2-up (Half A4)

@@ -2,7 +2,6 @@
 /**
  * DMS - Distribution Management System
  * Direct Sales Evening Recovery & Spot Settlement Sheet
- * (شام کی ڈائریکٹ بل وصولی اور سیٹلمنٹ شیٹ)
  * 
  * Specifically designed for fast food & direct supply operations:
  * Settles direct dispatched invoices (load_sheet_id IS NULL) in bulk,
@@ -18,12 +17,12 @@ require_once INCLUDES_PATH . '/permission.php';
 require_login();
 require_permission('invoices_view');
 
-$pageTitle = 'Direct Sales Evening Recovery (ڈائریکٹ بل وصولی)';
+$pageTitle = 'Direct Sales Recovery Sheet';
 $activeMenu = 'direct_recovery';
 $breadcrumbs = [
     ['label' => 'Dashboard', 'url' => APP_URL . '/dashboard.php'],
     ['label' => 'Sales Invoices', 'url' => APP_URL . '/modules/invoices/index.php'],
-    ['label' => 'Evening Recovery', 'url' => '']
+    ['label' => 'Recovery Sheet', 'url' => '']
 ];
 
 $errors = [];
@@ -276,10 +275,10 @@ require_once INCLUDES_PATH . '/topbar.php';
         <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
             <div>
                 <h4 class="mb-1 text-navy fw-bold">
-                    <i class="bi bi-cash-stack me-2 text-primary"></i>Direct Sales Evening Recovery Sheet
+                    <i class="bi bi-cash-stack me-2 text-primary"></i>Direct Sales Recovery Sheet
                 </h4>
                 <p class="text-muted small mb-0">
-                    شام کی ڈائریکٹ وصولی شیٹ: اسپاٹ سپلائی اور فاسٹ فوڈ بلز کی کیش وصولی، ادھار سیٹلمنٹ اور کسٹمر کھاتہ اپڈیٹ
+                    Reconcile direct deliveries, record cash collections, and settle customer accounts
                 </p>
             </div>
             <div class="d-flex gap-2">

@@ -256,7 +256,7 @@ $partnerTxns = db_fetch_all("
             <?php if (!empty($partnerTxns)): ?>
             <!-- Partner Sharing Box -->
             <div class="border border-dark p-2 mb-3 bg-light" style="font-size: 11px;">
-                <div class="fw-bold mb-1 text-uppercase">Partner Khata Division (پارٹنرز کھاتہ تقسیم):</div>
+                <div class="fw-bold mb-1 text-uppercase">Partner Allocation:</div>
                 <div class="d-flex flex-wrap gap-3">
                     <?php foreach ($partnerTxns as $pt): ?>
                         <div>

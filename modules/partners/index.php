@@ -1,7 +1,7 @@
 <?php
 /**
  * DMS - Distribution Management System
- * Partners Management & Khatas Dashboard (پارٹنرز کھاتے اور حساب کتاب)
+ * Partners Management & Khatas Dashboard
  */
 
 define('DMS_RUNNING', true);
@@ -12,7 +12,7 @@ require_once INCLUDES_PATH . '/permission.php';
 require_login();
 require_permission('partners_view');
 
-$pageTitle = "Partners & Khatas Dashboard (پارٹنرز کھاتہ)";
+$pageTitle = "Partners & Khatas Dashboard";
 $activeMenu = "partners";
 
 $partners = get_partners(false);
@@ -64,22 +64,22 @@ require_once INCLUDES_PATH . '/topbar.php';
         <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
             <div>
                 <h4 class="mb-1 text-navy fw-bold">
-                    <i class="bi bi-people-fill text-warning me-2"></i>Partners & Khatas Dashboard (پارٹنرز کھاتے اور حساب کتاب)
+                    <i class="bi bi-people-fill text-warning me-2"></i>Partners & Khatas Dashboard
                 </h4>
                 <p class="text-muted small mb-0">Multi-Partner accounts, expense sharing, cash advances, and inter-settlement ledgers.</p>
             </div>
             <div class="d-flex gap-2">
                 <button type="button" class="btn btn-success btn-sm shadow-sm" onclick="openAddPartnerModal()">
-                    <i class="bi bi-person-plus-fill me-1"></i> Add Partner (نیا پارٹنر)
+                    <i class="bi bi-person-plus-fill me-1"></i> Add Partner
                 </button>
                 <a href="drawings.php" class="btn btn-danger btn-sm">
-                    <i class="bi bi-cash-stack me-1"></i> Cash Advance / Drawing (کیش ایڈوانس)
+                    <i class="bi bi-cash-stack me-1"></i> Cash Advance / Drawing
                 </a>
                 <a href="settle.php" class="btn btn-primary btn-sm">
-                    <i class="bi bi-arrow-left-right me-1"></i> Inter-Partner Settlement (آپس کا لین دین)
+                    <i class="bi bi-arrow-left-right me-1"></i> Inter-Partner Settlement
                 </a>
                 <a href="ledger.php" class="btn btn-outline-dark btn-sm">
-                    <i class="bi bi-journal-text me-1"></i> Khata Statements (کھاتہ اسٹیٹمنٹ)
+                    <i class="bi bi-journal-text me-1"></i> Khata Statements
                 </a>
             </div>
         </div>
@@ -153,7 +153,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <?php if (!$partner['is_active']): ?>
                                     <span class="badge bg-secondary">Inactive</span>
                                 <?php endif; ?>
-                                <button type="button" class="btn btn-xs btn-outline-secondary py-0 px-2" onclick='openEditPartnerModal(<?= htmlspecialchars(json_encode($partner), ENT_QUOTES, "UTF-8") ?>)' title="Edit Partner Details (ترمیم)">
+                                <button type="button" class="btn btn-xs btn-outline-secondary py-0 px-2" onclick='openEditPartnerModal(<?= htmlspecialchars(json_encode($partner), ENT_QUOTES, "UTF-8") ?>)' title="Edit Partner Details">
                                     <i class="bi bi-pencil"></i>
                                 </button>
                             </div>
@@ -173,30 +173,30 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <?php endif; ?>
 
                         <div class="d-flex justify-content-between align-items-center p-2 mb-3 bg-white rounded border small">
-                            <span class="text-muted"><i class="bi bi-pie-chart me-1"></i> Expense Share (خرچے میں حصہ):</span>
+                            <span class="text-muted"><i class="bi bi-pie-chart me-1"></i> Expense Share:</span>
                             <span class="fw-bold">
                                 <?php if ($partner['role'] === 'managing_partner'): ?>
                                     <span class="badge bg-light text-muted border">Central Pool</span>
                                 <?php elseif (($partner['expense_share_type'] ?? '') === 'percentage'): ?>
                                     <span class="badge bg-primary-subtle text-primary border border-primary-subtle"><?= number_format((float)$partner['expense_share_value'], 1) ?>% Share</span>
                                 <?php else: ?>
-                                    <span class="badge bg-success-subtle text-success border border-success-subtle">Equal Share (برابر)</span>
+                                    <span class="badge bg-success-subtle text-success border border-success-subtle">Equal Share</span>
                                 <?php endif; ?>
                             </span>
                         </div>
 
                         <div class="mb-3 text-center py-2 bg-light rounded border">
-                            <div class="text-muted small text-uppercase">Current Khata Balance (موجودہ کھاتہ بیلنس)</div>
+                            <div class="text-muted small text-uppercase">Current Khata Balance</div>
                             <div class="fs-3 fw-bold mt-1 <?= $bal > 0 ? 'text-success' : ($bal < 0 ? 'text-danger' : 'text-muted') ?>">
                                 <?= format_currency(abs($bal)) ?>
                             </div>
                             <div class="small fw-semibold mt-1">
                                 <?php if ($bal > 0): ?>
-                                    <span class="text-success"><i class="bi bi-arrow-up-circle-fill me-1"></i> Payable to Partner (پارٹنر کو دینے ہیں)</span>
+                                    <span class="text-success"><i class="bi bi-arrow-up-circle-fill me-1"></i> Payable to Partner</span>
                                 <?php elseif ($bal < 0): ?>
-                                    <span class="text-danger"><i class="bi bi-arrow-down-circle-fill me-1"></i> Receivable / Drawn (پارٹنر نے دینے ہیں)</span>
+                                    <span class="text-danger"><i class="bi bi-arrow-down-circle-fill me-1"></i> Receivable / Drawn</span>
                                 <?php else: ?>
-                                    <span class="text-muted"><i class="bi bi-check2-circle me-1"></i> Balanced / Nil (کھاتہ بیباق)</span>
+                                    <span class="text-muted"><i class="bi bi-check2-circle me-1"></i> Balanced / Nil</span>
                                 <?php endif; ?>
                             </div>
                         </div>
@@ -209,7 +209,7 @@ require_once INCLUDES_PATH . '/topbar.php';
 
                         <div class="d-flex flex-column gap-2 mt-auto">
                             <a href="ledger.php?partner_id=<?= $partner['id'] ?>" class="btn btn-outline-primary btn-sm w-100">
-                                <i class="bi bi-journal-text me-1"></i> View Ledger Statement (کھاتہ دیکھیں)
+                                <i class="bi bi-journal-text me-1"></i> View Ledger Statement
                             </a>
                             <div class="d-flex gap-2">
                                 <a href="drawings.php?partner_id=<?= $partner['id'] ?>" class="btn btn-outline-danger btn-sm flex-fill" title="Record Cash Drawing">
@@ -232,7 +232,7 @@ require_once INCLUDES_PATH . '/topbar.php';
         <div class="card border-0 shadow-sm">
             <div class="card-header bg-white border-bottom py-3 d-flex justify-content-between align-items-center">
                 <h5 class="fw-bold mb-0 text-navy">
-                    <i class="bi bi-clock-history me-2 text-primary"></i>Recent Khata Activity (حالیہ لین دین)
+                    <i class="bi bi-clock-history me-2 text-primary"></i>Recent Khata Activity
                 </h5>
                 <a href="ledger.php" class="btn btn-sm btn-outline-secondary">
                     <i class="bi bi-filter me-1"></i> Detailed Khata Filters
@@ -248,8 +248,8 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <th>Partner</th>
                                 <th>Type</th>
                                 <th>Description / Narration</th>
-                                <th class="text-end">Debit (نام)</th>
-                                <th class="text-end">Credit (جمع)</th>
+                                <th class="text-end">Debit</th>
+                                <th class="text-end">Credit</th>
                                 <th class="text-end">Balance</th>
                                 <th class="text-center">Recorded By</th>
                             </tr>
@@ -268,22 +268,22 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 $badgeLabel = ucfirst(str_replace('_', ' ', $txn['transaction_type']));
                                 if ($txn['transaction_type'] === 'expense_paid') {
                                     $badgeClass = 'bg-success';
-                                    $badgeLabel = 'Expense Paid (خود خرچ کیا)';
+                                    $badgeLabel = 'Expense Paid';
                                 } elseif ($txn['transaction_type'] === 'expense_share') {
                                     $badgeClass = 'bg-warning text-dark';
-                                    $badgeLabel = 'Expense Share (حصہ خرچہ)';
+                                    $badgeLabel = 'Expense Share';
                                 } elseif ($txn['transaction_type'] === 'cash_drawn') {
                                     $badgeClass = 'bg-danger';
-                                    $badgeLabel = 'Cash Drawing (ایڈوانس لیا)';
+                                    $badgeLabel = 'Cash Drawing';
                                 } elseif ($txn['transaction_type'] === 'sales_cash_handover') {
                                     $badgeClass = 'bg-danger text-white';
-                                    $badgeLabel = 'Sales Handover (سیلز کیش)';
+                                    $badgeLabel = 'Sales Handover';
                                 } elseif ($txn['transaction_type'] === 'cash_returned') {
                                     $badgeClass = 'bg-success text-white';
-                                    $badgeLabel = 'Cash Received (کیش واپسی)';
+                                    $badgeLabel = 'Cash Received';
                                 } elseif ($txn['transaction_type'] === 'inter_settlement') {
                                     $badgeClass = 'bg-primary';
-                                    $badgeLabel = 'Settlement (آپس کا لین دین)';
+                                    $badgeLabel = 'Settlement';
                                 }
                             ?>
                             <tr>
@@ -338,15 +338,15 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <div class="row g-2 mb-2">
                         <div class="col-md-7">
                             <label class="form-label small fw-bold text-navy mb-1">
-                                Partner Name (نام) <span class="text-danger">*</span>
+                                Partner Name <span class="text-danger">*</span>
                             </label>
                             <input type="text" name="partner_name" id="partnerNameInput" class="form-control form-control-sm" placeholder="e.g. Haji Muhammad Tariq" required>
                         </div>
                         <div class="col-md-5">
                             <label class="form-label small fw-bold text-navy mb-1">
-                                Urdu Name / Title (اردو نام)
+                                Urdu / Alt Name
                             </label>
-                            <input type="text" name="urdu_name" id="partnerUrduInput" class="form-control form-control-sm" placeholder="مثلاً: طارق صاحب">
+                            <input type="text" name="urdu_name" id="partnerUrduInput" class="form-control form-control-sm" placeholder="e.g. Tariq Sahab">
                         </div>
                     </div>
 
@@ -356,20 +356,20 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 Role / Responsibility <span class="text-danger">*</span>
                             </label>
                             <select name="role" id="partnerRoleSelect" class="form-select form-select-sm" onchange="togglePartnerRoleFields()">
-                                <option value="partner" selected>Agency / Equity Partner (کھاتہ دار پارٹنر)</option>
-                                <option value="managing_partner">Managing Partner (سیلز و کیش کسٹوڈین)</option>
+                                <option value="partner" selected>Agency / Equity Partner</option>
+                                <option value="managing_partner">Managing Partner (Cash Custodian)</option>
                             </select>
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label small fw-bold text-navy mb-1">Phone Number (فون نمبر)</label>
+                            <label class="form-label small fw-bold text-navy mb-1">Phone Number</label>
                             <input type="text" name="phone" id="partnerPhoneInput" class="form-control form-control-sm" placeholder="03001234567">
                         </div>
                     </div>
 
                     <div class="mb-2" id="partnerSupplierGroup">
-                        <label class="form-label small fw-bold text-navy mb-1">Associated Agency / Company (منسلک ایجنسی)</label>
+                        <label class="form-label small fw-bold text-navy mb-1">Associated Agency / Brand</label>
                         <select name="supplier_id" id="partnerSupplierSelect" class="form-select form-select-sm">
-                            <option value="">-- General Equity / No Specific Supplier (مشترکہ) --</option>
+                            <option value="">-- General Equity / All Brands --</option>
                             <?php foreach ($suppliers as $s): ?>
                                 <option value="<?= $s['id'] ?>">
                                     <?= htmlspecialchars($s['supplier_name']) ?> <?= !empty($s['company_name']) ? '(' . htmlspecialchars($s['company_name']) . ')' : '' ?>
@@ -380,13 +380,13 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </div>
 
                     <div class="card p-2 bg-light border-0 mb-2" id="partnerExpenseShareGroup">
-                        <label class="form-label small fw-bold text-navy mb-1">Expense & Bill Sharing (خرچوں میں شراکت داری)</label>
+                        <label class="form-label small fw-bold text-navy mb-1">Expense & Bill Sharing</label>
                         <div class="row g-2 align-items-center">
                             <div class="col-6">
                                 <select name="expense_share_type" id="partnerShareTypeSelect" class="form-select form-select-sm" onchange="toggleShareValueInput()">
-                                    <option value="equal">⚖️ Equal Share (تمام پارٹنرز میں برابر)</option>
-                                    <option value="percentage">📊 Custom % (طے شدہ فیصد کے مطابق)</option>
-                                    <option value="fixed">🏢 Central / Fixed (سنٹرل پول)</option>
+                                    <option value="equal">⚖️ Equal Share (Shared Equally)</option>
+                                    <option value="percentage">📊 Custom % (By Percentage)</option>
+                                    <option value="fixed">🏢 Central / Company Pool</option>
                                 </select>
                             </div>
                             <div class="col-6" id="partnerShareValCol" style="display:none;">
@@ -399,22 +399,22 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </div>
 
                     <div class="mb-2" id="partnerOpeningBalGroup">
-                        <label class="form-label small fw-bold text-navy mb-1">Opening Khata Balance (ابتدائی بیلنس)</label>
+                        <label class="form-label small fw-bold text-navy mb-1">Opening Khata Balance</label>
                         <div class="input-group input-group-sm">
                             <span class="input-group-text">Rs.</span>
                             <input type="number" step="0.01" name="opening_balance" id="partnerOpeningBalInput" class="form-control" placeholder="0.00">
                         </div>
-                        <div class="form-text small" style="font-size:0.75rem;">Positive = Payable to partner (سرمایہ / کریڈٹ), Negative = Receivable from partner (واجب الادا)</div>
+                        <div class="form-text small" style="font-size:0.75rem;">Positive = Payable to partner (Credit), Negative = Receivable from partner (Debit)</div>
                     </div>
 
                     <div class="mb-2">
-                        <label class="form-label small fw-bold text-navy mb-1">Notes / Description (تفصیل / ریمارکس)</label>
+                        <label class="form-label small fw-bold text-navy mb-1">Notes / Description</label>
                         <textarea name="notes" id="partnerNotesInput" class="form-control form-control-sm" rows="2" placeholder="e.g. Partner equity details, responsibilities..."></textarea>
                     </div>
 
                     <div class="form-check form-switch mb-0" id="partnerActiveGroup">
                         <input class="form-check-input" type="checkbox" name="is_active" id="partnerActiveInput" value="1" checked>
-                        <label class="form-check-label small fw-semibold" for="partnerActiveInput">Active Partner (فعال پارٹنر)</label>
+                        <label class="form-check-label small fw-semibold" for="partnerActiveInput">Active Partner</label>
                     </div>
                 </div>
 
@@ -433,7 +433,7 @@ require_once INCLUDES_PATH . '/topbar.php';
 function openAddPartnerModal() {
     document.getElementById('partnerFormAction').value = 'add';
     document.getElementById('partnerFormId').value = '';
-    document.getElementById('partnerModalLabel').innerHTML = '<i class="bi bi-person-plus-fill text-warning me-2"></i>Add New Partner (نیا پارٹنر شامل کریں)';
+    document.getElementById('partnerModalLabel').innerHTML = '<i class="bi bi-person-plus-fill text-warning me-2"></i>Add Add New Partner';
     document.getElementById('partnerSubmitBtn').innerHTML = '<i class="bi bi-check-circle me-1"></i> Save Partner';
 
     document.getElementById('partnerNameInput').value = '';

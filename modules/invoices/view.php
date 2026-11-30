@@ -98,7 +98,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <?php endif; ?>
 
                     <?php if (!empty($invoice['free_loose_pieces'])): ?>
-                        <span class="badge bg-success-subtle text-success border border-success"><i class="bi bi-gift-fill me-1"></i> Bonus / Scheme (مفت پیس)</span>
+                        <span class="badge bg-success-subtle text-success border border-success"><i class="bi bi-gift-fill me-1"></i> Bonus / Scheme Free Pieces</span>
                     <?php endif; ?>
                     <span class="text-muted small">Date: <?= date('d-M-Y', strtotime($invoice['invoice_date'])) ?></span>
                 </div>
@@ -111,7 +111,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <i class="bi bi-pencil me-1"></i> Edit Bill
                 </a>
                 <a href="../returns/create.php?invoice_id=<?= $invoice['id'] ?>" class="btn btn-outline-danger btn-sm shadow-sm fw-bold">
-                    <i class="bi bi-arrow-return-left me-1"></i> Sales Return (مال واپسی)
+                    <i class="bi bi-arrow-return-left me-1"></i> Sales Return
                 </a>
                 <div class="btn-group btn-group-sm">
                     <a href="print.php?id=<?= $invoice['id'] ?>" target="_blank" class="btn btn-primary shadow-sm">
@@ -252,7 +252,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <div class="d-flex justify-content-between mb-2">
                             <span class="text-muted">Pricing Tier:</span>
                             <span class="badge bg-<?= ($invoice['pricing_mode'] ?? 'wholesale') === 'mrp' ? 'success' : 'primary' ?>-subtle text-<?= ($invoice['pricing_mode'] ?? 'wholesale') === 'mrp' ? 'success' : 'primary' ?> border">
-                                <?= ($invoice['pricing_mode'] ?? 'wholesale') === 'mrp' ? 'MRP Price (پرچون)' : 'Wholesale Price (ہول سیل)' ?>
+                                <?= ($invoice['pricing_mode'] ?? 'wholesale') === 'mrp' ? 'MRP / Retail Price' : 'Wholesale Price' ?>
                             </span>
                         </div>
                         <div class="d-flex justify-content-between mb-2">

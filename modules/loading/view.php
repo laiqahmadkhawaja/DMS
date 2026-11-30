@@ -220,7 +220,7 @@ $pageTitle = 'Load Sheet ' . $sheet['load_number'];
 $activeMenu = 'loading';
 $breadcrumbs = [
     ['label' => 'Dashboard', 'url' => APP_URL . '/dashboard.php'],
-    ['label' => 'Load Forms (لوڈ فارم)', 'url' => 'index.php'],
+    ['label' => 'Load Sheets', 'url' => 'index.php'],
     ['label' => $sheet['load_number'], 'url' => '']
 ];
 
@@ -276,7 +276,7 @@ require_once INCLUDES_PATH . '/topbar.php';
         <div class="d-flex justify-content-between align-items-center mb-4 no-print">
             <div>
                 <h4 class="mb-1 text-navy fw-bold">
-                    <i class="bi bi-truck-flatbed me-2"></i>Load Form (لوڈ فارم): <?= htmlspecialchars($sheet['load_number']) ?>
+                    <i class="bi bi-truck-flatbed me-2"></i>Load Sheet: <?= htmlspecialchars($sheet['load_number']) ?>
                 </h4>
                 <div class="d-flex gap-2 align-items-center">
                     <?php if ($sheet['status'] === 'returned_closed' || $settlement): ?>
@@ -572,7 +572,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <div class="col-md-3">
                         <div class="card border-0 shadow-sm bg-light border-start border-4 border-primary">
                             <div class="card-body p-3 text-center">
-                                <div class="text-muted small text-uppercase fw-bold">Gross Stock Issued (کل مال لوڈ)</div>
+                                <div class="text-muted small text-uppercase fw-bold">Gross Stock Dispatched</div>
                                 <div class="fs-4 fw-bold text-navy mt-1"><?= format_currency($grandTotalAmount) ?></div>
                                 <small class="text-muted"><?= $totalCtn ?> Ctns <?= $totalPcs > 0 ? " + {$totalPcs} Pcs" : "" ?></small>
                             </div>
@@ -581,7 +581,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <div class="col-md-3">
                         <div class="card border-0 shadow-sm bg-warning bg-opacity-10 border-start border-4 border-warning">
                             <div class="card-body p-3 text-center">
-                                <div class="text-warning-emphasis small text-uppercase fw-bold">Stock Returns (مال واپسی)</div>
+                                <div class="text-warning-emphasis small text-uppercase fw-bold">Stock Returns</div>
                                 <div class="fs-4 fw-bold text-danger mt-1">
                                     <?= $grandTotalReturnAmt > 0 ? '-' . format_currency($grandTotalReturnAmt) : format_currency(0) ?>
                                 </div>
@@ -592,7 +592,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <div class="col-md-3">
                         <div class="card border-0 shadow-sm bg-danger bg-opacity-10 border-start border-4 border-danger">
                             <div class="card-body p-3 text-center">
-                                <div class="text-danger small text-uppercase fw-bold">Market Credit (ادھار مارکیٹ)</div>
+                                <div class="text-danger small text-uppercase fw-bold">Market Credit</div>
                                 <div class="fs-4 fw-bold text-danger mt-1">
                                     <?= $grandTotalCreditAmt > 0 ? '-' . format_currency($grandTotalCreditAmt) : format_currency(0) ?>
                                 </div>
@@ -603,7 +603,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <div class="col-md-3">
                         <div class="card border-0 shadow-sm bg-success bg-opacity-10 border-start border-4 border-success">
                             <div class="card-body p-3 text-center">
-                                <div class="text-success small text-uppercase fw-bold">Net Cash to Recover (نیٹ کیش وصولی)</div>
+                                <div class="text-success small text-uppercase fw-bold">Net Cash to Recover</div>
                                 <div class="fs-4 fw-bold text-success mt-1">
                                     <?= format_currency(max(0, $grandTotalAmount - $grandTotalReturnAmt - $grandTotalCreditAmt)) ?>
                                 </div>
@@ -636,7 +636,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                 </span>
                 <?php if ($sheet['status'] === 'issued'): ?>
                     <a href="../invoices/batch_print.php?load_sheet_id=<?= $sheet['id'] ?>&layout=auto" target="_blank" class="btn btn-outline-primary btn-sm">
-                        <i class="bi bi-printer me-1"></i> Print All Invoices (بل پرنٹ کریں)
+                        <i class="bi bi-printer me-1"></i> Print All Invoices
                     </a>
                 <?php endif; ?>
             </div>
@@ -706,7 +706,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     <?php endif; ?>
                                     <td class="text-end pe-3 text-nowrap">
                                         <?php if (!empty($o['invoice_id'])): ?>
-                                            <a href="../returns/create.php?invoice_id=<?= $o['invoice_id'] ?>" class="btn btn-xs btn-outline-danger me-1 fw-bold" title="Bill-Wise Sales Return (مال واپسی)">
+                                            <a href="../returns/create.php?invoice_id=<?= $o['invoice_id'] ?>" class="btn btn-xs btn-outline-danger me-1 fw-bold" title="Bill-Wise Sales Return">
                                                 <i class="bi bi-arrow-return-left"></i> Return
                                             </a>
                                             <a href="../invoices/print.php?id=<?= $o['invoice_id'] ?>" target="_blank" class="btn btn-xs btn-outline-secondary" title="Print Customer Memo">

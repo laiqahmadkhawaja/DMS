@@ -72,7 +72,7 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'users', 'audit']);
                     <?php if (has_permission('loading_view')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/loading/index.php" class="dms-menu-item <?= $activeMenu === 'loading' ? 'active' : '' ?>">
-                            <i class="bi bi-truck-flatbed"></i> Load Form (لوڈ فارم)
+                            <i class="bi bi-truck-flatbed"></i> Load Sheets
                         </a>
                     </li>
                     <?php endif; ?>
@@ -85,7 +85,7 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'users', 'audit']);
                     </li>
                     <li>
                         <a href="<?= APP_URL ?>/modules/invoices/recovery.php" class="dms-menu-item <?= $activeMenu === 'direct_recovery' ? 'active' : '' ?>">
-                            <i class="bi bi-cash-coin"></i> Direct Recovery (شام وصولی)
+                            <i class="bi bi-cash-coin"></i> Direct Recovery
                         </a>
                     </li>
                     <?php endif; ?>
@@ -93,7 +93,7 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'users', 'audit']);
                     <?php if (has_permission('delivery_view')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/delivery/index.php" class="dms-menu-item <?= $activeMenu === 'delivery' ? 'active' : '' ?>">
-                            <i class="bi bi-journal-check"></i> Credit Sheet (کریڈٹ شیٹ)
+                            <i class="bi bi-journal-check"></i> Credit Sheets
                         </a>
                     </li>
                     <?php endif; ?>
@@ -339,7 +339,7 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'users', 'audit']);
                     <?php if (has_permission('partners_view') && is_partner_expense_sharing_enabled()): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/partners/index.php" class="dms-menu-item <?= in_array($activeMenu, ['partners', 'partner_drawings', 'partner_settle', 'partner_ledger']) ? 'active' : '' ?>">
-                            <i class="bi bi-people-fill text-warning"></i> Partners & Khatas (پارٹنرز کھاتہ)
+                            <i class="bi bi-people-fill text-warning"></i> Partner Accounts
                         </a>
                     </li>
                     <?php endif; ?>

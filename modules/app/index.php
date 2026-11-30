@@ -797,7 +797,7 @@ $activeUser = current_user();
                 <div class="form-check form-switch m-0 d-inline-flex align-items-center gap-2">
                     <input class="form-check-input cursor-pointer" type="checkbox" role="switch" id="appFreeLooseToggle" onchange="onAppFreeLooseToggle()">
                     <label class="form-check-label small fw-bold text-success cursor-pointer" for="appFreeLooseToggle" title="Trade Scheme: Loose pieces will be free (Rs 0) in bill total, but will be dispatched on load form">
-                        <i class="bi bi-gift-fill text-warning me-1"></i> Free Loose Pcs (سکیم / بونس پیس مفت)
+                        <i class="bi bi-gift-fill text-warning me-1"></i> Free Loose Pieces Scheme
                     </label>
                 </div>
                 <span class="badge bg-warning text-dark small" id="schemeActivePill" style="display:none; font-size: 10px;">

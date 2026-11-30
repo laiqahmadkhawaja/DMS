@@ -58,7 +58,7 @@ require_once INCLUDES_PATH . '/topbar.php';
         <h5 class="mb-0 fw-bold text-dark">
             <i class="bi bi-receipt me-2 text-primary"></i>Order #<span class="font-monospace"><?= e($order['order_number']) ?></span>
             <?php if (!empty($order['free_loose_pieces'])): ?>
-                <span class="badge bg-success-subtle text-success border border-success ms-2"><i class="bi bi-gift-fill me-1"></i> Bonus / Scheme (مفت پیس)</span>
+                <span class="badge bg-success-subtle text-success border border-success ms-2"><i class="bi bi-gift-fill me-1"></i> Bonus / Scheme Free Pieces</span>
             <?php endif; ?>
         </h5>
         <small class="text-muted">Booked by <?= e($order['booker_name']) ?> for <?= e($order['shop_name']) ?></small>
@@ -116,7 +116,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     Status: <?= strtoupper(str_replace('_', ' ', $order['status'])) ?>
                 </span>
                 <span class="badge bg-<?= ($order['pricing_mode'] ?? 'wholesale') === 'mrp' ? 'success' : 'primary' ?>-subtle text-<?= ($order['pricing_mode'] ?? 'wholesale') === 'mrp' ? 'success' : 'primary' ?> border">
-                    Rate: <?= ($order['pricing_mode'] ?? 'wholesale') === 'mrp' ? 'MRP Price (پرچون ریٹ)' : 'Wholesale Price (ہول سیل)' ?>
+                    Rate: <?= ($order['pricing_mode'] ?? 'wholesale') === 'mrp' ? 'MRP / Retail Price' : 'Wholesale Price' ?>
                 </span>
             </div>
         </div>

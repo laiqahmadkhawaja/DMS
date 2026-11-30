@@ -237,7 +237,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <h4 class="mb-1 text-navy fw-bold">
                     <i class="bi bi-table me-2"></i>Daily Sales & Recovery Register
                 </h4>
-                <p class="text-muted small mb-0">Replication of client daily sheets (Photos 1, 3, 8: <strong>MUZZAM DAILY SALE RECIVED + CREDIT</strong>).</p>
+                <p class="text-muted small mb-0">Daily sales register with spot cash receipts, credit breakdown, and settlement tracking.</p>
             </div>
             <div class="d-flex gap-2">
                 <a href="../excel/index.php" class="btn btn-outline-success btn-sm">
@@ -323,7 +323,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <span class="small fw-bold text-secondary me-1"><i class="bi bi-buildings me-1 text-primary"></i> Company Filter:</span>
                         <a href="daily_sales.php?from_date=<?= $fromDate ?>&to_date=<?= $toDate ?>&booker_id=<?= $bookerId ?>&salesman_id=<?= $salesmanId ?>&view_mode=<?= $viewMode ?>&supplier_id=" 
                            class="btn btn-xs rounded-pill px-3 <?= empty($supplierId) ? 'btn-navy fw-bold shadow-sm' : 'btn-outline-secondary bg-white' ?>">
-                            <i class="bi bi-grid-fill me-1"></i> All Companies / Combined (تمام کمپنیاں / اکٹھا)
+                            <i class="bi bi-grid-fill me-1"></i> All Companies / Combined
                         </a>
                         <?php foreach ($suppliers as $sIdx => $s): 
                             $btnColor = $palette[$sIdx % count($palette)];
@@ -386,7 +386,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <div class="text-muted small">Wholesale & FMCG Distribution • Gujranwala</div>
                     <div class="mt-2">
                         <span class="badge bg-warning text-dark px-3 py-1 fs-6 text-uppercase fw-bold">
-                            <?= $viewMode === 'detailed' ? 'DAILY SALE RECIVED + CREDIT (ITEMIZED SHOPS)' : 'MUZZAM DAILY SALE RECIVED (SUMMARY)' ?>
+                            <?= $viewMode === 'detailed' ? 'DAILY SALES RECEIVED + CREDIT (ITEMIZED SHOPS)' : 'DAILY SALES RECEIVED (SUMMARY)' ?>
                         </span>
                     </div>
                     <div class="small text-muted mt-1">
@@ -411,7 +411,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         <?php endforeach; ?>
                                     <?php endif; ?>
                                     <th class="text-end">Cash Received</th>
-                                    <th class="text-end">Credit (ادھار)</th>
+                                    <th class="text-end">Credit</th>
                                     <th class="text-end">Return</th>
                                     <th class="text-center no-print">Action</th>
                                 </tr>
@@ -494,7 +494,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                             <th class="text-end bg-light text-dark"><?= htmlspecialchars($s['supplier_name']) ?> Part</th>
                                         <?php endforeach; ?>
                                     <?php endif; ?>
-                                    <th class="text-end">Credit (ادھار)</th>
+                                    <th class="text-end">Credit</th>
                                     <th class="text-end">Return</th>
                                     <th class="text-end">Cash</th>
                                     <th class="text-center">Difference</th>

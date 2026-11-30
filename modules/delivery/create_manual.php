@@ -1,7 +1,7 @@
 <?php
 /**
  * DMS - Distribution Management System
- * Delivery Runs - Create Manual Delivery & Recovery Run Sheet (مینول ادھار و ریکوری رن شیٹ)
+ * Delivery Runs - Create Manual Delivery & Recovery Run Sheet 
  * Allows creating on-demand field recovery run sheets with live customer ledger balances.
  */
 
@@ -176,7 +176,7 @@ require_once INCLUDES_PATH . '/topbar.php';
         <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 pb-2 border-bottom gap-2">
             <div>
                 <h4 class="mb-0 text-navy fw-bold">
-                    <i class="bi bi-pencil-square text-primary me-2"></i>Create Manual Delivery & Recovery Run Sheet (مینول رن شیٹ)
+                    <i class="bi bi-pencil-square text-primary me-2"></i>Create Manual Delivery & Recovery Run Sheet
                 </h4>
                 <small class="text-muted">On-demand credit recovery run sheet with live customer ledger balances and custom bill targets</small>
             </div>
@@ -320,9 +320,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <th style="width: 50px;" class="text-center">Sr.</th>
                                 <th>Shop Name & Retailer</th>
                                 <th style="width: 150px;">Route / Beat</th>
-                                <th style="width: 130px;" class="text-end">Prev Balance (سابقہ)</th>
-                                <th style="width: 150px;" class="text-end">Bill / Target Amt (بل)</th>
-                                <th style="width: 140px;" class="text-end">Credit (کریڈٹ)</th>
+                                <th style="width: 130px;" class="text-end">Prev Balance</th>
+                                <th style="width: 150px;" class="text-end">Bill / Target Amt</th>
+                                <th style="width: 140px;" class="text-end">Credit Amount</th>
                                 <th>Notes / Ref</th>
                             </tr>
                         </thead>
@@ -419,7 +419,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                 </a>
                 <div class="d-flex gap-2">
                     <button type="submit" name="action" value="save" class="btn btn-primary fw-bold px-4 shadow-sm">
-                        <i class="bi bi-check2-circle me-1"></i> Save Credit Sheet (کریڈٹ شیٹ محفوظ کریں - F9)
+                        <i class="bi bi-check2-circle me-1"></i> Save Credit Sheet (F9)
                     </button>
                     <button type="submit" name="action" value="save_and_print" class="btn btn-success fw-bold px-4 shadow-sm">
                         <i class="bi bi-printer me-1"></i> Save & Print Sheet (Photo 8)

@@ -59,7 +59,7 @@ try {
     }
 
     if (!empty($stockErrors)) {
-        throw new Exception("لوڈ فارم جاری نہیں ہو سکتا کیونکہ گودام میں مطلوبہ اسٹاک کم ہے!<br>Cannot issue Load Sheet! Insufficient warehouse stock:<br>" . implode("<br>", $stockErrors));
+        throw new Exception("Cannot issue Load Sheet! Insufficient warehouse stock:<br>" . implode("<br>", $stockErrors));
     }
 
     // 2. Update load sheet header

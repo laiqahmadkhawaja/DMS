@@ -340,7 +340,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <div class="card bg-light border-primary border-opacity-25 mb-4 shadow-sm">
                                 <div class="card-header bg-primary bg-opacity-10 py-2 d-flex justify-content-between align-items-center">
                                     <span class="fw-bold text-navy small">
-                                        <i class="bi bi-people-fill me-1 text-primary"></i> Partner Khata & Expense Sharing (پارٹنرز کھاتہ و اخراجات کی تقسیم)
+                                        <i class="bi bi-people-fill me-1 text-primary"></i> Partner Accounts & Expense Allocation
                                     </span>
                                     <span class="badge bg-primary">Automated Khata Ledger</span>
                                 </div>
@@ -348,11 +348,11 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     <div class="row g-3">
                                         <div class="col-md-6">
                                             <label class="form-label small fw-semibold">
-                                                Paid By (کس نے رقم ادا کی؟) <span class="text-danger">*</span>
+                                                Paid By (Payment Source) <span class="text-danger">*</span>
                                             </label>
                                             <select name="paid_by_type" id="paidByType" class="form-select form-select-sm" onchange="onPayerChange()">
                                                 <option value="central_cash" <?= (!isset($_POST['paid_by_type']) || $_POST['paid_by_type'] === 'central_cash') ? 'selected' : '' ?>>
-                                                    🏢 Central Sales Pool / گودام کیش (Company Fund)
+                                                    🏢 Central Company Fund / Drawer Cash
                                                 </option>
                                                 <?php foreach ($activePartners as $p): 
                                                     $pKey = 'partner_' . $p['id'];
@@ -363,25 +363,25 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                     ));
                                                 ?>
                                                     <option value="<?= $pKey ?>" <?= $isPSelected ? 'selected' : '' ?>>
-                                                        👤 <?= htmlspecialchars($p['partner_name']) ?> <?= !empty($p['urdu_name']) ? '(' . htmlspecialchars($p['urdu_name']) . ')' : '' ?> (ذاتی جیب سے دیا)
+                                                        👤 <?= htmlspecialchars($p['partner_name']) ?> <?= !empty($p['urdu_name']) ? '(' . htmlspecialchars($p['urdu_name']) . ')' : '' ?> (Paid Out of Pocket)
                                                     </option>
                                                 <?php endforeach; ?>
                                             </select>
                                             <div class="form-text small" id="payerNote">
-                                                اگر گودام کے سیلز کیش سے خرچہ ہوا ہے تو سنٹرل پول رکھیں، اگر پارٹنر نے ذاتی جیب سے ادا کیا ہے تو اس کا نام منتخب کریں۔
+                                                Select Central Company Fund if paid from company drawer, or choose the specific partner who funded this expense.
                                             </div>
                                         </div>
 
                                         <div class="col-md-6">
                                             <label class="form-label small fw-semibold">
-                                                Khata Division / Split (خرچہ کس کے کھاتے میں جائے گا؟) <span class="text-danger">*</span>
+                                                Expense Division / Split Method <span class="text-danger">*</span>
                                             </label>
                                             <select name="split_type" id="splitType" class="form-select form-select-sm" onchange="onSplitChange()">
                                                 <option value="equal_50_50" <?= (!isset($_POST['split_type']) || $_POST['split_type'] === 'equal_50_50' || $_POST['split_type'] === 'equal') ? 'selected' : '' ?>>
-                                                    ⚖️ Shared Equal Split (تمام پارٹنرز میں برابر تقسیم)
+                                                    ⚖️ Shared Equal Split (Among All Partners)
                                                 </option>
                                                 <option value="by_percentage" <?= (isset($_POST['split_type']) && $_POST['split_type'] === 'by_percentage') ? 'selected' : '' ?>>
-                                                    📊 By Configured Share % (طے شدہ فیصد کے مطابق)
+                                                    📊 By Configured Share % (Partnership Ratios)
                                                 </option>
                                                 <?php foreach ($activePartners as $p): 
                                                     $optVal = ($p['partner_code'] === 'PTR-MOAZZAM') ? 'only_moazzam' : (($p['partner_code'] === 'PTR-REHMAN') ? 'only_rehman' : 'only_' . $p['id']);
@@ -393,14 +393,14 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                     ));
                                                 ?>
                                                     <option value="<?= $optVal ?>" <?= $isOnlySelected ? 'selected' : '' ?>>
-                                                        👤 100% <?= htmlspecialchars($p['partner_name']) ?> (صرف اس کے کھاتے میں)
+                                                        👤 100% <?= htmlspecialchars($p['partner_name']) ?> (Exclusive to Partner)
                                                     </option>
                                                 <?php endforeach; ?>
                                                 <option value="custom" <?= (isset($_POST['split_type']) && $_POST['split_type'] === 'custom') ? 'selected' : '' ?>>
-                                                    ✏️ Custom Split (اپنی مرضی سے رقم تقسیم کریں)
+                                                    ✏️ Custom Split (Manual Proportions)
                                                 </option>
                                                 <option value="none" <?= (isset($_POST['split_type']) && $_POST['split_type'] === 'none') ? 'selected' : '' ?>>
-                                                    🏢 General Company Expense (مشترکہ پول سے بغیر ذاتی کھاتے کے)
+                                                    🏢 General Company Expense (Unallocated Pool)
                                                 </option>
                                             </select>
                                         </div>
@@ -421,7 +421,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         <div class="d-flex align-items-center">
                                             <i class="bi bi-info-circle-fill me-2 fs-6"></i>
                                             <div id="splitPreviewText">
-                                                <strong>برابر تقسیم:</strong> تمام ایکٹو پارٹنرز کے کھاتے میں خرچہ مساوی طور پر چارج ہوگا۔
+                                                <strong>Equal Split:</strong> Expense is shared equally among all active partners.
                                             </div>
                                         </div>
                                     </div>
@@ -433,8 +433,8 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <div class="alert alert-light border border-secondary-subtle py-2 px-3 mb-4 small text-muted d-flex align-items-center">
                                 <i class="bi bi-info-circle text-primary me-2 fs-5"></i>
                                 <div>
-                                    <strong>Standard Business Mode (سادہ کاروباری طریقہ کار):</strong>
-                                    یہ خرچہ براہ راست منتخب کردہ پیمنٹ اکاؤنٹ (کیش دراز یا بینک) سے کٹے گا اور بغیر پارٹنر تقسیم کے جنرل لیجر میں درج ہوگا۔
+                                    <strong>Standard Business Mode:</strong>
+                                    This expense is debited directly from the selected payment account without partner capital allocation.
                                 </div>
                             </div>
                             <?php endif; ?>
@@ -464,11 +464,11 @@ function onPayerChange() {
     if (payer === 'central_cash') {
         paidFromGroup.style.opacity = '1';
         paidFromGroup.style.pointerEvents = 'auto';
-        if (payerNote) payerNote.innerHTML = '<span class="text-success"><i class="bi bi-check-circle me-1"></i> خرچہ سنٹرل کیش پول (کمپنی فنڈ / دراز) سے ادا ہوگا۔</span>';
+        if (payerNote) payerNote.innerHTML = '<span class="text-success"><i class="bi bi-check-circle me-1"></i> Expense funded from central company drawer.</span>';
     } else {
         paidFromGroup.style.opacity = '0.5';
-        const optText = payerEl.options[payerEl.selectedIndex]?.text || 'پارٹنر';
-        if (payerNote) payerNote.innerHTML = `<span class="text-primary fw-semibold"><i class="bi bi-wallet2 me-1"></i> ${optText} - پارٹنر کے کھاتے میں کریڈٹ (اضافہ) ہوگا۔</span>`;
+        const optText = payerEl.options[payerEl.selectedIndex]?.text || 'Partner';
+        if (payerNote) payerNote.innerHTML = `<span class="text-primary fw-semibold"><i class="bi bi-wallet2 me-1"></i> ${optText} - Partner capital account will be credited.</span>`;
     }
     updateSplitPreview();
 }
@@ -498,13 +498,13 @@ function updateSplitPreview() {
     const amount = parseFloat(amountInput.value) || 0;
     const payer = payerEl.value;
     const splitType = splitEl.value;
-    const payerText = payerEl.options[payerEl.selectedIndex]?.text || 'سنٹرل پول';
+    const payerText = payerEl.options[payerEl.selectedIndex]?.text || 'Central Fund';
 
     if (splitType === 'equal_50_50') {
-        textEl.innerHTML = `<strong>تقسیم کا نتیجہ:</strong> کل رقم <strong>Rs. ${amount.toFixed(2)}</strong> تمام ایکٹو پارٹنرز میں مساوی تقسیم ہوگی۔ ادا کنندہ: <strong>${payerText}</strong>`;
+        textEl.innerHTML = `<strong>Allocation Summary:</strong> Total Rs. ${amount.toFixed(2)} split equally across all active partners. Payer: <strong>${payerText}</strong>`;
     } else if (splitType.startsWith('only_')) {
-        const selText = splitEl.options[splitEl.selectedIndex]?.text || 'پارٹنر';
-        textEl.innerHTML = `<strong>تقسیم کا نتیجہ:</strong> پورا خرچہ (Rs. ${amount.toFixed(2)}) صرف <strong>${selText}</strong> کے کھاتے میں ڈیبٹ ہوگا۔`;
+        const selText = splitEl.options[splitEl.selectedIndex]?.text || 'Partner';
+        textEl.innerHTML = `<strong>Allocation Summary:</strong> Entire expense (Rs. ${amount.toFixed(2)}) debited directly to <strong>${selText}</strong>.`;
     } else if (splitType === 'custom') {
         const customInputs = document.querySelectorAll('.custom-partner-split');
         let parts = [];
@@ -513,9 +513,9 @@ function updateSplitPreview() {
             const pName = inp.getAttribute('data-partner') || 'Partner';
             parts.push(`${pName}: Rs. ${val.toFixed(2)}`);
         });
-        textEl.innerHTML = `<strong>اپنی مرضی کی تقسیم:</strong> ` + (parts.length > 0 ? parts.join(' | ') : 'مطلوبہ شیئر درج کریں');
+        textEl.innerHTML = `<strong>Custom Allocation:</strong> ` + (parts.length > 0 ? parts.join(' | ') : 'Enter split amounts');
     } else {
-        textEl.innerHTML = `<strong>مشترکہ کمپنی پول:</strong> یہ خرچہ پارٹنرز کے ذاتی کھاتوں پر اثر انداز نہیں ہوگا، کمپنی کے جنرل فنڈ سے کٹے گا۔`;
+        textEl.innerHTML = `<strong>Company Overhead:</strong> This expense will not affect partner individual accounts and will be paid from the general fund.`;
     }
 }
 

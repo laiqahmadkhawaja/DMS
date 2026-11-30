@@ -467,7 +467,7 @@ function record_partner_cash_handover(int $partnerId, float $amount, string $dat
             'reference_id'     => $closingReference,
             'debit'            => $amount,
             'credit'           => 0.00,
-            'description'      => "سیلز کیش سپردگی: " . format_currency($amount) . " | " . $note
+            'description'      => "Sales Cash Handover: " . format_currency($amount) . " | " . $note
         ]);
 
         // 2. Post General Ledger Entry
@@ -552,7 +552,7 @@ function record_partner_cash_received(int $partnerId, float $amount, string $dat
             'reference_id'     => null,
             'debit'            => 0.00,
             'credit'           => $amount,
-            'description'      => "کیش واپسی / وصولی از پارٹنر: " . format_currency($amount) . " | " . $note
+            'description'      => "Cash Returned from Partner: " . format_currency($amount) . " | " . $note
         ]);
 
         // 2. Post General Ledger Entry
@@ -921,7 +921,7 @@ function create_partner(array $data): int {
             'reference_id'     => $partnerId,
             'credit'           => $isCredit ? $openingBal : 0.00,
             'debit'            => !$isCredit ? abs($openingBal) : 0.00,
-            'description'      => "ابتدائی کھاتہ بیلنس (Opening Balance Record)"
+            'description'      => "Opening Balance Record"
         ]);
     }
 
