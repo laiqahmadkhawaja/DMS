@@ -2,7 +2,7 @@
 /**
  * DMS - Distribution Management System
  * Warehouse Loading & Dispatch - View & Print Load Sheet Summary
- * Matches Client Photo 5 & Photo 9 (TOTAL STOCK ISSUE SUMMARY)
+ * Total Stock Issue Summary
  */
 
 define('DMS_RUNNING', true);
@@ -309,7 +309,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </a>
                 <?php endif; ?>
                 <a href="print.php?id=<?= $sheet['id'] ?>&filled=<?= $showFilled ? '1' : '0' ?>" target="_blank" class="btn btn-outline-primary btn-sm shadow-sm">
-                    <i class="bi bi-printer me-1"></i> Print Sheet (Photo 5/9)
+                    <i class="bi bi-printer me-1"></i> Print Sheet
                 </a>
                 <?php if ($settlement): ?>
                     <a href="../settlements/view.php?id=<?= $settlement['id'] ?>" class="btn btn-sm btn-outline-success shadow-sm">
@@ -329,7 +329,7 @@ require_once INCLUDES_PATH . '/topbar.php';
             </div>
         </div>
 
-        <!-- PRINTABLE LOAD SHEET SUMMARY (EXACT REPLICA OF PHOTOS 5 & 9) -->
+        <!-- PRINTABLE LOAD SHEET SUMMARY (TOTAL STOCK ISSUE SUMMARY) -->
         <div class="card border-0 shadow-sm print-sheet mb-4">
             <div class="card-body p-4">
                 <!-- Header Banner -->
@@ -366,7 +366,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </div>
                 </div>
 
-                <!-- Products Dispatch Table (Photo 5 & 9 Columns) -->
+                <!-- Products Dispatch Table  -->
                 <div class="table-responsive">
                     <table class="table table-bordered print-table align-middle mb-0" style="border: 2px solid #000;">
                         <thead>
@@ -479,7 +479,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                             <?= number_format($itemCredit, 2) ?>
                                         </td>
                                     <?php else: ?>
-                                        <!-- Blank columns for salesman recovery reconciliation as in real photos -->
+                                        <!-- Blank columns for salesman recovery reconciliation -->
                                         <td style="background-color: #fafafa; border: 1px solid #000;"></td>
                                         <td style="background-color: #fafafa; border: 1px solid #000;"></td>
                                         <td style="background-color: #fafafa; border: 1px solid #000;"></td>

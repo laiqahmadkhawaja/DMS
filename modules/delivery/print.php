@@ -2,7 +2,7 @@
 /**
  * DMS - Distribution Management System
  * Delivery Runs - Standalone Print Recovery Sheet (DAILY SALE RECIVED + CREDIT)
- * Matches Client Photo 8
+ * Delivery Run Sheet & Recovery Print
  */
 
 define('DMS_RUNNING', true);

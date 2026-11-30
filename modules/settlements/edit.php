@@ -332,7 +332,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                     <div>
                         <h6 class="mb-0 fw-bold text-navy">
-                            <i class="bi bi-table me-1"></i> Daily Sale Received + Credit (Photo 1)
+                            <i class="bi bi-table me-1"></i> Daily Sale Received + Credit
                         </h6>
                         <small class="text-muted">Enter cash, credit, or returns — values auto-adjust so the difference stays balanced.</small>
                     </div>

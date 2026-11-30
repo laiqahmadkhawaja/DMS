@@ -2,7 +2,7 @@
 /**
  * DMS - Distribution Management System
  * Route Settlements & Daily Reconciliation - Create Settlement (F8)
- * Matches Client Photo 1 (DAILY SALE RECIVED + CREDIT)
+ * Route Settlement - Daily Sale Received & Credit
  */
 
 define('DMS_RUNNING', true);
@@ -387,7 +387,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <h4 class="mb-1 text-navy fw-bold">
                     <i class="bi bi-calculator me-2"></i>Route Settlement & Reconciliation
                 </h4>
-                <p class="text-muted small mb-0">Record evening route recovery: Cash Collected, Credit Given, and Returns (Photo 1)</p>
+                <p class="text-muted small mb-0">Record evening route recovery: Cash Collected, Credit Given, and Returns</p>
             </div>
             <div>
                 <a href="index.php" class="btn btn-outline-secondary">
@@ -485,14 +485,14 @@ require_once INCLUDES_PATH . '/topbar.php';
                 </div>
             </div>
 
-            <!-- Reconciliation Sheet Table (Exact Photo 1 Replica) -->
+            <!-- Reconciliation Sheet Table -->
             <div class="card border-0 shadow-sm mb-4">
                 <div class="card-header bg-navy text-white py-3 d-flex justify-content-between align-items-center">
                     <div>
                         <h6 class="mb-0 fw-bold text-white">
                             <i class="bi bi-table me-1"></i> DAILY SALE RECIVED + CREDIT (Evening Reconciliation)
                         </h6>
-                        <small class="text-white-50">Matches client Excel settlement format (Photo 1 & 3)</small>
+                        <small class="text-white-50">Daily Sales Received & Credit Recovery Sheet</small>
                     </div>
                     <div class="d-flex gap-2">
                         <button type="button" class="btn btn-xs btn-light fw-bold text-dark" id="btnAllCash">All Cash</button>

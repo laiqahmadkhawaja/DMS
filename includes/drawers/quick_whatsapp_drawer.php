@@ -100,7 +100,7 @@ Loading bill content preview...
                 </label>
                 <input type="file" id="waDrawerFileInput" class="form-control form-control-sm" accept="image/png,image/jpeg,image/webp,application/pdf">
                 <div class="form-text" style="font-size:0.75rem;">
-                    Supported: Invoice PDF, delivery receipt, signed bill photo, bank deposit slip (Max: 15MB)
+                    Supported: Invoice PDF, delivery receipt, signed bill image, bank deposit slip (Max: 15MB)
                 </div>
             </div>
 

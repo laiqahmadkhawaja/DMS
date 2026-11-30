@@ -195,7 +195,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <div>
                                     <div class="fw-bold text-navy mb-1">
                                         <i class="bi bi-table text-primary me-2"></i>Daily Sales Register
-                                        <span class="badge bg-warning text-dark ms-2">Photo 1 & 8 Format</span>
+                                        <span class="badge bg-warning text-dark ms-2">Sales Register</span>
                                     </div>
                                     <div class="text-muted small">Daily date-wise breakdown: Total Invoices, Cash Received, Credit Issued, and Sales Returns.</div>
                                 </div>
@@ -216,7 +216,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <div>
                                     <div class="fw-bold text-navy mb-1">
                                         <i class="bi bi-truck text-primary me-2"></i>Delivery Salesman Recovery Register
-                                        <span class="badge bg-info text-dark ms-2">Photo 4 Format</span>
+                                        <span class="badge bg-info text-dark ms-2">Delivery Log</span>
                                     </div>
                                     <div class="text-muted small">Route dispatches, bills delivered, cash brought to office, credit given, and return goods.</div>
                                 </div>
@@ -324,7 +324,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <div>
                                     <div class="fw-bold text-navy mb-1">
                                         <i class="bi bi-file-earmark-spreadsheet text-warning me-2"></i>Parties Credit Balance Sheet
-                                        <span class="badge bg-secondary ms-2">Photo 6 Format</span>
+                                        <span class="badge bg-secondary ms-2">Receivables Aging</span>
                                     </div>
                                     <div class="text-muted small">Exact replication of the distributor's "Parties Credit" Excel recovery sheet.</div>
                                 </div>

@@ -56,7 +56,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             </div>
                             <div>
                                 <h5 class="fw-bold text-navy mb-1">Daily Sales Register (.xlsx)</h5>
-                                <div class="text-muted small">Matches Client Photo 1, 3, 8 format with Total Invoices, Cash, Credit, and Returns.</div>
+                                <div class="text-muted small">Export daily sales register with Total Invoices, Cash, Credit, and Returns.</div>
                             </div>
                         </div>
                         <form method="GET" action="export_handler.php" class="row g-2 align-items-end mt-2">
@@ -89,7 +89,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             </div>
                             <div>
                                 <h5 class="fw-bold text-navy mb-1">Parties Credit & Customer Balances (.xlsx)</h5>
-                                <div class="text-muted small">Exact replication of client's "Parties Credit" Excel sheet (Photo 6) with shop balances.</div>
+                                <div class="text-muted small">Export customer receivables aging and shop balances register.</div>
                             </div>
                         </div>
                         <p class="text-muted small mb-4">Downloads full list of all active retail accounts with addresses, phone numbers, and live outstanding ledger balances.</p>

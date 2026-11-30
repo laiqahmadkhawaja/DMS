@@ -2,7 +2,7 @@
 /**
  * DMS - Distribution Management System
  * Route Settlements & Daily Reconciliation - View & Print Settlement Sheet
- * Matches Client Photo 1 & Photo 3 (DAILY SALE RECIVED + CREDIT)
+ * Settlement Sheet (DAILY SALE RECIVED + CREDIT)
  */
 
 define('DMS_RUNNING', true);
@@ -150,7 +150,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <i class="bi bi-pencil me-1"></i> Edit Settlement
                 </a>
                 <a href="print.php?id=<?= $settlement['id'] ?>" target="_blank" class="btn btn-outline-primary btn-sm shadow-sm">
-                    <i class="bi bi-printer me-1"></i> Print Sheet (Photo 1/3)
+                    <i class="bi bi-printer me-1"></i> Print Sheet
                 </a>
             </div>
         </div>
@@ -195,10 +195,10 @@ require_once INCLUDES_PATH . '/topbar.php';
             </div>
         <?php endif; ?>
 
-        <!-- PRINTABLE SETTLEMENT SHEET (EXACT REPLICA OF PHOTO 1) -->
+        <!-- PRINTABLE SETTLEMENT SHEET -->
         <div class="card border-0 shadow-sm print-sheet mb-4">
             <div class="card-body p-4">
-                <!-- Title Header matching Photo 1: DAILY SALE RECIVED + CREDIT   17.11.26 -->
+                <!-- Title Header: DAILY SALE RECIVED + CREDIT -->
                 <div class="d-flex justify-content-between align-items-end pb-2 mb-2">
                     <div>
                         <h4 class="fw-bold mb-0 text-dark" style="font-family: Arial, sans-serif; letter-spacing: 0.5px;">
@@ -217,7 +217,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </div>
                 </div>
 
-                <!-- Table (Columns matching Photo 1: Sr. | Shop Name | Bill No. | Total Amount | Credit | Return | Cash) -->
+                <!-- Table (Columns: Sr. | Shop Name | Bill No. | Total Amount | Credit | Return | Cash) -->
                 <div class="table-responsive">
                     <table class="table table-bordered settle-table align-middle mb-0" style="border: 2px solid #000; font-size: 13px; color: #000;">
                         <thead>

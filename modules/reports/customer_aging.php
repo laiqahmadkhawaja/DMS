@@ -1,7 +1,7 @@
 <?php
 /**
  * DMS - Distribution Management System
- * Customer Receivables Aging & Parties Credit Analysis (Photo 6 Format)
+ * Customer Receivables Aging & Parties Credit Analysis
  */
 
 define('DMS_RUNNING', true);
@@ -226,7 +226,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <h4 class="mb-1 text-navy fw-bold">
                     <i class="bi bi-hourglass-split me-2"></i>Parties Credit & Aging Analysis
                 </h4>
-                <p class="text-muted small mb-0">Replication of client's <strong>Parties Credit</strong> sheet (Photo 6) with overdue aging brackets.</p>
+                <p class="text-muted small mb-0">Track customer receivables, overdue aging brackets, and pending credit balances.</p>
             </div>
             <div class="d-flex gap-2">
                 <a href="../customers/statement.php" class="btn btn-outline-secondary btn-sm">
@@ -371,7 +371,7 @@ require_once INCLUDES_PATH . '/topbar.php';
             </div>
         </div>
 
-        <!-- Printable Parties Credit Table (Photo 6 format) -->
+        <!-- Printable Parties Credit Table -->
         <div class="card border shadow-sm print-container bg-white">
             <div class="card-body p-4">
                 

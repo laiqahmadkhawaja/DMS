@@ -115,7 +115,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                 </a>
                 <div class="btn-group btn-group-sm">
                     <a href="print.php?id=<?= $invoice['id'] ?>" target="_blank" class="btn btn-primary shadow-sm">
-                        <i class="bi bi-printer me-1"></i> Print Bill (Photo 2/7)
+                        <i class="bi bi-printer me-1"></i> Print Bill
                     </a>
                     <a href="print.php?id=<?= $invoice['id'] ?>&mode=duplicate" target="_blank" class="btn btn-outline-primary shadow-sm" title="Print Customer + Office copy on single page">
                         <i class="bi bi-files me-1"></i> 2-up Duplicate

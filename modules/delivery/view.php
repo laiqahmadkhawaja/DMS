@@ -2,7 +2,7 @@
 /**
  * DMS - Distribution Management System
  * Delivery Runs - View & Print Delivery Run Sheet
- * Matches Client Photo 8 (DAILY SALE RECIVED + CREDIT - Blank Field Recovery Form)
+ * Daily Sale Received + Credit - Blank Field Recovery Form
  */
 
 define('DMS_RUNNING', true);
@@ -163,7 +163,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <i class="bi <?= $showFilled ? 'bi-file-earmark' : 'bi-check2-circle' ?> me-1"></i> <?= $showFilled ? 'Blank Field Form' : 'Show Settled Figures' ?>
                 </a>
                 <a href="print.php?id=<?= $run['id'] ?>&filled=<?= $showFilled ? '1' : '0' ?>" target="_blank" class="btn btn-outline-primary btn-sm shadow-sm">
-                    <i class="bi bi-printer me-1"></i> Print Sheet (Photo 8)
+                    <i class="bi bi-printer me-1"></i> Print Sheet
                 </a>
                 <?php if ($run['status'] !== 'completed'): ?>
                     <a href="../settlements/create.php?delivery_run_id=<?= $run['id'] ?>" class="btn btn-success btn-sm shadow-sm fw-bold">
@@ -173,10 +173,10 @@ require_once INCLUDES_PATH . '/topbar.php';
             </div>
         </div>
 
-        <!-- PRINTABLE FIELD RECOVERY SHEET (EXACT REPLICA OF PHOTO 8) -->
+        <!-- PRINTABLE FIELD RECOVERY SHEET (PRINTABLE FIELD RECOVERY SHEET) -->
         <div class="card border-0 shadow-sm print-sheet mb-5">
             <div class="card-body p-4">
-                <!-- Header (Exact title & date as Photo 8: DAILY SALE RECIVED + CREDIT   17.11.26) -->
+                <!-- Header (DAILY SALE RECIVED + CREDIT   17.11.26) -->
                 <div class="d-flex justify-content-between align-items-end pb-2 mb-2">
                     <div>
                         <h4 class="fw-bold mb-0 text-dark" style="font-family: Arial, sans-serif; letter-spacing: 0.5px;">
@@ -202,7 +202,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </div>
                 </div>
 
-                <!-- Table (Columns matching Photo 8 Enhanced: Sr. | Shop Name | Bill No. | Prev Bal | Bill Amt | Total Due | Cash | Return | Net Bal) -->
+                <!-- Table (Sr. | Shop Name | Bill No. | Prev Bal | Bill Amt | Total Due | Cash | Return | Net Bal) -->
                 <div class="table-responsive">
                     <table class="table table-bordered recovery-table align-middle mb-0" style="border: 2px solid #000; font-size: 13px; color: #000;">
                         <thead>

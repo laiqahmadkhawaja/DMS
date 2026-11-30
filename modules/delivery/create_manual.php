@@ -422,7 +422,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <i class="bi bi-check2-circle me-1"></i> Save Credit Sheet (F9)
                     </button>
                     <button type="submit" name="action" value="save_and_print" class="btn btn-success fw-bold px-4 shadow-sm">
-                        <i class="bi bi-printer me-1"></i> Save & Print Sheet (Photo 8)
+                        <i class="bi bi-printer me-1"></i> Save & Print Sheet
                     </button>
                 </div>
             </div>

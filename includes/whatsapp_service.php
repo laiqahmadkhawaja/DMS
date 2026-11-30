@@ -6,7 +6,7 @@
  * Supports sending:
  * - Direct Rich Text (Invoices, Receipts, Ledgers, Summaries)
  * - PDF Documents (Invoices, Load Sheets, Statement PDFs)
- * - Images (Receipts, Payment Proofs, Product Photos)
+ * - Images (Receipts, Payment Proofs, Product Images)
  * - Live Healthcheck & Session Status Pings
  */
 

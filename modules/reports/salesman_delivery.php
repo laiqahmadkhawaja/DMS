@@ -1,7 +1,7 @@
 <?php
 /**
  * DMS - Distribution Management System
- * Delivery Salesman Performance & Recovery Register (Photo 4 Format)
+ * Delivery Salesman Performance & Recovery Register
  */
 
 define('DMS_RUNNING', true);

@@ -451,7 +451,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                 </div>
             </div>
 
-            <!-- Consolidated Dispatch Summary (Matches Photo 5 & 9 TOTAL STOCK ISSUE SUMMARY) -->
+            <!-- Consolidated Dispatch Summary (TOTAL STOCK ISSUE SUMMARY) -->
             <div class="card border-0 shadow-sm mb-4">
                 <div class="card-header bg-navy text-white py-3 d-flex justify-content-between align-items-center">
                     <div>

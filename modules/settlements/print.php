@@ -2,7 +2,7 @@
 /**
  * DMS - Distribution Management System
  * Route Settlements - Standalone Print Settlement Sheet (DAILY SALE RECIVED + CREDIT)
- * Matches Client Photo 1 & Photo 3
+ * Settlement Sheet Print
  */
 
 define('DMS_RUNNING', true);

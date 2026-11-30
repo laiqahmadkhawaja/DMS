@@ -121,7 +121,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <h4 class="mb-1 text-navy fw-bold">
                     <i class="bi bi-cash-stack me-2"></i>Route Settlements & Daily Reconciliation
                 </h4>
-                <p class="text-muted small mb-0">Balance evening route returns: Invoices = Cash Collected + Credit Given + Returns (Photo 1)</p>
+                <p class="text-muted small mb-0">Balance evening route returns: Invoices = Cash Collected + Credit Given + Returns</p>
             </div>
             <div class="d-flex gap-2">
                 <?php if (has_permission('settlements_create')): ?>

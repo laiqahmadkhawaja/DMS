@@ -1,7 +1,7 @@
 <?php
 /**
  * DMS - Distribution Management System
- * Muzzam Daily Sale Received Register (Photo 1, 3, 8 Format)
+ * Daily Sale Received Register
  */
 
 define('DMS_RUNNING', true);
@@ -24,7 +24,7 @@ $toDate     = clean_input($_GET['to_date'] ?? $today);
 $bookerId   = !empty($_GET['booker_id']) ? (int)$_GET['booker_id'] : null;
 $salesmanId = !empty($_GET['salesman_id']) ? (int)$_GET['salesman_id'] : null;
 $supplierId = !empty($_GET['supplier_id']) ? (int)$_GET['supplier_id'] : null;
-$viewMode   = clean_input($_GET['view_mode'] ?? 'summary'); // 'summary' (Photo 8) or 'detailed' (Photo 1)
+$viewMode   = clean_input($_GET['view_mode'] ?? 'summary'); // 'summary' or 'detailed'
 
 // Fetch active suppliers first for dynamic partitioning
 $suppliers = db_fetch_all("SELECT id, supplier_code, supplier_name FROM suppliers WHERE is_deleted = 0 ORDER BY id ASC");
@@ -144,7 +144,7 @@ foreach ($dailySummary as $ds) {
     $grandTotals['returns']  += (float)$ds['return_amount'];
 }
 
-// Fetch Detailed Shop Breakdown (Matching Photo 1 & 3)
+// Fetch Detailed Shop Breakdown
 $detailedRows = [];
 if ($viewMode === 'detailed') {
     $detailedRows = db_fetch_all("
@@ -296,8 +296,8 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </div>
                     <div class="col-md-2 col-sm-12 d-flex gap-2">
                         <select name="view_mode" class="form-select form-select-sm">
-                            <option value="summary" <?= $viewMode === 'summary' ? 'selected' : '' ?>>Summary (Photo 8)</option>
-                            <option value="detailed" <?= $viewMode === 'detailed' ? 'selected' : '' ?>>Detailed (Photo 1)</option>
+                            <option value="summary" <?= $viewMode === 'summary' ? 'selected' : '' ?>>Summary View</option>
+                            <option value="detailed" <?= $viewMode === 'detailed' ? 'selected' : '' ?>>Detailed View</option>
                         </select>
                         <button type="submit" class="btn btn-primary btn-sm px-3">
                             <i class="bi bi-funnel"></i> Filter
@@ -396,7 +396,7 @@ require_once INCLUDES_PATH . '/topbar.php';
 
                 <?php if ($viewMode === 'summary'): ?>
                     
-                    <!-- SUMMARY VIEW (EXACT REPLICATION OF PHOTO 8 WITH COMPANY PARTITION) -->
+                    <!-- SUMMARY VIEW -->
                     <div class="table-responsive">
                         <table class="table table-bordered align-middle text-nowrap mb-0 font-monospace">
                             <thead class="table-warning border-dark text-dark fw-bold">
@@ -480,7 +480,7 @@ require_once INCLUDES_PATH . '/topbar.php';
 
                 <?php else: ?>
 
-                    <!-- DETAILED VIEW (EXACT REPLICATION OF PHOTO 1 & 3 WITH COMPANY PORTION) -->
+                    <!-- DETAILED VIEW -->
                     <div class="table-responsive">
                         <table class="table table-bordered align-middle text-nowrap mb-0 font-monospace">
                             <thead class="table-warning border-dark text-dark fw-bold">
