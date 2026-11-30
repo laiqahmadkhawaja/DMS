@@ -171,12 +171,6 @@ $lineHeight = $compactMode ? '19px' : '23px';
                     </td>
                 </tr>
             <?php endif; ?>
-            <tr style="background-color: #c99c04 !important; color: #000 !important; border-top: 1.5px solid #000 !important; border-bottom: 1.5px solid #000 !important;" class="fw-bold">
-                <td colspan="6" class="text-center text-uppercase" style="border: 1px solid #000 !important; padding: 2px 5px; font-size: <?= $fontSize ?>; letter-spacing: 1px;">Current Bill Total</td>
-                <td class="text-end pe-1" style="border: 1px solid #000 !important; padding: 2px 5px; font-size: <?= $fontSize ?>;">
-                    <?= number_format((float)$invoice['net_amount'], 0) ?>
-                </td>
-            </tr>
             <?php
             $prevBal = isset($invoice['previous_balance']) && $invoice['previous_balance'] !== null && $invoice['previous_balance'] !== ''
                 ? (float)$invoice['previous_balance']
@@ -192,8 +186,8 @@ $lineHeight = $compactMode ? '19px' : '23px';
                     <?= number_format($prevBal, 0) ?>
                 </td>
             </tr>
-            <tr style="background-color: #f1f5f9; color: #000; border-top: 1.5px solid #000 !important; border-bottom: 1.5px solid #000 !important;" class="fw-bold">
-                <td colspan="6" class="text-end text-uppercase" style="border: 1px solid #000 !important; padding: 2px 5px; font-size: <?= $fontSize ?>;">Total Payable:</td>
+            <tr style="background-color: #c99c04 !important; color: #000 !important; border-top: 1.5px solid #000 !important; border-bottom: 1.5px solid #000 !important;" class="fw-bold">
+                <td colspan="6" class="text-center text-uppercase" style="border: 1px solid #000 !important; padding: 2px 5px; font-size: <?= $fontSize ?>; letter-spacing: 1px;">Total</td>
                 <td class="text-end pe-1" style="border: 1px solid #000 !important; padding: 2px 5px; font-size: <?= $fontSize ?>;">
                     <?= number_format($totalPayable, 0) ?>
                 </td>

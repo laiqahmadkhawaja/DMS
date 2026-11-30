@@ -604,21 +604,29 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <!-- Real-time Order Totals Footer -->
                         <div class="pos-cart-footer">
                             <div class="row g-2 align-items-center mb-3">
-                                <div class="col-md-3 text-center border-end">
+                                <div class="col-6 col-md-2 text-center border-end">
                                     <div class="text-muted small">Total Cartons</div>
                                     <div class="fw-bold fs-6 text-dark" id="summaryTotalCartons">0 Ctns</div>
                                 </div>
-                                <div class="col-md-3 text-center border-end">
+                                <div class="col-6 col-md-2 text-center border-end">
                                     <div class="text-muted small">Total Pieces</div>
                                     <div class="fw-bold fs-6 text-dark" id="summaryTotalPieces">0 Pcs</div>
                                 </div>
-                                <div class="col-md-3 text-center border-end">
+                                <div class="col-6 col-md-2 text-center border-end">
                                     <div class="text-muted small" id="lblSummaryDiscount">Total Discount</div>
                                     <div class="fw-bold fs-6 text-danger" id="summaryDiscountAmount">Rs. 0.00</div>
                                 </div>
-                                <div class="col-md-3 text-center">
-                                    <div class="text-muted small">Net Order Amount</div>
-                                    <div class="fw-bold fs-5 text-navy" id="summaryNetAmount">Rs. 0.00</div>
+                                <div class="col-6 col-md-2 text-center border-end">
+                                    <div class="text-muted small">Current Order</div>
+                                    <div class="fw-bold fs-6 text-navy" id="summaryNetAmount">Rs. 0.00</div>
+                                </div>
+                                <div class="col-6 col-md-2 text-center border-end">
+                                    <div class="text-muted small">Previous Balance</div>
+                                    <div class="fw-bold fs-6 text-dark" id="summaryPreviousBalance">Rs. 0.00</div>
+                                </div>
+                                <div class="col-6 col-md-2 text-center bg-warning-subtle rounded py-1 border border-warning">
+                                    <div class="text-dark small fw-bold text-uppercase" style="font-size: 11px;">Total Net Payable</div>
+                                    <div class="fw-bold fs-5 text-dark" id="summaryTotalPayable">Rs. 0.00</div>
                                 </div>
                             </div>
 
@@ -668,6 +676,8 @@ document.addEventListener('DOMContentLoaded', function () {
         const opt = this.options[this.selectedIndex];
         if (!opt || !opt.value) {
             creditAlert.style.display = 'none';
+            window.currentCustomerBalance = 0;
+            recalculateAll();
             return;
         }
 
@@ -676,11 +686,15 @@ document.addEventListener('DOMContentLoaded', function () {
         const balance = parseFloat(opt.getAttribute('data-balance') || 0);
         const limit = parseFloat(opt.getAttribute('data-limit') || 0);
 
+        window.currentCustomerBalance = balance;
+
         if (areaId && !areaSelect.value) areaSelect.value = areaId;
         if (bookerId && !bookerSelect.value) bookerSelect.value = bookerId;
 
         creditAlert.style.display = 'block';
         creditInfo.innerHTML = `<i class="bi bi-wallet2 me-1"></i> Outstanding Balance: <strong><?= DEFAULT_CURRENCY ?> ${balance.toLocaleString('en-US', {minimumFractionDigits:2})}</strong> | Credit Limit: <?= DEFAULT_CURRENCY ?> ${limit.toLocaleString('en-US', {minimumFractionDigits:2})} ${balance > limit && limit > 0 ? '<span class="badge bg-danger ms-2">Limit Exceeded</span>' : ''}`;
+
+        recalculateAll();
     });
 
     if (customerSelect.value) {
@@ -1685,6 +1699,8 @@ function recalculateCartSummary() {
     }
 
     const netAmount = Math.max(0, grossAmount - discountAmt);
+    const prevBalance = typeof window.currentCustomerBalance === 'number' ? window.currentCustomerBalance : 0;
+    const totalPayable = netAmount + prevBalance;
 
     document.getElementById('cartItemCount').innerText = `${itemCount} item${itemCount === 1 ? '' : 's'}`;
     let ctnSummaryText = `${totalCartons.toLocaleString('en-US', {maximumFractionDigits:2})} Ctns`;
@@ -1693,6 +1709,17 @@ function recalculateCartSummary() {
     document.getElementById('summaryTotalPieces').innerText = `${totalPieces} Pcs`;
     document.getElementById('summaryDiscountAmount').innerText = `<?= DEFAULT_CURRENCY ?> ${discountAmt.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2})}`;
     document.getElementById('summaryNetAmount').innerText = `<?= DEFAULT_CURRENCY ?> ${netAmount.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2})}`;
+
+    const prevBalEl = document.getElementById('summaryPreviousBalance');
+    if (prevBalEl) {
+        prevBalEl.innerText = `<?= DEFAULT_CURRENCY ?> ${prevBalance.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2})}`;
+        prevBalEl.className = 'fw-bold fs-6 ' + (prevBalance > 0 ? 'text-danger' : (prevBalance < 0 ? 'text-success' : 'text-dark'));
+    }
+
+    const totPayEl = document.getElementById('summaryTotalPayable');
+    if (totPayEl) {
+        totPayEl.innerText = `<?= DEFAULT_CURRENCY ?> ${totalPayable.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2})}`;
+    }
 }
 </script>
 
