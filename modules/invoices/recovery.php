@@ -85,15 +85,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 $returnAmount = (float)$inv['return_amount'];
                 $balanceDue   = max(0.00, round($billNet - $currentPaid - $returnAmount, 2));
 
-                if ($cash > $balanceDue) {
-                    $cash = $balanceDue; // Cap to remaining balance
-                }
+                // Portion of cash that clears this bill (cannot exceed balanceDue)
+                $cashForBill = min($cash, $balanceDue);
+                $extraOldBalanceRecovery = max(0.00, round($cash - $cashForBill, 2));
 
                 if ($cash > 0) {
                     // 1. Generate Payment Receipt Number
                     $paymentNumber = generate_document_number(PREFIX_PAYMENT, 'customer_payments', 'payment_number');
 
-                    // 2. Insert into customer_payments
+                    // 2. Insert into customer_payments with full collected amount
                     $stmtCp = db()->prepare("
                         INSERT INTO customer_payments (
                             payment_number, payment_date, customer_id, salesman_id,
@@ -105,7 +105,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                             ?, ?, NOW()
                         )
                     ");
-                    $note = "Direct Recovery on Bill #{$inv['invoice_number']}" . ($remarks ? " | {$remarks}" : "");
+                    $note = "Direct Recovery on Bill #{$inv['invoice_number']}";
+                    if ($extraOldBalanceRecovery > 0) {
+                        $note .= " (Bill: " . format_currency($cashForBill) . " + Purana Udhaar Recovery: " . format_currency($extraOldBalanceRecovery) . ")";
+                    }
+                    if ($remarks) {
+                        $note .= " | {$remarks}";
+                    }
                     $stmtCp->execute([
                         $paymentNumber, $recoveryDate, $inv['customer_id'], $inv['salesman_id'],
                         $cash, $depositAccountId, $inv['invoice_number'],
@@ -113,12 +119,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     ]);
                     $paymentId = (int)db()->lastInsertId();
 
-                    // 3. Atomically decrease customer ledger balance
+                    // 3. Atomically decrease customer ledger balance by the FULL cash collected!
                     update_customer_balance($inv['customer_id'], $cash, 'decrease');
 
-                    // 4. Post Balanced General Ledger Journal Entry
-                    // Debit: Cash / Bank Account (Increases Liquid Asset)
-                    // Credit: Accounts Receivable 1020 (Decreases Receivables Asset)
+                    // 4. Post Balanced General Ledger Journal Entry for FULL cash collected!
+                    // Debit: Cash / Bank Account (Increases Liquid Asset by Full Cash)
+                    // Credit: Accounts Receivable 1020 (Decreases Receivables Asset by Full Cash)
                     $customerLabel = $inv['shop_name'] . ($inv['owner_name'] ? " ({$inv['owner_name']})" : "");
                     $journalHeader = [
                         'entry_date'     => $recoveryDate,
@@ -132,7 +138,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                             'account_id'  => $depositAccountId,
                             'debit'       => $cash,
                             'credit'      => 0.00,
-                            'description' => "Cash collected for Bill #{$inv['invoice_number']} from {$customerLabel}",
+                            'description' => "Cash collected for Bill #{$inv['invoice_number']} from {$customerLabel}" . ($extraOldBalanceRecovery > 0 ? " (includes " . format_currency($extraOldBalanceRecovery) . " old debt recovery)" : ""),
                             'party_type'  => null,
                             'party_id'    => null
                         ],
@@ -150,8 +156,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     $totalCashRecovered += $cash;
                 }
 
-                // Update invoice status & amounts
-                $newPaidAmount = round($currentPaid + $cash, 2);
+                // Update invoice status & amounts (applied cash strictly capped to billNet so invoice remains balanced)
+                $newPaidAmount = round($currentPaid + $cashForBill, 2);
                 $newCreditAmount = max(0.00, round($billNet - $newPaidAmount - $returnAmount, 2));
                 $newPaymentStatus = ($newPaidAmount >= $billNet) ? 'paid' : ($newPaidAmount > 0 ? 'partial' : 'unpaid');
 
@@ -479,7 +485,7 @@ require_once INCLUDES_PATH . '/header.php';
                                         $balanceDue  = max(0.00, round($netAmount - $paidAmount - $returnAmt, 2));
                                         $isSettled   = ($inv['status'] === 'settled');
                                     ?>
-                                        <tr class="recovery-row" id="row_<?= $inv['id'] ?>" data-balance="<?= $balanceDue ?>" data-net="<?= $netAmount ?>">
+                                        <tr class="recovery-row" id="row_<?= $inv['id'] ?>" data-balance="<?= $balanceDue ?>" data-net="<?= $netAmount ?>" data-custbal="<?= (float)$inv['current_balance'] ?>">
                                             <td class="ps-3 text-center">
                                                 <input type="checkbox" name="selected_invoices[]" value="<?= $inv['id'] ?>" 
                                                        class="form-check-input row-select-cb" 
@@ -496,7 +502,7 @@ require_once INCLUDES_PATH . '/header.php';
                                             <td class="small"><?= date('d-M-y', strtotime($inv['invoice_date'])) ?></td>
                                             <td>
                                                 <div class="fw-bold text-dark"><?= htmlspecialchars($inv['customer_name']) ?></div>
-                                                <small class="text-muted"><?= htmlspecialchars($inv['owner_name'] ?: '') ?> &bull; Bal: <span class="<?= (float)$inv['current_balance'] > 0 ? 'text-danger fw-semibold' : 'text-success' ?>"><?= format_currency((float)$inv['current_balance']) ?></span></small>
+                                                <small class="text-muted"><?= htmlspecialchars($inv['owner_name'] ?: '') ?> &bull; Total Ledger: <span class="<?= (float)$inv['current_balance'] > 0 ? 'text-danger fw-bold' : 'text-success' ?>" id="lbl_cust_curr_<?= $inv['id'] ?>"><?= format_currency((float)$inv['current_balance']) ?></span></small>
                                             </td>
                                             <td class="small"><span class="badge bg-light text-dark border"><?= htmlspecialchars($inv['area_name'] ?: '-') ?></span></td>
                                             <td class="small text-muted"><?= htmlspecialchars($inv['salesman_name'] ?: 'Direct Supply') ?></td>
@@ -506,7 +512,7 @@ require_once INCLUDES_PATH . '/header.php';
                                             <td>
                                                 <div class="input-group input-group-sm">
                                                     <span class="input-group-text bg-light text-muted py-0 px-2">Rs</span>
-                                                    <input type="number" step="0.01" min="0" max="<?= $balanceDue ?>" 
+                                                    <input type="number" step="0.01" min="0" 
                                                            name="items[<?= $inv['id'] ?>][cash]" 
                                                            id="cash_<?= $inv['id'] ?>" 
                                                            class="form-control form-control-sm text-end fw-bold text-success cash-input" 
@@ -515,8 +521,8 @@ require_once INCLUDES_PATH . '/header.php';
                                                            oninput="recalcRow(<?= $inv['id'] ?>)">
                                                 </div>
                                             </td>
-                                            <td class="text-end fw-semibold text-danger" id="lbl_rem_credit_<?= $inv['id'] ?>">
-                                                Rs 0.00
+                                            <td class="text-end" id="lbl_rem_credit_<?= $inv['id'] ?>">
+                                                <span class="badge bg-success"><i class="bi bi-check2-circle me-1"></i>100% Paid</span>
                                             </td>
                                             <td>
                                                 <input type="text" name="items[<?= $inv['id'] ?>][remarks]" 
@@ -593,23 +599,33 @@ function recalcRow(invId) {
     const row = document.getElementById('row_' + invId);
     if (!row) return;
 
-    const balanceDue = parseFloat(row.getAttribute('data-balance')) || 0;
-    const cashInp = document.getElementById('cash_' + invId);
-    let cash = parseFloat(cashInp.value) || 0;
+    const balanceDue   = parseFloat(row.getAttribute('data-balance')) || 0;
+    const custTotalBal = parseFloat(row.getAttribute('data-custbal')) || 0;
+    const cashInp      = document.getElementById('cash_' + invId);
+    let cash           = parseFloat(cashInp.value) || 0;
 
-    if (cash > balanceDue) {
-        cash = balanceDue;
-        cashInp.value = balanceDue.toFixed(2);
-    }
     if (cash < 0) {
         cash = 0;
         cashInp.value = '0.00';
     }
 
-    const remCredit = Math.max(0, balanceDue - cash);
-    const lblCredit = document.getElementById('lbl_rem_credit_' + invId);
-    if (lblCredit) {
-        lblCredit.innerText = 'Rs ' + remCredit.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    const cashForBill    = Math.min(cash, balanceDue);
+    const extraForOldBal = Math.max(0, cash - balanceDue);
+    const remBillCredit  = Math.max(0, balanceDue - cash);
+
+    const lblStatus = document.getElementById('lbl_rem_credit_' + invId);
+    if (lblStatus) {
+        if (cash >= balanceDue && balanceDue > 0) {
+            let badgeHtml = '<span class="badge bg-success"><i class="bi bi-check2-circle me-1"></i>100% Paid</span>';
+            if (extraForOldBal > 0) {
+                badgeHtml += `<small class="text-success fw-bold d-block mt-1">+Rs ${extraForOldBal.toLocaleString('en-US', {minimumFractionDigits:2})} to old ledger</small>`;
+            }
+            lblStatus.innerHTML = badgeHtml;
+        } else if (cash > 0 && cash < balanceDue) {
+            lblStatus.innerHTML = `<span class="badge bg-warning text-dark">Partial</span><small class="text-danger fw-semibold d-block mt-1">Bill Bal: Rs ${remBillCredit.toLocaleString('en-US', {minimumFractionDigits:2})}</small>`;
+        } else {
+            lblStatus.innerHTML = `<span class="badge bg-danger">Full Credit</span><small class="text-muted d-block mt-1">Rs ${remBillCredit.toLocaleString('en-US', {minimumFractionDigits:2})}</small>`;
+        }
     }
 
     recalcAll();
@@ -657,8 +673,7 @@ function fillFullCashForSelected() {
                 cashInp.value = balanceDue.toFixed(2);
             }
             const invId = cb.value;
-            const lblCredit = document.getElementById('lbl_rem_credit_' + invId);
-            if (lblCredit) lblCredit.innerText = 'Rs 0.00';
+            recalcRow(invId);
         }
     });
     recalcAll();
@@ -668,16 +683,12 @@ function markCreditForSelected() {
     document.querySelectorAll('.recovery-row').forEach(row => {
         const cb = row.querySelector('.row-select-cb');
         if (cb && cb.checked) {
-            const balanceDue = parseFloat(row.getAttribute('data-balance')) || 0;
             const cashInp = row.querySelector('.cash-input');
             if (cashInp) {
                 cashInp.value = '0.00';
             }
             const invId = cb.value;
-            const lblCredit = document.getElementById('lbl_rem_credit_' + invId);
-            if (lblCredit) {
-                lblCredit.innerText = 'Rs ' + balanceDue.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-            }
+            recalcRow(invId);
         }
     });
     recalcAll();
