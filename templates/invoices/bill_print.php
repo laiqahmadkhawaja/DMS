@@ -152,26 +152,6 @@ $lineHeight = $compactMode ? '19px' : '23px';
         <tfoot>
             <?php 
             $totDiscount = (float)($invoice['extra_discount_amount'] ?? 0) + (float)($invoice['item_discount_amount'] ?? 0);
-            if ($totDiscount > 0): 
-                $discLabel = (!empty($invoice['discount_mode']) && $invoice['discount_mode'] === 'subtotal') ? 'Subtotal Disc' : 'Discount';
-                if (!empty($invoice['subtotal_discount_percent']) && (float)$invoice['subtotal_discount_percent'] > 0) {
-                    $discLabel .= ' (' . (float)$invoice['subtotal_discount_percent'] . '%)';
-                }
-            ?>
-                <tr style="background-color: #fff; color: #000; border-top: 1px solid #000 !important;" class="fw-bold">
-                    <td colspan="6" class="text-end text-uppercase" style="border: 1px solid #000 !important; padding: 1px 5px; font-size: <?= $fontSize ?>;">Gross Total:</td>
-                    <td class="text-end pe-1" style="border: 1px solid #000 !important; padding: 1px 5px; font-size: <?= $fontSize ?>;">
-                        <?= number_format((float)$invoice['gross_amount'], 0) ?>
-                    </td>
-                </tr>
-                <tr style="background-color: #fff; color: #a00; border-top: 1px solid #000 !important;" class="fw-bold">
-                    <td colspan="6" class="text-end text-uppercase" style="border: 1px solid #000 !important; padding: 1px 5px; font-size: <?= $fontSize ?>;"><?= $discLabel ?>:</td>
-                    <td class="text-end pe-1" style="border: 1px solid #000 !important; padding: 1px 5px; font-size: <?= $fontSize ?>; color: #a00;">
-                        -<?= number_format($totDiscount, 0) ?>
-                    </td>
-                </tr>
-            <?php endif; ?>
-            <?php
             $prevBal = isset($invoice['previous_balance']) && $invoice['previous_balance'] !== null && $invoice['previous_balance'] !== ''
                 ? (float)$invoice['previous_balance']
                 : (function_exists('calculate_invoice_previous_balance') ? calculate_invoice_previous_balance($invoice) : (float)($invoice['customer_current_balance'] ?? 0));
@@ -179,30 +159,72 @@ $lineHeight = $compactMode ? '19px' : '23px';
             $totalPayable = round($prevBal + $billNet, 2);
             $paidAmt = (float)($invoice['paid_amount'] ?? 0);
             $remBalance = round($totalPayable - $paidAmt, 2);
+            $grossAmt = (float)$invoice['gross_amount'];
+
+            // Compute total cartons & pieces
+            $sumCtns = 0; $sumPacks = 0; $sumPcs = 0;
+            foreach ($invoiceItems as $it) {
+                $sumCtns += (float)($it['carton_qty'] ?? 0);
+                $sumPacks += (float)($it['pack_qty'] ?? 0);
+                $sumPcs += (float)($it['pcs_qty'] ?? 0);
+            }
+            $qtySummary = [];
+            if ($sumCtns > 0) $qtySummary[] = "{$sumCtns} Ctns";
+            if ($sumPacks > 0) $qtySummary[] = "{$sumPacks} Pck";
+            if ($sumPcs > 0) $qtySummary[] = "{$sumPcs} Pcs";
             ?>
-            <tr style="background-color: #fff; color: #000; border-top: 1px solid #000 !important;" class="fw-bold">
-                <td colspan="6" class="text-end text-uppercase" style="border: 1px solid #000 !important; padding: 1.5px 5px; font-size: <?= $fontSize ?>;">Previous Balance:</td>
-                <td class="text-end pe-1" style="border: 1px solid #000 !important; padding: 1.5px 5px; font-size: <?= $fontSize ?>;">
-                    <?= number_format($prevBal, 0) ?>
+            <!-- Subtotal Row -->
+            <tr style="background-color: #fff; color: #000; border-top: 1.5px solid #000 !important; border-bottom: 1px solid #000 !important;" class="fw-bold">
+                <td colspan="5" class="text-start ps-2 text-uppercase" style="border: 1px solid #000 !important; padding: 2px 5px; font-size: <?= $fontSize ?>;">
+                    <?= !empty($qtySummary) ? 'Total Qty: ' . implode(' + ', $qtySummary) : 'SUBTOTAL' ?>
+                </td>
+                <td class="text-end pe-1 text-uppercase" style="border: 1px solid #000 !important; padding: 2px 4px; font-size: <?= $fontSize ?>;">
+                    Subtotal:
+                </td>
+                <td class="text-end pe-1 fw-bold" style="border: 1px solid #000 !important; padding: 2px 5px; font-size: <?= $fontSize ?>;">
+                    <?= number_format($grossAmt, 0) ?>
                 </td>
             </tr>
-            <tr style="background-color: #c99c04 !important; color: #000 !important; border-top: 1.5px solid #000 !important; border-bottom: 1.5px solid #000 !important;" class="fw-bold">
-                <td colspan="6" class="text-center text-uppercase" style="border: 1px solid #000 !important; padding: 2px 5px; font-size: <?= $fontSize ?>; letter-spacing: 1px;">Total</td>
-                <td class="text-end pe-1" style="border: 1px solid #000 !important; padding: 2px 5px; font-size: <?= $fontSize ?>;">
-                    <?= number_format($totalPayable, 0) ?>
+
+            <!-- Last Row: Multi-Column Summary (Total Discount | Current Bill | Previous Balance | TOTAL NET PAYABLE) -->
+            <tr style="background-color: #fff; color: #000; border-top: 1px solid #000 !important; border-bottom: 1.5px solid #000 !important;" class="fw-bold">
+                <!-- 1. Total Discount -->
+                <td colspan="1" class="text-center" style="border: 1px solid #000 !important; padding: 3px 2px; vertical-align: middle; background-color: #fff;">
+                    <div style="font-size: <?= $compactMode ? '8.5px' : '9.5px' ?>; color: #555; text-transform: uppercase;">Total Discount</div>
+                    <div style="font-size: <?= $compactMode ? '11px' : '12px' ?>; font-weight: bold; color: <?= $totDiscount > 0 ? '#dc2626' : '#000' ?>;">
+                        <?= DEFAULT_CURRENCY ?> <?= number_format($totDiscount, 0) ?>
+                    </div>
+                </td>
+                <!-- 2. Current Bill -->
+                <td colspan="2" class="text-center" style="border: 1px solid #000 !important; padding: 3px 2px; vertical-align: middle; background-color: #fff;">
+                    <div style="font-size: <?= $compactMode ? '8.5px' : '9.5px' ?>; color: #555; text-transform: uppercase;">Current Bill</div>
+                    <div style="font-size: <?= $compactMode ? '11px' : '12px' ?>; font-weight: bold; color: #0f172a;">
+                        <?= DEFAULT_CURRENCY ?> <?= number_format($billNet, 0) ?>
+                    </div>
+                </td>
+                <!-- 3. Previous Balance -->
+                <td colspan="2" class="text-center" style="border: 1px solid #000 !important; padding: 3px 2px; vertical-align: middle; background-color: #fff;">
+                    <div style="font-size: <?= $compactMode ? '8.5px' : '9.5px' ?>; color: #555; text-transform: uppercase;">Previous Balance</div>
+                    <div style="font-size: <?= $compactMode ? '11px' : '12px' ?>; font-weight: bold; color: <?= $prevBal > 0 ? '#dc2626' : ($prevBal < 0 ? '#16a34a' : '#000') ?>;">
+                        <?= DEFAULT_CURRENCY ?> <?= number_format($prevBal, 0) ?>
+                    </div>
+                </td>
+                <!-- 4. TOTAL NET PAYABLE -->
+                <td colspan="2" class="text-center" style="background-color: #fef3c7 !important; border: 1.5px solid #d97706 !important; padding: 3px 2px; vertical-align: middle;">
+                    <div style="font-size: <?= $compactMode ? '8.5px' : '9.5px' ?>; font-weight: bold; color: #000; text-transform: uppercase; letter-spacing: 0.5px;">TOTAL NET PAYABLE</div>
+                    <div style="font-size: <?= $compactMode ? '12px' : '13px' ?>; font-weight: 800; color: #000;">
+                        <?= DEFAULT_CURRENCY ?> <?= number_format($totalPayable, 0) ?>
+                    </div>
                 </td>
             </tr>
+
             <?php if ($paidAmt > 0): ?>
-            <tr style="background-color: #fff; color: #166534; border-top: 1px solid #000 !important;" class="fw-bold">
-                <td colspan="6" class="text-end text-uppercase" style="border: 1px solid #000 !important; padding: 1.5px 5px; font-size: <?= $fontSize ?>;">Cash Paid:</td>
-                <td class="text-end pe-1" style="border: 1px solid #000 !important; padding: 1.5px 5px; font-size: <?= $fontSize ?>;">
-                    -<?= number_format($paidAmt, 0) ?>
+            <tr style="background-color: #fff; color: #000; border-top: 1px solid #000 !important;" class="fw-bold">
+                <td colspan="3" class="text-end text-uppercase text-success" style="border: 1px solid #000 !important; padding: 1.5px 5px; font-size: <?= $fontSize ?>;">
+                    Cash Paid: -<?= DEFAULT_CURRENCY ?> <?= number_format($paidAmt, 0) ?>
                 </td>
-            </tr>
-            <tr style="background-color: #fee2e2; color: #991b1b; border-top: 1.5px solid #000 !important; border-bottom: 1.5px solid #000 !important;" class="fw-bold">
-                <td colspan="6" class="text-end text-uppercase" style="border: 1px solid #000 !important; padding: 2px 5px; font-size: <?= $fontSize ?>;">Net Balance Due:</td>
-                <td class="text-end pe-1" style="border: 1px solid #000 !important; padding: 2px 5px; font-size: <?= $fontSize ?>;">
-                    <?= number_format($remBalance, 0) ?>
+                <td colspan="4" class="text-end text-uppercase text-danger" style="border: 1px solid #000 !important; padding: 1.5px 5px; font-size: <?= $fontSize ?>;">
+                    Net Balance Due: <?= DEFAULT_CURRENCY ?> <?= number_format($remBalance, 0) ?>
                 </td>
             </tr>
             <?php endif; ?>
