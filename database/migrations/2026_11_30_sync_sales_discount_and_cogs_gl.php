@@ -5,7 +5,9 @@
  * and Gross Sales are recorded in Account 4010, maintaining 100% double-entry GL balance.
  */
 
-define('DMS_RUNNING', true);
+if (!defined('DMS_RUNNING')) {
+    define('DMS_RUNNING', true);
+}
 require_once __DIR__ . '/../../config/config.php';
 require_once INCLUDES_PATH . '/accounting_functions.php';
 
@@ -23,6 +25,26 @@ try {
     }
 
     // 2. Synchronize Journal Entries for all sales invoices
+    $db->exec("
+        UPDATE journal_entries 
+        SET reference_type = 'sales_invoice' 
+        WHERE (reference_type = '' OR reference_type IS NULL OR reference_type = 'invoice') 
+          AND reference_id IN (SELECT id FROM sales_invoices)
+    ");
+
+    $db->exec("
+        UPDATE journal_entries 
+        SET reference_type = 'sales_return' 
+        WHERE (reference_type = '' OR reference_type IS NULL) 
+          AND reference_id IN (SELECT id FROM sales_returns)
+    ");
+
+    $db->exec("
+        UPDATE journal_entry_lines 
+        SET party_type = NULL, party_id = NULL 
+        WHERE account_id = 4020 AND (party_type IS NOT NULL OR party_id IS NOT NULL)
+    ");
+
     $invoices = $db->query("
         SELECT id, invoice_number, invoice_date, customer_id, gross_amount, item_discount_amount, extra_discount_amount, net_amount
         FROM sales_invoices
@@ -74,7 +96,7 @@ try {
                 if ($line4020) {
                     $db->prepare("
                         UPDATE journal_entry_lines 
-                        SET debit = ?, credit = 0.00, description = ?
+                        SET debit = ?, credit = 0.00, description = ?, party_type = NULL, party_id = NULL
                         WHERE id = ?
                     ")->execute([$allowedDisc, "Sales discount allowed on invoice #{$inv['invoice_number']}", $line4020['id']]);
                 } else {
@@ -103,7 +125,13 @@ try {
         }
     }
 
-    echo "[SUCCESS] Synchronized {$syncedCount} sales invoice journal entries with Account 4020 discounts.\n";
+    // 5. Recalculate customer balances for all active customers
+    $allCusts = $db->query("SELECT id FROM customers WHERE is_deleted = 0")->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($allCusts as $cid) {
+        recalculate_customer_balance((int)$cid);
+    }
+
+    echo "[SUCCESS] Synchronized {$syncedCount} sales invoice journal entries with Account 4020 discounts and recalculated customer balances.\n";
     echo "[SUCCESS] Migration 2026_11_30_sync_sales_discount_and_cogs_gl executed successfully.\n";
 
 } catch (Exception $e) {

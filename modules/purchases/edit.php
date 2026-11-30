@@ -521,20 +521,23 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         </div>
                                     </div>
 
-                                    <div class="prod-price-stock">
-                                        <div>
-                                            <div class="prod-price" style="font-size: 12.5px; line-height: 1.25; margin-bottom: 2px;">
-                                                Cost: <?= DEFAULT_CURRENCY ?> <?= number_format($purchaseCartonRate, 0) ?> <span class="text-muted fw-normal" style="font-size: 10px;">/ Ctn</span>
-                                            </div>
-                                            <div class="text-primary fw-semibold" style="font-size: 11px; line-height: 1.25; margin-bottom: 2px;">
-                                                <?= DEFAULT_CURRENCY ?> <?= number_format($packsPerCtn > 0 ? ($purchaseCartonRate / $packsPerCtn) : $purchaseCartonRate, 2) ?> <span class="text-muted fw-normal" style="font-size: 9.5px;">/ Pack</span>
-                                            </div>
-                                            <div class="text-secondary fw-semibold" style="font-size: 11px; line-height: 1.25;">
-                                                <?= DEFAULT_CURRENCY ?> <?= number_format($purchasePieceRate, 2) ?> <span class="text-muted fw-normal" style="font-size: 9.5px;">/ Pc</span>
-                                            </div>
-                                        </div>
-                                        <div class="prod-stock text-end">
-                                            <?= $isOutOfStock ? '0 avail' : htmlspecialchars($stockBreakdown['formatted']) . ' avail' ?>
+                                    <div class="prod-rates-row">
+                                        <span class="rate-item rate-ctn">
+                                            Cost: <?= DEFAULT_CURRENCY ?> <?= number_format($purchaseCartonRate, 0) ?> <span class="rate-unit">/ Ctn</span>
+                                        </span>
+                                        <span class="rate-sep">|</span>
+                                        <span class="rate-item rate-pack">
+                                            <?= DEFAULT_CURRENCY ?> <?= number_format($packsPerCtn > 0 ? ($purchaseCartonRate / $packsPerCtn) : $purchaseCartonRate, 2) ?> <span class="rate-unit">/ Pack</span>
+                                        </span>
+                                        <span class="rate-sep">|</span>
+                                        <span class="rate-item rate-pc">
+                                            <?= DEFAULT_CURRENCY ?> <?= number_format($purchasePieceRate, 2) ?> <span class="rate-unit">/ Pc</span>
+                                        </span>
+                                    </div>
+
+                                    <div class="prod-stock-row">
+                                        <div class="prod-stock <?= $isOutOfStock ? 'text-danger' : 'text-success' ?>">
+                                            <?= $isOutOfStock ? '<i class="bi bi-x-circle me-1"></i>Out of stock' : '<i class="bi bi-box-seam me-1"></i>' . htmlspecialchars($stockBreakdown['formatted']) . ' avail' ?>
                                         </div>
                                     </div>
                                 </div>
@@ -1112,12 +1115,14 @@ function addProductToCart(productId) {
     if (!prod) return;
 
     if (cartItems[productId]) {
-        if (cartItems[productId].unit === 'pcs') {
-            cartItems[productId].pcs_qty += cartItems[productId].pcs_per_ctn > 0 ? cartItems[productId].pcs_per_ctn : 1;
-        } else if (cartItems[productId].unit === 'pack') {
-            cartItems[productId].pack_qty += 1;
+        const item = cartItems[productId];
+        const curUnit = item.unit || 'ctn';
+        if (curUnit === 'pcs') {
+            item.pcs_qty = (parseFloat(item.pcs_qty) || 0) + 1;
+        } else if (curUnit === 'pack') {
+            item.pack_qty = (parseFloat(item.pack_qty) || 0) + 1;
         } else {
-            cartItems[productId].carton_qty += 1;
+            item.carton_qty = (parseFloat(item.carton_qty) || 0) + 1;
         }
         updateCartRow(productId);
     } else {
@@ -1162,7 +1167,13 @@ function addProductToCart(productId) {
         if (idx >= 0) highlightCard(idx);
     }
 
-    const rowInput = document.getElementById('input_carton_' + productId);
+    // Focus the active unit quantity input of the added row
+    const curUnit = (cartItems[productId] && cartItems[productId].unit) ? cartItems[productId].unit : 'ctn';
+    let targetInputId = 'input_carton_' + productId;
+    if (curUnit === 'pcs') targetInputId = 'input_pcs_' + productId;
+    else if (curUnit === 'pack') targetInputId = 'input_pack_' + productId;
+
+    const rowInput = document.getElementById(targetInputId);
     if (rowInput) {
         rowInput.focus();
         rowInput.select();
@@ -1221,6 +1232,13 @@ function onPurchaseUnitChange(productId, unit) {
     updateCartRow(productId);
     updateCardBadge(productId);
     recalculateCartSummary();
+
+    // Automatically focus and select the corresponding quantity field for instant changing
+    const activeInput = (unit === 'pcs') ? document.getElementById('input_pcs_' + productId) : ((unit === 'pack') ? document.getElementById('input_pack_' + productId) : document.getElementById('input_carton_' + productId));
+    if (activeInput) {
+        activeInput.focus();
+        activeInput.select();
+    }
 }
 
 function renderNewCartRow(productId) {
@@ -1508,10 +1526,11 @@ function updateCardBadge(productId) {
         if (item && (item.carton_qty > 0 || item.pack_qty > 0 || item.pcs_qty > 0)) {
             card.classList.add('in-cart');
             badge.classList.remove('d-none');
-            let badgeText = `${item.carton_qty} Ctn`;
-            if (item.pack_qty > 0) badgeText += ` +${item.pack_qty}k`;
-            if (item.pcs_qty > 0) badgeText += ` +${item.pcs_qty}p`;
-            badge.innerText = badgeText;
+            let parts = [];
+            if (item.carton_qty > 0) parts.push(`${item.carton_qty} Ctn`);
+            if (item.pack_qty > 0) parts.push(`${item.pack_qty} Pack`);
+            if (item.pcs_qty > 0) parts.push(`${item.pcs_qty} Pcs`);
+            badge.innerText = parts.length > 0 ? parts.join(' + ') : '0 in cart';
         } else {
             card.classList.remove('in-cart');
             badge.classList.add('d-none');

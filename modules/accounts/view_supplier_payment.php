@@ -90,9 +90,22 @@ require_once INCLUDES_PATH . '/topbar.php';
                     
                     <!-- Header -->
                     <div class="text-center border-bottom pb-3 mb-3">
+                        <?php
+                            $contactParts = [];
+                            if (!empty(CLIENT_PHONE)) {
+                                $contactParts[] = 'Phone: ' . htmlspecialchars(CLIENT_PHONE);
+                            }
+                            if (!empty(CLIENT_ADDRESS)) {
+                                $contactParts[] = 'Location: ' . htmlspecialchars(CLIENT_ADDRESS);
+                            } elseif (!empty(CLIENT_LOCATION)) {
+                                $contactParts[] = 'Location: ' . htmlspecialchars(CLIENT_LOCATION);
+                            }
+                        ?>
                         <h4 class="fw-bold mb-0 text-uppercase tracking-wider"><?= CLIENT_NAME ?></h4>
-                        <div class="text-muted small">Wholesale & FMCG Distribution • Gujranwala</div>
-                        <div class="text-muted small">Phone: 0300-0673276 | Location: Jandiala Bhagwala G.T. Road</div>
+                        <div class="text-muted small"><?= htmlspecialchars(get_setting('distributor_tagline', 'Wholesale & FMCG Distribution')) ?> &bull; <?= htmlspecialchars(get_setting('city', 'Gujranwala')) ?></div>
+                        <?php if (!empty($contactParts)): ?>
+                            <div class="text-muted small"><?= implode(' | ', $contactParts) ?></div>
+                        <?php endif; ?>
                         <div class="mt-2">
                             <span class="badge bg-danger text-white px-3 py-1 fs-6 text-uppercase">SUPPLIER DISBURSEMENT VOUCHER</span>
                         </div>

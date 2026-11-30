@@ -194,7 +194,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <th class="text-center">Mode</th>
                                 <th>Reference / Cheque</th>
                                 <th class="text-end">Amount Paid</th>
-                                <th class="text-center" style="width: 100px;">Actions</th>
+                                <th class="text-center" style="width: 120px;">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -233,7 +233,13 @@ require_once INCLUDES_PATH . '/topbar.php';
                                             <?= format_currency($row['amount']) ?>
                                         </td>
                                         <td class="text-center text-nowrap">
-                                            <a href="view_customer_payment.php?id=<?= $row['id'] ?>" class="btn btn-sm btn-outline-primary" title="Print Receipt">
+                                            <a href="view_customer_payment.php?id=<?= $row['id'] ?>" class="btn btn-sm btn-outline-info py-0 px-1 me-1" title="View Receipt">
+                                                <i class="bi bi-eye"></i>
+                                            </a>
+                                            <a href="edit_customer_payment.php?id=<?= $row['id'] ?>" class="btn btn-sm btn-outline-warning py-0 px-1 me-1" title="Edit Receipt">
+                                                <i class="bi bi-pencil"></i>
+                                            </a>
+                                            <a href="print_receipt.php?id=<?= $row['id'] ?>" target="_blank" class="btn btn-sm btn-outline-primary py-0 px-1" title="Print Slip">
                                                 <i class="bi bi-printer"></i>
                                             </a>
                                         </td>

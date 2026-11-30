@@ -83,6 +83,20 @@ function breakdown_base_pieces(float $totalPieces, float $packsPerCtn, float $pc
         $pieces = fmod($rem, $pcsPerPack);
     }
 
+    // Round the loose pieces to eliminate floating-point precision artifacts (e.g. 12.77999999999)
+    $roundedPieces = (int)round($pieces);
+    if ($pcsPerPack > 1.0 && $roundedPieces >= (int)$pcsPerPack) {
+        $packs += (int)floor($roundedPieces / $pcsPerPack);
+        $roundedPieces = (int)fmod($roundedPieces, $pcsPerPack);
+    }
+    if ($packsPerCtn > 0 && $packs >= (int)$packsPerCtn) {
+        $cartons += (int)floor($packs / $packsPerCtn);
+        $packs = (int)fmod($packs, $packsPerCtn);
+    }
+    $cartons = (int)$cartons;
+    $packs   = (int)$packs;
+    $pieces  = $roundedPieces;
+
     $majorLabel  = !empty($majorUnit) ? trim($majorUnit) : 'Ctn';
     $mediumLabel = !empty($mediumUnit) ? trim($mediumUnit) : 'Pck';
     $minorLabel  = !empty($minorUnit) ? trim($minorUnit) : 'Pcs';

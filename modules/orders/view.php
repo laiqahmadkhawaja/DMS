@@ -104,8 +104,10 @@ require_once INCLUDES_PATH . '/topbar.php';
     <div class="row align-items-start border-bottom pb-3 mb-3">
         <div class="col-6">
             <h4 class="fw-bold mb-0 text-dark"><?= e(CLIENT_NAME) ?></h4>
-            <div class="small text-muted"><?= e(CLIENT_LOCATION) ?></div>
-            <div class="small text-muted"><i class="bi bi-telephone me-1"></i><?= e(get_setting('distributor_phone', '0300-0673276')) ?></div>
+            <div class="small text-muted"><?= e(CLIENT_ADDRESS ?: CLIENT_LOCATION) ?></div>
+            <?php if (!empty(CLIENT_PHONE)): ?>
+                <div class="small text-muted"><i class="bi bi-telephone me-1"></i><?= e(CLIENT_PHONE) ?></div>
+            <?php endif; ?>
         </div>
         <div class="col-6 text-end">
             <h5 class="fw-bold text-primary font-monospace mb-1"><?= e($order['order_number']) ?></h5>

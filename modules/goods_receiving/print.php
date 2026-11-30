@@ -182,9 +182,14 @@ $padRows = max(8, count($items));
                 <h4 class="fw-bold mb-0 text-uppercase" style="letter-spacing: 0.5px;">
                     <?= CLIENT_NAME ?>
                 </h4>
-                <div class="fw-semibold text-dark" style="font-size: 11px; margin-top: 2px;">
-                    03000673276 &nbsp;&bull;&nbsp; Jandiala Bhagwala G.T. Road Gujranwala
+                <?php
+                    $headerContact = array_map('htmlspecialchars', array_filter([CLIENT_PHONE, CLIENT_ADDRESS ?: CLIENT_LOCATION]));
+                ?>
+                <?php if (!empty($headerContact)): ?>
+                <div class="fw-semibold text-dark client-contact" style="font-size: 11px; margin-top: 2px;">
+                    <?= implode(' &nbsp;&bull;&nbsp; ', $headerContact) ?>
                 </div>
+                <?php endif; ?>
                 <div class="fw-bold text-uppercase mt-1" style="font-size: 13px; letter-spacing: 1px;">
                     Warehouse Goods Received Note (GRN)
                 </div>

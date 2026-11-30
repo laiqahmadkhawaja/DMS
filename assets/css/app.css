@@ -958,8 +958,8 @@ input[type=number] {
 
 .pos-product-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(155px, 1fr));
-    gap: 10px;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 12px;
     padding: 12px;
     overflow-y: auto;
     max-height: 600px;
@@ -969,13 +969,13 @@ input[type=number] {
     background: #ffffff;
     border: 1.5px solid #e2e8f0;
     border-radius: 8px;
-    padding: 10px 10px 8px 10px;
+    padding: 12px 14px 10px 14px;
     cursor: pointer;
     transition: all 0.15s ease;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    min-height: 162px;
+    min-height: 130px;
     user-select: none;
     position: relative;
 }
@@ -1067,33 +1067,71 @@ input[type=number] {
     margin-bottom: 6px;
 }
 
-.pos-product-card .prod-price-stock {
+.pos-product-card .prod-rates-row {
     display: flex;
-    justify-content: space-between;
-    align-items: flex-end;
-    margin-top: auto;
-    padding-top: 5px;
-    border-top: 1px dashed #e2e8f0;
-    gap: 4px;
-}
-
-.pos-product-card .prod-price {
-    font-weight: 700;
-    font-size: 13px;
-    color: var(--dms-navy-dark);
+    align-items: center;
+    justify-content: space-around;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    padding: 6px 10px;
+    margin: 6px 0 8px 0;
+    font-size: 11.5px;
     line-height: 1.25;
 }
 
-.pos-product-card .prod-stock {
-    font-size: 10.5px;
-    font-weight: 600;
-    color: #059669;
-    text-align: right;
-    line-height: 1.2;
-    align-self: flex-end;
+.pos-product-card .prod-rates-row .rate-item {
+    font-weight: 700;
+    white-space: nowrap;
 }
 
-.pos-product-card.out-of-stock .prod-stock {
+.pos-product-card .prod-rates-row .rate-ctn {
+    color: var(--dms-navy-dark, #0f172a);
+}
+
+.pos-product-card .prod-rates-row .rate-pack {
+    color: #2563eb;
+}
+
+.pos-product-card .prod-rates-row .rate-pc {
+    color: #475569;
+}
+
+.pos-product-card .prod-rates-row .rate-sep {
+    color: #94a3b8;
+    font-weight: 400;
+    margin: 0 4px;
+    user-select: none;
+}
+
+.pos-product-card .prod-rates-row .rate-unit {
+    font-size: 10px;
+    font-weight: normal;
+    color: #64748b;
+    margin-left: 2px;
+}
+
+.pos-product-card .prod-stock-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: auto;
+    padding-top: 5px;
+    border-top: 1px dashed #e2e8f0;
+}
+
+.pos-product-card .prod-stock-row .prod-stock {
+    font-size: 11px;
+    font-weight: 600;
+    color: #059669;
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    width: 100%;
+}
+
+.pos-product-card.out-of-stock .prod-stock-row .prod-stock {
     color: #dc2626;
 }
 

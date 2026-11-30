@@ -119,7 +119,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     $res = run_pending_migrations();
     if (!empty($res['failed'])) {
         $msgType = 'danger';
-        $message = "Migration run finished with errors. Applied: " . count($res['applied']) . ", Failed: " . count($res['failed']);
+        $failedDetails = [];
+        foreach ($res['failed'] as $f) {
+            $failedDetails[] = htmlspecialchars($f['migration']) . ': ' . htmlspecialchars($f['output'] ?? 'Unknown error');
+        }
+        $message = "Migration run finished with errors. Applied: " . count($res['applied']) . ", Failed: " . count($res['failed']) . "<br><small class='font-monospace'>" . implode("<br>", $failedDetails) . "</small>";
     } elseif (!empty($res['applied'])) {
         $msgType = 'success';
         $message = "Successfully applied " . count($res['applied']) . " pending migration(s)! Database is now up to date.";
@@ -132,8 +136,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 $available = get_available_migration_files();
 $appliedRows = db_fetch_all("SELECT * FROM migrations ORDER BY id ASC");
 $appliedMap = [];
+$appliedSuccessCount = 0;
 foreach ($appliedRows as $row) {
     $appliedMap[$row['migration']] = $row;
+    if (($row['status'] ?? '') === 'success') {
+        $appliedSuccessCount++;
+    }
 }
 $pending = get_pending_migrations();
 ?>
@@ -189,7 +197,7 @@ $pending = get_pending_migrations();
             <div class="col-md-4">
                 <div class="card border-0 shadow-sm p-3 border-start border-success border-4 bg-white">
                     <div class="text-muted small fw-semibold">Applied in Database</div>
-                    <div class="fs-3 fw-bold text-success"><?= count($appliedRows) ?></div>
+                    <div class="fs-3 fw-bold text-success"><?= $appliedSuccessCount ?></div>
                     <div class="text-muted small">Recorded in <code>migrations</code> table</div>
                 </div>
             </div>
@@ -262,7 +270,10 @@ $pending = get_pending_migrations();
                                         <?php if ($m && $m['status'] === 'success'): ?>
                                             <span class="badge bg-success bg-opacity-10 text-success border border-success"><i class="bi bi-check-circle-fill me-1"></i> Applied</span>
                                         <?php elseif ($m && $m['status'] === 'failed'): ?>
-                                            <span class="badge bg-danger bg-opacity-10 text-danger border border-danger"><i class="bi bi-x-circle-fill me-1"></i> Failed</span>
+                                            <span class="badge bg-danger bg-opacity-10 text-danger border border-danger" title="<?= htmlspecialchars($m['output'] ?? '') ?>" style="cursor:help;"><i class="bi bi-x-circle-fill me-1"></i> Failed</span>
+                                            <?php if (!empty($m['output'])): ?>
+                                                <div class="text-danger small mt-1 font-monospace" style="font-size:0.75rem; max-width:300px;"><?= htmlspecialchars(mb_strimwidth($m['output'], 0, 150, '...')) ?></div>
+                                            <?php endif; ?>
                                         <?php else: ?>
                                             <span class="badge bg-warning bg-opacity-10 text-warning border border-warning"><i class="bi bi-clock-fill me-1"></i> Pending</span>
                                         <?php endif; ?>

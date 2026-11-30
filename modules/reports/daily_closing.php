@@ -595,7 +595,7 @@ require_once INCLUDES_PATH . '/topbar.php';
         <!-- PRINT HEADER (Only visible when printing) -->
         <div class="d-none d-print-block mb-4 text-center border-bottom pb-3">
             <h3 class="fw-bold mb-1"><?= e(CLIENT_NAME) ?></h3>
-            <p class="mb-1 text-muted small"><?= htmlspecialchars(get_setting('distributor_address', 'Jandiala Bhagwala G.T. Road Gujranwala')) ?> | Ph: <?= htmlspecialchars(get_setting('distributor_phone', '03000673276')) ?></p>
+            <p class="mb-1 text-muted small"><?= htmlspecialchars(CLIENT_ADDRESS ?: CLIENT_LOCATION) ?><?= !empty(CLIENT_PHONE) ? ' | Ph: ' . htmlspecialchars(CLIENT_PHONE) : '' ?></p>
             <h5 class="fw-bold text-uppercase mt-2 border-top border-bottom py-1 d-inline-block">
                 Daily Business Closing Sheet
             </h5>

@@ -103,6 +103,79 @@ function get_pending_migrations(): array {
 }
 
 /**
+ * Accurately find the PHP CLI binary across CLI, Apache (mod_php/WAMP), Nginx, FPM, CGI, and platforms.
+ * Returns verified path to php.exe / php, or null if no valid CLI binary is found.
+ */
+function get_php_cli_binary(): ?string {
+    static $resolvedBinary = false;
+    if ($resolvedBinary !== false) {
+        return $resolvedBinary;
+    }
+
+    $candidates = [];
+
+    // 1. Check PHP_BINARY if already pointing to a CLI interpreter
+    if (defined('PHP_BINARY') && !empty(PHP_BINARY)) {
+        $base = strtolower(basename(PHP_BINARY));
+        if ($base === 'php.exe' || $base === 'php') {
+            $candidates[] = PHP_BINARY;
+        } elseif (str_contains($base, 'php-cgi')) {
+            $candidates[] = dirname(PHP_BINARY) . DIRECTORY_SEPARATOR . (DIRECTORY_SEPARATOR === '\\' ? 'php.exe' : 'php');
+        }
+    }
+
+    // 2. From ini extension_dir (very reliable in WAMP, XAMPP, and Windows setups)
+    $extDir = ini_get('extension_dir');
+    if (!empty($extDir)) {
+        $phpDir = dirname($extDir);
+        $candidates[] = $phpDir . DIRECTORY_SEPARATOR . 'php.exe';
+        $candidates[] = $phpDir . DIRECTORY_SEPARATOR . 'php';
+    }
+
+    // 3. From PHP_BINDIR
+    if (defined('PHP_BINDIR') && !empty(PHP_BINDIR)) {
+        $candidates[] = PHP_BINDIR . DIRECTORY_SEPARATOR . (DIRECTORY_SEPARATOR === '\\' ? 'php.exe' : 'php');
+    }
+
+    // 4. Common Windows WAMP / XAMPP paths
+    if (DIRECTORY_SEPARATOR === '\\') {
+        $version = PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . '.' . PHP_RELEASE_VERSION;
+        $candidates[] = "C:\\wamp64\\bin\\php\\php{$version}\\php.exe";
+        $candidates[] = "C:\\xampp\\php\\php.exe";
+        $candidates[] = "C:\\php\\php.exe";
+    } else {
+        $candidates[] = '/usr/bin/php';
+        $candidates[] = '/usr/local/bin/php';
+    }
+
+    foreach ($candidates as $candidate) {
+        if (!empty($candidate) && file_exists($candidate) && is_file($candidate)) {
+            $base = strtolower(basename($candidate));
+            if ($base === 'php.exe' || $base === 'php') {
+                $resolvedBinary = $candidate;
+                return $resolvedBinary;
+            }
+        }
+    }
+
+    // 5. Try environment PATH via where / which
+    if (function_exists('exec')) {
+        $cmd = (DIRECTORY_SEPARATOR === '\\') ? 'where.exe php 2>nul' : 'which php 2>/dev/null';
+        $out = @exec($cmd);
+        if (!empty($out) && file_exists($out) && is_file($out)) {
+            $base = strtolower(basename($out));
+            if ($base === 'php.exe' || $base === 'php') {
+                $resolvedBinary = $out;
+                return $resolvedBinary;
+            }
+        }
+    }
+
+    $resolvedBinary = null;
+    return null;
+}
+
+/**
  * Execute a single migration file safely
  *
  * @param string $filename Migration filename (e.g. 2026_11_27_mobile_app.php)
@@ -122,14 +195,8 @@ function execute_migration_file(string $filename): array {
     $output = '';
     $success = false;
 
-    // Strategy 1: Subprocess execution via PHP CLI binary (Isolates memory, errors & prevents exit() killing main process)
-    $phpBinary = PHP_BINARY;
-    if (str_contains(basename($phpBinary), 'php-cgi')) {
-        $cliCandidate = dirname($phpBinary) . DIRECTORY_SEPARATOR . 'php.exe';
-        if (file_exists($cliCandidate)) {
-            $phpBinary = $cliCandidate;
-        }
-    }
+    // Strategy 1: Subprocess execution via verified PHP CLI binary (Isolates memory, errors & prevents exit() killing main process)
+    $phpBinary = get_php_cli_binary();
 
     if (!empty($phpBinary) && file_exists($phpBinary) && function_exists('proc_open')) {
         $descriptors = [
@@ -152,11 +219,15 @@ function execute_migration_file(string $filename): array {
             $success = ($exitCode === 0);
             $durationMs = (int)round((microtime(true) - $startTime) * 1000);
 
-            return [
-                'success'     => $success,
-                'output'      => $output,
-                'duration_ms' => $durationMs
-            ];
+            // If the subprocess succeeded or returned script output, return result
+            // Only if subprocess failed to start or produced empty output without success, fall back to Strategy 2
+            if ($success || !empty($output)) {
+                return [
+                    'success'     => $success,
+                    'output'      => $output,
+                    'duration_ms' => $durationMs
+                ];
+            }
         }
     }
 
