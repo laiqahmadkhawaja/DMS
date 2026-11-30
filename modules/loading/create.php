@@ -333,7 +333,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         </div>
                         <div class="col-md-3">
                             <label class="form-label small fw-bold">Delivery Date <span class="text-danger">*</span></label>
-                            <input type="date" name="delivery_date" id="deliveryDate" class="form-control" value="<?= date('Y-m-d', strtotime('+1 day')) ?>" required>
+                            <input type="date" name="delivery_date" id="deliveryDate" class="form-control" value="<?= date('Y-m-d') ?>" required>
                         </div>
                         <div class="col-md-3">
                             <label class="form-label small fw-bold">Delivery Salesman <span class="text-danger">*</span></label>

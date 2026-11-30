@@ -260,14 +260,14 @@ if ($selectedCust) {
         SELECT COALESCE(SUM(debit), 0) 
         FROM journal_entry_lines jel
         JOIN journal_entries je ON je.id = jel.journal_entry_id
-        WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.entry_date < ?
+        WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.entry_date < ? AND je.is_posted = 1
     ", [$customerId, $fromDate]);
 
     $preCredits = (float)db_fetch_val("
         SELECT COALESCE(SUM(credit), 0) 
         FROM journal_entry_lines jel
         JOIN journal_entries je ON je.id = jel.journal_entry_id
-        WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.entry_date < ?
+        WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.entry_date < ? AND je.is_posted = 1
     ", [$customerId, $fromDate]);
 
     $openingBal = $baseOpening + ($preDebits - $preCredits);
@@ -279,7 +279,7 @@ if ($selectedCust) {
             jel.description, jel.debit, jel.credit
         FROM journal_entry_lines jel
         JOIN journal_entries je ON je.id = jel.journal_entry_id
-        WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.entry_date BETWEEN ? AND ?
+        WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.entry_date BETWEEN ? AND ? AND je.is_posted = 1
         ORDER BY je.entry_date ASC, je.id ASC
     ";
     $ledgerEntries = db_fetch_all($sqlTransactions, [$customerId, $fromDate, $toDate]);

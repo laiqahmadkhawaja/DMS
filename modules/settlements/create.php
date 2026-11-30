@@ -796,11 +796,11 @@ function renderSettlementTable() {
                 </td>
                 <td class="text-center fw-bold text-dark fs-6">${billAmt.toFixed(0)}</td>
                 <td>
-                    <input type="number" name="items[${b.invoice_id}][credit]" class="form-control form-control-sm text-center credit-inp" step="1" min="0" placeholder="0" value="${initialCredit}">
+                    <input type="number" name="items[${b.invoice_id}][credit]" class="form-control form-control-sm text-center credit-inp" step="0.01" min="0" placeholder="0" value="${initialCredit}">
                 </td>
                 <td>
                     <div class="input-group input-group-sm">
-                        <input type="number" name="items[${b.invoice_id}][return]" id="return_inp_${b.invoice_id}" class="form-control form-control-sm text-center return-inp" step="1" min="0" placeholder="0" value="${initialReturn}">
+                        <input type="number" name="items[${b.invoice_id}][return]" id="return_inp_${b.invoice_id}" class="form-control form-control-sm text-center return-inp" step="0.01" min="0" placeholder="0" value="${initialReturn}">
                         <button type="button" class="btn btn-outline-secondary btn-sm px-1 py-0" onclick="openBillReturnModal(${idx})" title="Select exact return items from this bill">
                             <i class="bi bi-box-seam" style="font-size: 11px;"></i>
                         </button>
@@ -811,7 +811,7 @@ function renderSettlementTable() {
                     </div>
                 </td>
                 <td>
-                    <input type="number" name="items[${b.invoice_id}][cash]" class="form-control form-control-sm text-center cash-inp fw-bold text-success" step="1" min="0" placeholder="0" value="${initialCash}">
+                    <input type="number" name="items[${b.invoice_id}][cash]" class="form-control form-control-sm text-center cash-inp fw-bold text-success" step="0.01" min="0" placeholder="0" value="${initialCash}">
                 </td>
                 <td class="text-center fw-bold diff-cell ${Math.abs(parseFloat(initialDiff)) <= 0 ? 'text-success' : 'text-danger'}">
                     ${initialDiff}
