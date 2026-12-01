@@ -90,13 +90,13 @@ $lineHeight = $compactMode ? '19px' : '23px';
     <table class="table table-bordered table-sm invoice-items-table mb-1" style="width: 100% !important; table-layout: fixed; border: 1.5px solid #000 !important; border-collapse: collapse !important; font-size: <?= $fontSize ?>; color: #000;">
         <thead>
             <tr style="background-color: #f8f9fa; border-bottom: 1.5px solid #000 !important;" class="text-center fw-bold">
-                <th style="width: 36%; border: 1px solid #000 !important; padding: 3px 5px; text-align: left;" class="text-start ps-1">Product</th>
-                <th style="width: 10%; border: 1px solid #000 !important; padding: 3px 2px; text-align: center;">Carton</th>
-                <th style="width: 11%; border: 1px solid #000 !important; padding: 3px 2px; text-align: center;">Con. Pkng</th>
-                <th style="width: 13%; border: 1px solid #000 !important; padding: 3px 2px; text-align: center;">Box / Packets</th>
+                <th style="width: 35%; border: 1px solid #000 !important; padding: 3px 5px; text-align: left;" class="text-start ps-1">Product</th>
+                <th style="width: 9%; border: 1px solid #000 !important; padding: 3px 2px; text-align: center;">Carton</th>
+                <th style="width: 10%; border: 1px solid #000 !important; padding: 3px 2px; text-align: center;">Con. Pkng</th>
+                <th style="width: 11%; border: 1px solid #000 !important; padding: 3px 2px; text-align: center;">Box / Packets</th>
                 <th style="width: 8%; border: 1px solid #000 !important; padding: 3px 2px; text-align: center;">Qty</th>
-                <th style="width: 11%; border: 1px solid #000 !important; padding: 3px 4px; text-align: right; padding-right: 5px;">Unit Prize</th>
-                <th style="width: 11%; border: 1px solid #000 !important; padding: 3px 5px; text-align: right;" class="text-end pe-1">Total</th>
+                <th style="width: 12%; border: 1px solid #000 !important; padding: 3px 4px; text-align: right; padding-right: 5px;">Unit Prize</th>
+                <th style="width: 15%; border: 1px solid #000 !important; padding: 3px 5px; text-align: right;" class="text-end pe-1">Total</th>
             </tr>
         </thead>
         <tbody>
@@ -175,13 +175,13 @@ $lineHeight = $compactMode ? '19px' : '23px';
             ?>
             <!-- Subtotal Row -->
             <tr style="background-color: #fff; color: #000; border-top: 1.5px solid #000 !important; border-bottom: 1px solid #000 !important;" class="fw-bold">
-                <td colspan="5" class="text-start ps-2 text-uppercase" style="border: 1px solid #000 !important; padding: 2px 5px; font-size: <?= $fontSize ?>;">
+                <td colspan="4" class="text-start ps-2 text-uppercase" style="border: 1px solid #000 !important; padding: 2px 5px; font-size: <?= $fontSize ?>;">
                     <?= !empty($qtySummary) ? 'Total Qty: ' . implode(' + ', $qtySummary) : 'SUBTOTAL' ?>
                 </td>
-                <td class="text-end pe-1 text-uppercase" style="border: 1px solid #000 !important; padding: 2px 4px; font-size: <?= $fontSize ?>;">
+                <td colspan="2" class="text-end pe-2 text-uppercase" style="border: 1px solid #000 !important; padding: 2px 6px; font-size: <?= $fontSize ?>; white-space: nowrap;">
                     Subtotal:
                 </td>
-                <td class="text-end pe-1 fw-bold" style="border: 1px solid #000 !important; padding: 2px 5px; font-size: <?= $fontSize ?>;">
+                <td class="text-end pe-1 fw-bold" style="border: 1px solid #000 !important; padding: 2px 5px; font-size: <?= $fontSize ?>; white-space: nowrap;">
                     <?= number_format($grossAmt, 0) ?>
                 </td>
             </tr>
