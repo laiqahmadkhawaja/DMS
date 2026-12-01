@@ -585,3 +585,299 @@ function is_gdrive_backup_feature_enabled(bool $forceFresh = false): bool {
 function get_default_pricing_mode(): string {
     return get_setting('default_pricing_mode', 'wholesale') === 'mrp' ? 'mrp' : 'wholesale';
 }
+
+/**
+ * Render a customer name as a subtle link that opens their ledger in a new tab
+ * without altering the surrounding text formatting (underline + pointer on hover).
+ *
+ * @param int|string|null $customerId
+ * @param string $label
+ * @param string $extraClass
+ * @return string
+ */
+function customer_ledger_link($customerId, string $label, string $extraClass = ''): string {
+    $cid = (int)$customerId;
+    $safeLabel = htmlspecialchars($label, ENT_QUOTES, 'UTF-8');
+    if ($cid <= 0) {
+        return $safeLabel;
+    }
+    $classAttr = trim('customer-ledger-link ' . $extraClass);
+    $url = APP_URL . '/modules/customers/statement.php?view=single&id=' . $cid;
+    return '<a href="' . htmlspecialchars($url, ENT_QUOTES, 'UTF-8') . '" target="_blank" rel="noopener noreferrer" class="' . htmlspecialchars($classAttr, ENT_QUOTES, 'UTF-8') . '" title="Open Customer Ledger">' . $safeLabel . '</a>';
+}
+
+/**
+ * Resolve default customer ledger date range so opening a ledger shows full
+ * transaction history rather than collapsing to a single day on the 1st of a month.
+ *
+ * @param int $customerId
+ * @param string|null $rawFrom
+ * @param string|null $rawTo
+ * @return array{0: string, 1: string}
+ */
+function resolve_customer_ledger_date_range(int $customerId, ?string $rawFrom, ?string $rawTo): array {
+    $rawFrom = trim((string)$rawFrom);
+    $rawTo   = trim((string)$rawTo);
+    $today   = date('Y-m-d');
+    $fallbackFrom = date('Y-m-01', strtotime('-1 month'));
+
+    $bounds = null;
+    if ($customerId > 0 && ($rawFrom === '' || $rawTo === '')) {
+        $bounds = db_fetch_one("
+            SELECT MIN(je.entry_date) as min_date, MAX(je.entry_date) as max_date
+            FROM journal_entry_lines jel
+            JOIN journal_entries je ON je.id = jel.journal_entry_id
+            WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.is_posted = 1
+        ", [$customerId]);
+    }
+
+    if ($rawFrom !== '') {
+        $fromDate = sanitize_input($rawFrom);
+    } elseif (!empty($bounds['min_date'])) {
+        $fromDate = $bounds['min_date'];
+    } else {
+        $fromDate = $fallbackFrom;
+    }
+
+    if ($rawTo !== '') {
+        $toDate = sanitize_input($rawTo);
+    } else {
+        $toDate = $today;
+        if (!empty($bounds['max_date']) && $bounds['max_date'] > $toDate) {
+            $toDate = $bounds['max_date'];
+        }
+    }
+
+    return [$fromDate, $toDate];
+}
+
+/**
+ * Build a map of uppercased invoice_number => invoice_id for all invoice numbers
+ * referenced in a list of ledger entries.
+ *
+ * @param array $ledgerEntries
+ * @return array<string, int>
+ */
+function build_ledger_invoice_map(array $ledgerEntries): array {
+    $numbers = [];
+    foreach ($ledgerEntries as $entry) {
+        $desc = (string)($entry['description'] ?? '');
+        if (preg_match_all('/\b(INV-[A-Z0-9-]+)\b/i', $desc, $matches)) {
+            foreach ($matches[1] as $invNum) {
+                $numbers[strtoupper($invNum)] = true;
+            }
+        }
+    }
+    if (empty($numbers)) {
+        return [];
+    }
+
+    $keys = array_keys($numbers);
+    $placeholders = implode(',', array_fill(0, count($keys), '?'));
+    $rows = db_fetch_all("
+        SELECT id, invoice_number
+        FROM sales_invoices
+        WHERE invoice_number IN ({$placeholders})
+    ", $keys);
+
+    $map = [];
+    foreach ($rows as $r) {
+        $map[strtoupper((string)$r['invoice_number'])] = (int)$r['id'];
+    }
+    return $map;
+}
+
+/**
+ * Format a customer ledger description with clickable real-time links to referenced invoices.
+ *
+ * @param array $entry
+ * @param array<string, int> $invoiceIdMap
+ * @return string
+ */
+function format_ledger_description(array $entry, array $invoiceIdMap = []): string {
+    $rawDesc = (string)($entry['description'] ?? '');
+    $safeDesc = htmlspecialchars($rawDesc, ENT_QUOTES, 'UTF-8');
+    $refType = (string)($entry['reference_type'] ?? '');
+    $refId = (int)($entry['reference_id'] ?? 0);
+    $linkedAny = false;
+
+    $result = preg_replace_callback(
+        '/(#?\b(INV-[A-Z0-9-]+)\b)/i',
+        function ($m) use ($invoiceIdMap, $refType, $refId, &$linkedAny) {
+            $fullToken = $m[1];
+            $invNumber = strtoupper($m[2]);
+            $invId = $invoiceIdMap[$invNumber] ?? 0;
+            if ($invId <= 0 && in_array($refType, ['sales_invoice', 'invoice'], true) && $refId > 0) {
+                $invId = $refId;
+            }
+            if ($invId <= 0) {
+                return $fullToken;
+            }
+            $linkedAny = true;
+            $url = htmlspecialchars(APP_URL . '/modules/invoices/view.php?id=' . $invId, ENT_QUOTES, 'UTF-8');
+            return '<a href="' . $url . '" target="_blank" rel="noopener noreferrer" class="fw-semibold text-primary ledger-doc-link" title="View Invoice in Real Time">' . $fullToken . '</a>';
+        },
+        $safeDesc
+    );
+
+    if (!$linkedAny && in_array($refType, ['sales_invoice', 'invoice'], true) && $refId > 0) {
+        $url = htmlspecialchars(APP_URL . '/modules/invoices/view.php?id=' . $refId, ENT_QUOTES, 'UTF-8');
+        return '<a href="' . $url . '" target="_blank" rel="noopener noreferrer" class="fw-semibold text-primary ledger-doc-link" title="View Invoice in Real Time">' . $safeDesc . '</a>';
+    }
+
+    return $result;
+}
+
+/**
+ * Render a ledger voucher badge, linked in a new tab when tied to a document.
+ *
+ * @param array $entry
+ * @return string
+ */
+function format_ledger_voucher_badge(array $entry): string {
+    $label = htmlspecialchars((string)($entry['entry_number'] ?: 'JV'), ENT_QUOTES, 'UTF-8');
+    $refType = (string)($entry['reference_type'] ?? '');
+    $refId = (int)($entry['reference_id'] ?? 0);
+
+    $path = null;
+    if ($refId > 0) {
+        if (in_array($refType, ['sales_invoice', 'invoice'], true)) {
+            $path = '/modules/invoices/view.php?id=' . $refId;
+        } elseif ($refType === 'settlement') {
+            $path = '/modules/settlements/view.php?id=' . $refId;
+        } elseif ($refType === 'cash_receipt') {
+            $path = '/modules/accounts/view_customer_payment.php?id=' . $refId;
+        } elseif ($refType === 'sales_return') {
+            $path = '/modules/returns/view.php?id=' . $refId;
+        }
+    }
+
+    $badge = '<span class="badge bg-light text-dark border font-monospace">' . $label . '</span>';
+    if ($path === null) {
+        return $badge;
+    }
+
+    $url = htmlspecialchars(APP_URL . $path, ENT_QUOTES, 'UTF-8');
+    return '<a href="' . $url . '" target="_blank" rel="noopener noreferrer" class="text-decoration-none" title="Open Voucher">' . $badge . '</a>';
+}
+
+/**
+ * Fetch delivery run bills with authoritative bill amounts, settled amounts,
+ * and audited customer previous balances for both view and print sheets.
+ *
+ * @param int $runId
+ * @param array $run
+ * @param array|null $settlement
+ * @return array
+ */
+function fetch_delivery_run_bills(int $runId, array $run, ?array $settlement = null): array {
+    $settlementId = $settlement ? (int)$settlement['id'] : 0;
+    $isSettled = !empty($settlement) || (($run['status'] ?? '') === 'completed');
+    $isManual = (($run['run_type'] ?? '') === 'manual');
+
+    $bills = db_fetch_all("
+        SELECT 
+            drb.*,
+            COALESCE(inv.invoice_number, drb.bill_number, CONCAT('REC-', COALESCE(c_direct.id, c_inv.id))) as invoice_number,
+            inv.invoice_date,
+            CASE 
+                WHEN drb.invoice_id IS NOT NULL THEN COALESCE(inv.net_amount, drb.bill_amount, 0)
+                ELSE COALESCE(drb.bill_amount, 0)
+            END as net_amount,
+            COALESCE(inv.paid_amount, 0) as paid_amount,
+            COALESCE(inv.credit_amount, 0) as credit_amount,
+            COALESCE(inv.return_amount, 0) as return_amount,
+            inv.previous_balance as inv_previous_balance,
+            inv.status as inv_status,
+            COALESCE(inv.customer_id, drb.customer_id) as resolved_customer_id,
+            si.cash_amount as settled_cash,
+            si.credit_amount as settled_credit,
+            si.return_amount as settled_return,
+            COALESCE(c_inv.shop_name, c_direct.shop_name) as shop_name,
+            COALESCE(c_inv.current_balance, c_direct.current_balance, 0) as customer_current_balance,
+            COALESCE(c_inv.phone, c_direct.phone) as customer_phone,
+            COALESCE(c_inv.address, c_direct.address) as customer_address,
+            COALESCE(a_inv.area_name, a_direct.area_name, a_run.area_name, '-') as area_name,
+            COALESCE(b_inv.booker_name, b_direct.booker_name, '-') as booker_name
+        FROM delivery_run_bills drb
+        LEFT JOIN sales_invoices inv ON drb.invoice_id = inv.id
+        LEFT JOIN settlement_items si ON (si.invoice_id = inv.id AND si.settlement_id = ?)
+        LEFT JOIN customers c_inv ON inv.customer_id = c_inv.id
+        LEFT JOIN customers c_direct ON drb.customer_id = c_direct.id
+        LEFT JOIN areas a_inv ON inv.area_id = a_inv.id
+        LEFT JOIN areas a_direct ON c_direct.area_id = a_direct.id
+        LEFT JOIN delivery_runs dr ON drb.delivery_run_id = dr.id
+        LEFT JOIN areas a_run ON dr.area_id = a_run.id
+        LEFT JOIN bookers b_inv ON inv.booker_id = b_inv.id
+        LEFT JOIN bookers b_direct ON c_direct.booker_id = b_direct.id
+        WHERE drb.delivery_run_id = ?
+        ORDER BY drb.stop_sequence ASC, drb.id ASC
+    ", [$settlementId, $runId]);
+
+    // Ensure customer balances are audited against the ledger before computing previous balances
+    $auditedBalances = [];
+    if (function_exists('recalculate_customer_balance')) {
+        foreach ($bills as $row) {
+            $cid = (int)($row['resolved_customer_id'] ?? 0);
+            if ($cid > 0 && !array_key_exists($cid, $auditedBalances)) {
+                $auditedBalances[$cid] = recalculate_customer_balance($cid);
+            }
+        }
+    }
+
+    foreach ($bills as &$b) {
+        $cid = (int)($b['resolved_customer_id'] ?? 0);
+        $custBal = $cid > 0 && array_key_exists($cid, $auditedBalances)
+            ? $auditedBalances[$cid]
+            : (float)($b['customer_current_balance'] ?? 0);
+
+        $billAmount = (float)$b['net_amount'];
+        $cashVal    = $b['settled_cash'] !== null
+            ? (float)$b['settled_cash']
+            : ((float)$b['paid_amount'] > 0 ? (float)$b['paid_amount'] : (float)($b['cash_collected'] ?? 0));
+        $creditVal  = $b['settled_credit'] !== null
+            ? (float)$b['settled_credit']
+            : ((float)$b['credit_amount'] > 0 ? (float)$b['credit_amount'] : (float)($b['credit_given'] ?? 0));
+        $returnVal  = $b['settled_return'] !== null
+            ? (float)$b['settled_return']
+            : ((float)$b['return_amount'] > 0 ? (float)$b['return_amount'] : (float)($b['return_value'] ?? 0));
+
+        if ($isManual) {
+            $prevBal = ((float)$b['prev_balance'] != 0 || (float)$b['bill_amount'] > 0)
+                ? (float)$b['prev_balance']
+                : $custBal;
+        } elseif ($isSettled || ($b['inv_status'] ?? '') === 'settled') {
+            if ($b['inv_previous_balance'] !== null && $b['inv_previous_balance'] !== '') {
+                $prevBal = (float)$b['inv_previous_balance'];
+            } elseif ((float)$b['prev_balance'] != 0) {
+                $prevBal = (float)$b['prev_balance'];
+            } else {
+                $prevBal = round($custBal - $creditVal, 2);
+            }
+        } else {
+            $prevBal = $custBal;
+            if ($prevBal == 0.0 && $b['inv_previous_balance'] !== null && (float)$b['inv_previous_balance'] != 0.0) {
+                $prevBal = (float)$b['inv_previous_balance'];
+            } elseif ($prevBal == 0.0 && (float)$b['prev_balance'] != 0.0) {
+                $prevBal = (float)$b['prev_balance'];
+            }
+        }
+
+        $totalDue = $prevBal + $billAmount;
+        $remainingBal = ($isSettled || $isManual)
+            ? max(0, $totalDue - ($cashVal + $returnVal))
+            : $totalDue;
+
+        $b['customer_current_balance']    = $custBal;
+        $b['cash_amount']                 = $cashVal;
+        $b['credit_amount']               = $creditVal;
+        $b['return_amount']               = $returnVal;
+        $b['computed_prev_balance']       = $prevBal;
+        $b['computed_bill_amount']        = $billAmount;
+        $b['computed_total_due']          = $totalDue;
+        $b['computed_remaining_balance']  = $remainingBal;
+    }
+    unset($b);
+
+    return $bills;
+}

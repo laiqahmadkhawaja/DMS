@@ -212,7 +212,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         <td class="text-nowrap"><?= format_date($row['payment_date']) ?></td>
                                         <td class="fw-bold text-navy text-nowrap"><?= htmlspecialchars($row['payment_number']) ?></td>
                                         <td>
-                                            <div class="fw-semibold"><?= htmlspecialchars($row['shop_name']) ?></div>
+                                            <div class="fw-semibold"><?= customer_ledger_link($row['customer_id'], (string)$row['shop_name']) ?></div>
                                             <div class="small text-muted"><?= htmlspecialchars($row['owner_name'] ?: $row['area_name'] ?: '—') ?></div>
                                         </td>
                                         <td class="small text-nowrap">

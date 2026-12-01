@@ -99,7 +99,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         $diff = (float)$cp['special_rate'] - (float)$cp['wholesale_rate'];
                     ?>
                         <tr>
-                            <td class="fw-semibold text-dark"><?= e($cp['shop_name']) ?> <small class="text-muted font-monospace">(<?= e($cp['customer_code']) ?>)</small></td>
+                            <td class="fw-semibold text-dark"><?= customer_ledger_link($cp['customer_id'], (string)$cp['shop_name']) ?> <small class="text-muted font-monospace">(<?= e($cp['customer_code']) ?>)</small></td>
                             <td><?= e($cp['product_name']) ?></td>
                             <td><span class="badge bg-secondary-subtle text-dark border"><?= e($cp['unit_symbol']) ?></span></td>
                             <td class="text-end text-muted"><?= format_currency($cp['wholesale_rate']) ?></td>

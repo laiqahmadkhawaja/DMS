@@ -41,8 +41,11 @@ $customer['current_balance'] = $auditedBalance;
 $activeTab = sanitize_input($_GET['tab'] ?? 'invoices');
 
 // Date Filters for Ledger
-$fromDate = sanitize_input($_GET['from_date'] ?? date('Y-m-01'));
-$toDate   = sanitize_input($_GET['to_date'] ?? date('Y-m-d'));
+[$fromDate, $toDate] = resolve_customer_ledger_date_range(
+    $customerId,
+    $_GET['from_date'] ?? null,
+    $_GET['to_date'] ?? null
+);
 
 // Summary Aggregates
 $invStats = db_fetch_one("
@@ -131,14 +134,14 @@ $preDebits = (float)db_fetch_val("
     SELECT COALESCE(SUM(debit), 0) 
     FROM journal_entry_lines jel
     JOIN journal_entries je ON je.id = jel.journal_entry_id
-    WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.entry_date < ?
+    WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.entry_date < ? AND je.is_posted = 1
 ", [$customerId, $fromDate]);
 
 $preCredits = (float)db_fetch_val("
     SELECT COALESCE(SUM(credit), 0) 
     FROM journal_entry_lines jel
     JOIN journal_entries je ON je.id = jel.journal_entry_id
-    WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.entry_date < ?
+    WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.entry_date < ? AND je.is_posted = 1
 ", [$customerId, $fromDate]);
 
 $openingBal = $baseOpening + ($preDebits - $preCredits);
@@ -149,9 +152,10 @@ $ledgerEntries = db_fetch_all("
         jel.description, jel.debit, jel.credit
     FROM journal_entry_lines jel
     JOIN journal_entries je ON je.id = jel.journal_entry_id
-    WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.entry_date BETWEEN ? AND ?
+    WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.entry_date BETWEEN ? AND ? AND je.is_posted = 1
     ORDER BY je.entry_date ASC, je.id ASC
 ", [$customerId, $fromDate, $toDate]);
+$ledgerInvoiceMap = build_ledger_invoice_map($ledgerEntries);
 
 $pageTitle = 'Customer Profile: ' . $customer['shop_name'];
 $activeMenu = 'customers';
@@ -377,7 +381,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     <?php foreach ($invoices as $inv): ?>
                                         <tr>
                                             <td class="ps-3 fw-bold text-navy">
-                                                <a href="<?= APP_URL ?>/modules/invoices/view.php?id=<?= $inv['id'] ?>" class="text-decoration-none">
+                                                <a href="<?= APP_URL ?>/modules/invoices/view.php?id=<?= $inv['id'] ?>" target="_blank" rel="noopener noreferrer" class="text-decoration-none">
                                                     <?= htmlspecialchars($inv['invoice_number']) ?>
                                                 </a>
                                             </td>
@@ -525,8 +529,8 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 ?>
                                     <tr>
                                         <td><?= date('d-M-Y', strtotime($entry['entry_date'])) ?></td>
-                                        <td class="font-monospace small text-center"><?= htmlspecialchars($entry['entry_number'] ?: 'JV') ?></td>
-                                        <td class="ps-3 text-dark"><?= htmlspecialchars($entry['description']) ?></td>
+                                        <td class="font-monospace small text-center"><?= format_ledger_voucher_badge($entry) ?></td>
+                                        <td class="ps-3 text-dark"><?= format_ledger_description($entry, $ledgerInvoiceMap) ?></td>
                                         <td class="text-end fw-semibold text-danger"><?= $dr > 0 ? number_format($dr, 2) : '-' ?></td>
                                         <td class="text-end fw-semibold text-success"><?= $cr > 0 ? number_format($cr, 2) : '-' ?></td>
                                         <td class="text-end pe-3 fw-bold <?= $runBal > 0 ? 'text-danger' : ($runBal < 0 ? 'text-primary' : 'text-dark') ?>">

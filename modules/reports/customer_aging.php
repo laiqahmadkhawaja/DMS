@@ -417,7 +417,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     <tr>
                                         <td class="text-center text-muted"><?= $sn++ ?></td>
                                         <td>
-                                            <div class="fw-bold text-navy"><?= htmlspecialchars($row['shop_name']) ?></div>
+                                            <div class="fw-bold text-navy"><?= customer_ledger_link($row['customer_id'], (string)$row['shop_name']) ?></div>
                                             <div class="small text-muted"><?= htmlspecialchars($row['owner_name'] ?: $row['customer_code']) ?></div>
                                         </td>
                                         <td class="small text-muted">

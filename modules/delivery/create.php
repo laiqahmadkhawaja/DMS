@@ -8,6 +8,7 @@ define('DMS_RUNNING', true);
 require_once __DIR__ . '/../../config/config.php';
 require_once INCLUDES_PATH . '/auth.php';
 require_once INCLUDES_PATH . '/permission.php';
+require_once INCLUDES_PATH . '/accounting_functions.php';
 
 require_login();
 require_permission('delivery_manage');
@@ -45,11 +46,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $inPlaceholders = implode(',', array_fill(0, count($selectedInvoices), '?'));
             $bills = db_fetch_all("
-                SELECT id, net_amount 
-                FROM sales_invoices 
-                WHERE id IN ({$inPlaceholders})
+                SELECT id, customer_id, invoice_number, net_amount, previous_balance, status
+                FROM sales_invoices
+                WHERE id IN ({$inPlaceholders}) AND status != 'cancelled'
             ", $selectedInvoices);
 
+            $billsById = [];
+            foreach ($bills as $bRow) {
+                $billsById[(int)$bRow['id']] = $bRow;
+            }
             $totalRunAmount = array_sum(array_column($bills, 'net_amount'));
 
             // 1. Insert delivery_runs
@@ -64,22 +69,45 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ");
             $stmtRun->execute([
                 $runNumber, $runDate, $salesmanId, $loadSheetId, $routeNotes,
-                count($selectedInvoices), $totalRunAmount, $userId
+                count($bills), $totalRunAmount, $userId
             ]);
             $runId = (int)db()->lastInsertId();
 
-            // 2. Insert delivery_run_bills
+            // 2. Insert delivery_run_bills with snapshot customer/balance/bill totals
             $stmtBill = db()->prepare("
                 INSERT INTO delivery_run_bills (
-                    delivery_run_id, invoice_id, stop_sequence, delivery_status, created_at
+                    delivery_run_id, invoice_id, customer_id, bill_number,
+                    prev_balance, bill_amount, total_due, stop_sequence,
+                    delivery_status, created_at
                 ) VALUES (
-                    ?, ?, ?, 'pending', NOW()
+                    ?, ?, ?, ?,
+                    ?, ?, ?, ?,
+                    'pending', NOW()
                 )
             ");
 
+            $custBalCache = [];
             $seq = 1;
             foreach ($selectedInvoices as $invId) {
-                $stmtBill->execute([$runId, (int)$invId, $seq++]);
+                $invIdInt = (int)$invId;
+                if (!isset($billsById[$invIdInt])) {
+                    continue;
+                }
+                $bRow = $billsById[$invIdInt];
+                $custId = (int)$bRow['customer_id'];
+                if (!array_key_exists($custId, $custBalCache)) {
+                    $custBalCache[$custId] = recalculate_customer_balance($custId);
+                }
+                $prevBal = ($bRow['status'] === 'settled' && $bRow['previous_balance'] !== null)
+                    ? (float)$bRow['previous_balance']
+                    : $custBalCache[$custId];
+                $billAmt = (float)$bRow['net_amount'];
+                $totalDue = $prevBal + $billAmt;
+
+                $stmtBill->execute([
+                    $runId, $invIdInt, $custId, $bRow['invoice_number'],
+                    $prevBal, $billAmt, $totalDue, $seq++
+                ]);
             }
 
             db()->commit();
@@ -119,6 +147,7 @@ $availableInvoices = db_fetch_all("
         inv.invoice_number,
         inv.invoice_date,
         inv.load_sheet_id,
+        inv.customer_id,
         c.shop_name,
         a.area_name,
         b.booker_name,
@@ -251,7 +280,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 <input type="checkbox" name="invoice_ids[]" value="<?= $inv['id'] ?>" class="form-check-input inv-checkbox" <?= $isChecked ? 'checked' : '' ?>>
                                             </td>
                                             <td class="fw-bold text-navy"><?= htmlspecialchars($inv['invoice_number']) ?></td>
-                                            <td class="fw-semibold text-dark"><?= htmlspecialchars($inv['shop_name']) ?></td>
+                                            <td class="fw-semibold text-dark"><?= customer_ledger_link($inv['customer_id'], (string)$inv['shop_name']) ?></td>
                                             <td><span class="badge bg-light text-dark border"><?= htmlspecialchars($inv['area_name']) ?></span></td>
                                             <td><?= htmlspecialchars($inv['booker_name']) ?></td>
                                             <td class="text-end pe-3 fw-bold text-dark"><?= format_currency((float)$inv['net_amount']) ?></td>

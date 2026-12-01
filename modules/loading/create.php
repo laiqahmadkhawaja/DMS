@@ -742,7 +742,7 @@ function renderOrdersTable() {
                     <small class="text-muted">Delivery: ${formatDate(o.delivery_date)}</small>
                 </td>
                 <td>
-                    <div class="fw-semibold text-dark">${escapeHtml(o.customer_name)}</div>
+                    <div class="fw-semibold text-dark"><a href="<?= APP_URL ?>/modules/customers/statement.php?view=single&id=${o.customer_id}" target="_blank" rel="noopener noreferrer" class="customer-ledger-link" title="Open Customer Ledger">${escapeHtml(o.customer_name)}</a></div>
                     <small class="text-muted">${escapeHtml(o.customer_address || '')}</small>
                 </td>
                 <td><span class="badge bg-light text-dark border">${escapeHtml(o.area_name)}</span></td>

@@ -245,7 +245,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             </td>
                             <td><?= format_date($ord['order_date']) ?></td>
                             <td>
-                                <div class="fw-semibold text-dark"><?= e($ord['shop_name']) ?></div>
+                                <div class="fw-semibold text-dark"><?= customer_ledger_link($ord['customer_id'], (string)$ord['shop_name']) ?></div>
                                 <small class="text-muted"><i class="bi bi-telephone me-1"></i><?= e($ord['customer_phone']) ?></small>
                             </td>
                             <td><?= e($ord['area_name']) ?></td>

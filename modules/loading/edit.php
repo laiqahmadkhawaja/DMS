@@ -30,7 +30,7 @@ $warehouses = db_fetch_all("SELECT id, warehouse_name FROM warehouses WHERE is_a
 
 // Fetch included orders
 $includedOrders = db_fetch_all("
-    SELECT o.id, o.order_number, o.delivery_date, c.shop_name, a.area_name, b.booker_name, o.net_amount
+    SELECT o.id, o.order_number, o.delivery_date, o.customer_id, c.shop_name, a.area_name, b.booker_name, o.net_amount
     FROM load_sheet_orders lso
     JOIN orders o ON lso.order_id = o.id
     JOIN customers c ON o.customer_id = c.id
@@ -196,7 +196,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <?php foreach ($includedOrders as $ord): ?>
                                     <tr>
                                         <td class="ps-3 fw-bold text-navy"><?= htmlspecialchars($ord['order_number']) ?></td>
-                                        <td class="fw-semibold text-dark"><?= htmlspecialchars($ord['shop_name']) ?></td>
+                                        <td class="fw-semibold text-dark"><?= customer_ledger_link($ord['customer_id'], (string)$ord['shop_name']) ?></td>
                                         <td><?= htmlspecialchars($ord['area_name']) ?></td>
                                         <td><?= htmlspecialchars($ord['booker_name']) ?></td>
                                         <td class="text-end pe-3 fw-bold text-navy">Rs. <?= number_format((float)$ord['net_amount'], 2) ?></td>

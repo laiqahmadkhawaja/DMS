@@ -10,8 +10,11 @@ require_permission('customers_statement');
 $customerId = (int)($_GET['id'] ?? 0);
 $viewMode = clean_input($_GET['view'] ?? ($customerId > 0 ? 'single' : 'parties_credit'));
 
-$fromDate = clean_input($_GET['from_date'] ?? date('Y-m-01'));
-$toDate   = clean_input($_GET['to_date'] ?? date('Y-m-d'));
+[$fromDate, $toDate] = resolve_customer_ledger_date_range(
+    $customerId,
+    $_GET['from_date'] ?? null,
+    $_GET['to_date'] ?? null
+);
 
 $allCustomers = db_fetch_all("
     SELECT c.id, c.shop_name, c.customer_code, a.area_name, c.current_balance 
@@ -171,7 +174,7 @@ if ($viewMode === 'parties_credit') {
                         ?>
                             <tr>
                                 <td class="fw-semibold text-dark">
-                                    <?= e($party['shop_name']) ?>
+                                    <?= customer_ledger_link($party['id'], (string)$party['shop_name']) ?>
                                     <?php if (!empty($party['booker_name'])): ?>
                                         <small class="text-muted d-block font-normal">Booker: <?= e($party['booker_name']) ?></small>
                                     <?php endif; ?>
@@ -244,6 +247,7 @@ if ($customerId > 0) {
 }
 
 $ledgerEntries = [];
+$ledgerInvoiceMap = [];
 $openingBal = 0.0;
 
 if ($selectedCust) {
@@ -283,6 +287,7 @@ if ($selectedCust) {
         ORDER BY je.entry_date ASC, je.id ASC
     ";
     $ledgerEntries = db_fetch_all($sqlTransactions, [$customerId, $fromDate, $toDate]);
+    $ledgerInvoiceMap = build_ledger_invoice_map($ledgerEntries);
 
     // Ensure customer balance is synced with audit
     $currentAudited = recalculate_customer_balance($customerId);
@@ -329,7 +334,7 @@ require_once INCLUDES_PATH . '/topbar.php';
         <input type="hidden" name="view" value="single">
         <div class="col-md-5">
             <label class="form-label small fw-semibold mb-1">Select Customer / Shop</label>
-            <select name="id" class="form-select form-select-sm searchable-customer" onchange="this.form.submit()">
+            <select name="id" class="form-select form-select-sm searchable-customer" onchange="this.form.from_date.value=''; this.form.to_date.value=''; this.form.submit()">
                 <option value="">-- Choose Retailer --</option>
                 <?php foreach ($allCustomers as $ac): ?>
                     <option value="<?= $ac['id'] ?>" <?= $ac['id'] == $customerId ? 'selected' : '' ?>>
@@ -425,8 +430,8 @@ require_once INCLUDES_PATH . '/topbar.php';
                         ?>
                             <tr>
                                 <td><?= format_date($entry['entry_date']) ?></td>
-                                <td><span class="badge bg-light text-dark border font-monospace"><?= e($entry['entry_number']) ?></span></td>
-                                <td><?= e($entry['description']) ?></td>
+                                <td><?= format_ledger_voucher_badge($entry) ?></td>
+                                <td><?= format_ledger_description($entry, $ledgerInvoiceMap) ?></td>
                                 <td class="text-end text-danger fw-semibold"><?= $debit > 0 ? format_currency($debit) : '-' ?></td>
                                 <td class="text-end text-success fw-semibold"><?= $credit > 0 ? format_currency($credit) : '-' ?></td>
                                 <td class="text-end fw-bold <?= $runningBal > 0 ? 'text-danger' : 'text-success' ?>">

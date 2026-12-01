@@ -193,9 +193,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <tr>
                             <td><span class="badge bg-light text-dark border font-monospace"><?= e($c['customer_code']) ?></span></td>
                             <td>
-                                <a href="<?= APP_URL ?>/modules/customers/view.php?id=<?= $c['id'] ?>" class="fw-semibold text-primary text-decoration-none">
-                                    <?= e($c['shop_name']) ?>
-                                </a>
+                                <div class="fw-semibold text-primary">
+                                    <?= customer_ledger_link($c['id'], (string)$c['shop_name']) ?>
+                                </div>
                                 <small class="text-muted d-block"><?= e($c['owner_name'] ?? '-') ?></small>
                             </td>
                             <td><?= e($c['area_name']) ?></td>

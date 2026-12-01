@@ -150,6 +150,7 @@ if ($viewMode === 'detailed') {
     $detailedRows = db_fetch_all("
         SELECT 
             si.id,
+            si.customer_id,
             si.invoice_number,
             si.invoice_date,
             COALESCE(SUM(sii.line_total), 0) as total_amount,
@@ -185,7 +186,7 @@ if ($viewMode === 'detailed') {
         LEFT JOIN bookers b ON si.booker_id = b.id
         LEFT JOIN salesmen sm ON si.salesman_id = sm.id
         WHERE {$whereItems}
-        GROUP BY si.id, si.invoice_number, si.invoice_date, c.shop_name, c.owner_name, b.booker_name, sm.salesman_name
+        GROUP BY si.id, si.customer_id, si.invoice_number, si.invoice_date, c.shop_name, c.owner_name, b.booker_name, sm.salesman_name
         ORDER BY si.invoice_date DESC, si.id ASC
     ", $paramsItems);
 
@@ -510,7 +511,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         <tr>
                                             <td class="text-center text-muted"><?= $sn++ ?></td>
                                             <td class="fw-semibold font-sans">
-                                                <?= htmlspecialchars($row['shop_name']) ?>
+                                                <?= customer_ledger_link($row['customer_id'], (string)$row['shop_name']) ?>
                                                 <?php if ($row['owner_name']): ?>
                                                     <span class="small text-muted">(<?= htmlspecialchars($row['owner_name']) ?>)</span>
                                                 <?php endif; ?>

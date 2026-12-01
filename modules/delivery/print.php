@@ -9,6 +9,7 @@ define('DMS_RUNNING', true);
 require_once __DIR__ . '/../../config/config.php';
 require_once INCLUDES_PATH . '/auth.php';
 require_once INCLUDES_PATH . '/permission.php';
+require_once INCLUDES_PATH . '/accounting_functions.php';
 
 require_login();
 require_permission('delivery_view');
@@ -47,35 +48,7 @@ $settlement = db_fetch_one("
 $isSettled = !empty($settlement) || $run['status'] === 'completed';
 $fillFigures = isset($_GET['filled']) ? ($_GET['filled'] == '1') : $isSettled;
 
-$bills = db_fetch_all("
-    SELECT 
-        drb.*,
-        COALESCE(inv.invoice_number, drb.bill_number, CONCAT('REC-', COALESCE(c_direct.id, c_inv.id))) as invoice_number,
-        inv.invoice_date,
-        COALESCE(drb.bill_amount, inv.net_amount, 0) as net_amount,
-        COALESCE(si.cash_amount, drb.cash_collected, inv.paid_amount, 0) as cash_amount,
-        COALESCE(si.credit_amount, drb.credit_given, inv.credit_amount, 0) as credit_amount,
-        COALESCE(si.return_amount, drb.return_value, inv.return_amount, 0) as return_amount,
-        COALESCE(c_inv.shop_name, c_direct.shop_name) as shop_name,
-        COALESCE(c_inv.current_balance, c_direct.current_balance, 0) as customer_current_balance,
-        COALESCE(c_inv.phone, c_direct.phone) as customer_phone,
-        COALESCE(c_inv.address, c_direct.address) as customer_address,
-        COALESCE(a_inv.area_name, a_direct.area_name, a_run.area_name, '-') as area_name,
-        COALESCE(b_inv.booker_name, b_direct.booker_name, '-') as booker_name
-    FROM delivery_run_bills drb
-    LEFT JOIN sales_invoices inv ON drb.invoice_id = inv.id
-    LEFT JOIN settlement_items si ON (si.invoice_id = inv.id AND si.settlement_id = ?)
-    LEFT JOIN customers c_inv ON inv.customer_id = c_inv.id
-    LEFT JOIN customers c_direct ON drb.customer_id = c_direct.id
-    LEFT JOIN areas a_inv ON inv.area_id = a_inv.id
-    LEFT JOIN areas a_direct ON c_direct.area_id = a_direct.id
-    LEFT JOIN delivery_runs dr ON drb.delivery_run_id = dr.id
-    LEFT JOIN areas a_run ON dr.area_id = a_run.id
-    LEFT JOIN bookers b_inv ON inv.booker_id = b_inv.id
-    LEFT JOIN bookers b_direct ON c_direct.booker_id = b_direct.id
-    WHERE drb.delivery_run_id = ?
-    ORDER BY drb.stop_sequence ASC, drb.id ASC
-", [$settlement ? $settlement['id'] : 0, $id]);
+$bills = fetch_delivery_run_bills($id, $run, $settlement ?: null);
 ?>
 <!DOCTYPE html>
 <html lang="en">

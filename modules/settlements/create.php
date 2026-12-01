@@ -785,7 +785,7 @@ function renderSettlementTable() {
             <tr class="settle-row" data-index="${idx}" data-amount="${billAmt}">
                 <td class="text-center fw-bold text-muted">${sr}</td>
                 <td class="ps-3 fw-bold text-dark">
-                    ${escapeHtml(b.customer_name)}
+                    <a href="<?= APP_URL ?>/modules/customers/statement.php?view=single&id=${b.customer_id}" target="_blank" rel="noopener noreferrer" class="customer-ledger-link" title="Open Customer Ledger">${escapeHtml(b.customer_name)}</a>
                     <input type="hidden" name="items[${b.invoice_id}][customer_id]" value="${b.customer_id}">
                     <input type="hidden" name="items[${b.invoice_id}][bill_amount]" value="${billAmt}">
                 </td>

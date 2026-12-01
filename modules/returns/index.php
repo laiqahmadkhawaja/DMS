@@ -243,7 +243,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                             </a>
                                         </td>
                                         <td><?= date('d-M-Y', strtotime($r['return_date'])) ?></td>
-                                        <td class="fw-semibold text-dark"><?= htmlspecialchars($r['customer_name']) ?></td>
+                                        <td class="fw-semibold text-dark"><?= customer_ledger_link($r['customer_id'], (string)$r['customer_name']) ?></td>
                                         <td class="small text-muted">
                                             <?php if ($r['settlement_number']): ?>
                                                 Settlement: <?= htmlspecialchars($r['settlement_number']) ?>

@@ -27,6 +27,7 @@ $sql = "
         COALESCE(sb.total_value, 0) as total_stock_value
     FROM products p
     JOIN product_categories c ON c.id = p.category_id
+    LEFT JOIN brands b ON b.id = p.brand_id
     LEFT JOIN suppliers s ON s.id = p.supplier_id
     JOIN units u ON u.id = p.base_unit_id
     LEFT JOIN stock_balances sb ON sb.product_id = p.id
@@ -48,7 +49,7 @@ if ($search !== '') {
             OR p.barcode LIKE ? 
             OR p.packing_description LIKE ? 
             OR b.brand_name LIKE ? 
-            OR cat.category_name LIKE ? 
+            OR c.category_name LIKE ? 
             OR s.supplier_name LIKE ?
         )";
         $like = "%{$cleanToken}%";

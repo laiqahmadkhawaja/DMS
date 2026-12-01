@@ -367,7 +367,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     <tr class="settle-row" data-index="<?= $idx ?>" data-amount="<?= $billAmt ?>">
                                         <td class="text-center fw-bold text-muted"><?= $idx + 1 ?></td>
                                         <td class="ps-3 fw-bold text-dark">
-                                            <?= htmlspecialchars($it['shop_name']) ?>
+                                            <?= customer_ledger_link($it['customer_id'], (string)$it['shop_name']) ?>
                                             <input type="hidden" name="items[<?= $it['id'] ?>][bill_amount]" value="<?= $billAmt ?>">
                                         </td>
                                         <td class="text-center fw-semibold text-navy">

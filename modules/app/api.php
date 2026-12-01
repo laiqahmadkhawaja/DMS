@@ -481,7 +481,10 @@ try {
                         drb.remarks,
                         drb.delivered_at,
                         COALESCE(inv.invoice_number, drb.bill_number) as invoice_number,
-                        COALESCE(drb.bill_amount, inv.net_amount, 0) as bill_amount,
+                        CASE
+                            WHEN drb.invoice_id IS NOT NULL THEN COALESCE(inv.net_amount, drb.bill_amount, 0)
+                            ELSE COALESCE(drb.bill_amount, 0)
+                        END as bill_amount,
                         COALESCE(c.shop_name, c_inv.shop_name) as shop_name,
                         COALESCE(c.owner_name, c_inv.owner_name) as owner_name,
                         COALESCE(c.phone, c_inv.phone) as customer_phone,
@@ -549,12 +552,19 @@ try {
                 json_error('Invalid delivery run bill ID.');
             }
 
-            $bill = db_fetch_one("SELECT * FROM delivery_run_bills WHERE id = ?", [$runBillId]);
+            $bill = db_fetch_one("
+                SELECT drb.*, inv.net_amount as inv_net_amount
+                FROM delivery_run_bills drb
+                LEFT JOIN sales_invoices inv ON inv.id = drb.invoice_id
+                WHERE drb.id = ?
+            ", [$runBillId]);
             if (!$bill) {
                 json_error('Delivery run bill not found.');
             }
 
-            $billAmount = (float)$bill['bill_amount'];
+            $billAmount = !empty($bill['invoice_id']) && $bill['inv_net_amount'] !== null
+                ? (float)$bill['inv_net_amount']
+                : (float)$bill['bill_amount'];
 
             // Auto-calculate credit if not supplied explicitly:
             // Remaining bill = Bill Amount - (Cash + Return)
@@ -599,7 +609,7 @@ try {
             }
 
             $bill = db_fetch_one("
-                SELECT drb.*, dr.salesman_id, inv.invoice_number, inv.customer_id as inv_customer_id 
+                SELECT drb.*, dr.salesman_id, inv.invoice_number, inv.customer_id as inv_customer_id, inv.net_amount as inv_net_amount
                 FROM delivery_run_bills drb
                 JOIN delivery_runs dr ON dr.id = drb.delivery_run_id
                 LEFT JOIN sales_invoices inv ON inv.id = drb.invoice_id
@@ -683,7 +693,9 @@ try {
             $newTotalReturnVal = round($existingReturnVal + $totalReturnValue, 2);
 
             // Re-adjust credit given
-            $billAmt = (float)$bill['bill_amount'];
+            $billAmt = !empty($bill['invoice_id']) && $bill['inv_net_amount'] !== null
+                ? (float)$bill['inv_net_amount']
+                : (float)$bill['bill_amount'];
             $cash    = (float)$bill['cash_collected'];
             $newCredit = max(0, round($billAmt - ($cash + $newTotalReturnVal), 2));
 

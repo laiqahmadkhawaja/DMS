@@ -316,7 +316,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         </td>
                                         <td><?= date('d-M-Y', strtotime($inv['invoice_date'])) ?></td>
                                         <td>
-                                            <div class="fw-semibold text-dark"><?= htmlspecialchars($inv['customer_name']) ?></div>
+                                            <div class="fw-semibold text-dark"><?= customer_ledger_link($inv['customer_id'], (string)$inv['customer_name']) ?></div>
                                         </td>
                                         <td><span class="badge bg-light text-dark border"><?= htmlspecialchars($inv['area_name']) ?></span></td>
                                         <td class="small text-muted"><?= htmlspecialchars($inv['booker_name']) ?></td>

@@ -9,6 +9,7 @@ define('DMS_RUNNING', true);
 require_once __DIR__ . '/../../config/config.php';
 require_once INCLUDES_PATH . '/auth.php';
 require_once INCLUDES_PATH . '/permission.php';
+require_once INCLUDES_PATH . '/accounting_functions.php';
 
 require_login();
 require_permission('delivery_view');
@@ -46,38 +47,7 @@ $settlement = db_fetch_one("
     ORDER BY id DESC LIMIT 1
 ", [$id]);
 
-$bills = db_fetch_all("
-    SELECT 
-        drb.*,
-        COALESCE(inv.invoice_number, drb.bill_number, CONCAT('REC-', COALESCE(c_direct.id, c_inv.id))) as invoice_number,
-        inv.invoice_date,
-        COALESCE(drb.bill_amount, inv.net_amount, 0) as net_amount,
-        COALESCE(inv.paid_amount, 0) as paid_amount,
-        COALESCE(inv.credit_amount, 0) as credit_amount,
-        COALESCE(inv.return_amount, 0) as return_amount,
-        si.cash_amount as settled_cash,
-        si.credit_amount as settled_credit,
-        si.return_amount as settled_return,
-        COALESCE(c_inv.shop_name, c_direct.shop_name) as shop_name,
-        COALESCE(c_inv.current_balance, c_direct.current_balance, 0) as customer_current_balance,
-        COALESCE(c_inv.phone, c_direct.phone) as customer_phone,
-        COALESCE(c_inv.address, c_direct.address) as customer_address,
-        COALESCE(a_inv.area_name, a_direct.area_name, a_run.area_name, '-') as area_name,
-        COALESCE(b_inv.booker_name, b_direct.booker_name, '-') as booker_name
-    FROM delivery_run_bills drb
-    LEFT JOIN sales_invoices inv ON drb.invoice_id = inv.id
-    LEFT JOIN settlement_items si ON (si.invoice_id = inv.id AND si.settlement_id = ?)
-    LEFT JOIN customers c_inv ON inv.customer_id = c_inv.id
-    LEFT JOIN customers c_direct ON drb.customer_id = c_direct.id
-    LEFT JOIN areas a_inv ON inv.area_id = a_inv.id
-    LEFT JOIN areas a_direct ON c_direct.area_id = a_direct.id
-    LEFT JOIN delivery_runs dr ON drb.delivery_run_id = dr.id
-    LEFT JOIN areas a_run ON dr.area_id = a_run.id
-    LEFT JOIN bookers b_inv ON inv.booker_id = b_inv.id
-    LEFT JOIN bookers b_direct ON c_direct.booker_id = b_direct.id
-    WHERE drb.delivery_run_id = ?
-    ORDER BY drb.stop_sequence ASC, drb.id ASC
-", [$settlement ? $settlement['id'] : 0, $id]);
+$bills = fetch_delivery_run_bills($id, $run, $settlement ?: null);
 
 $isSettled = !empty($settlement) || $run['status'] === 'completed';
 $viewMode = $_GET['mode'] ?? ($isSettled ? 'filled' : 'blank');
@@ -230,25 +200,13 @@ require_once INCLUDES_PATH . '/topbar.php';
                             $totalNetBal     = 0;
 
                             foreach ($bills as $b): 
-                                $billAmount = (float)$b['net_amount'];
-                                $cashVal   = $b['settled_cash'] !== null ? (float)$b['settled_cash'] : ((float)$b['paid_amount'] > 0 ? (float)$b['paid_amount'] : (float)($b['cash_collected'] ?? 0));
-                                $creditVal = $b['settled_credit'] !== null ? (float)$b['settled_credit'] : ((float)$b['credit_amount'] > 0 ? (float)$b['credit_amount'] : (float)($b['credit_given'] ?? 0));
-                                $returnVal = $b['settled_return'] !== null ? (float)$b['settled_return'] : ((float)$b['return_amount'] > 0 ? (float)$b['return_amount'] : (float)($b['return_value'] ?? 0));
-
-                                $custBal = (float)($b['customer_current_balance'] ?? 0);
-                                if ($run['run_type'] === 'manual') {
-                                    $prevBal = ((float)$b['prev_balance'] > 0 || (float)$b['net_amount'] > 0) ? (float)$b['prev_balance'] : $custBal;
-                                    $totalDue = $prevBal + $billAmount;
-                                    $remainingBal = max(0, $totalDue - ($cashVal + $returnVal));
-                                } elseif ($isSettled) {
-                                    $prevBal = max(0, $custBal - $creditVal);
-                                    $remainingBal = max(0, $prevBal + $billAmount - ($cashVal + $returnVal));
-                                    $totalDue = $prevBal + $billAmount;
-                                } else {
-                                    $prevBal = $custBal;
-                                    $remainingBal = $prevBal + $billAmount;
-                                    $totalDue = $prevBal + $billAmount;
-                                }
+                                $billAmount   = (float)$b['computed_bill_amount'];
+                                $cashVal      = (float)$b['cash_amount'];
+                                $creditVal    = (float)$b['credit_amount'];
+                                $returnVal    = (float)$b['return_amount'];
+                                $prevBal      = (float)$b['computed_prev_balance'];
+                                $totalDue     = (float)$b['computed_total_due'];
+                                $remainingBal = (float)$b['computed_remaining_balance'];
 
                                 $totalPrevBal    += $prevBal;
                                 $totalBillAmount += $billAmount;
@@ -261,17 +219,19 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <tr style="height: 32px;">
                                     <td class="text-center" style="border: 1px solid #000;"><?= $sr++ ?></td>
                                     <td class="ps-2 fw-bold" style="border: 1px solid #000;">
-                                        <?= htmlspecialchars($b['shop_name']) ?>
+                                        <?= customer_ledger_link($b['resolved_customer_id'] ?? 0, (string)$b['shop_name']) ?>
                                         <?php if (!empty($b['area_name'])): ?>
                                             <small class="text-muted fw-normal">(<?= htmlspecialchars($b['area_name']) ?>)</small>
                                         <?php endif; ?>
                                     </td>
                                     <td class="text-center font-monospace fw-semibold" style="border: 1px solid #000;"><?= htmlspecialchars($b['invoice_number']) ?></td>
-                                    <td class="text-end pe-2" style="border: 1px solid #000;"><?= $prevBal > 0 ? number_format($prevBal, 0) : '0' ?></td>
+                                    <td class="text-end pe-2" style="border: 1px solid #000;"><?= number_format($prevBal, 0) ?></td>
                                     <td class="text-end pe-2 fw-semibold" style="border: 1px solid #000;"><?= number_format($billAmount, 0) ?></td>
-                                    <td class="text-end pe-2 fw-bold text-dark" style="border: 1px solid #000; background-color: #fcf9ea;"><?= number_format($totalDue, 0) ?></td>
                                     
                                     <?php if ($showFilled): ?>
+                                        <td class="text-end pe-2 fw-bold text-dark" style="border: 1px solid #000; background-color: #fcf9ea;">
+                                            <?= $creditVal > 0 ? number_format($creditVal, 0) : '0' ?>
+                                        </td>
                                         <td class="text-end pe-2 fw-bold text-success" style="border: 1px solid #000; background-color: #fff;">
                                             <?= $cashVal > 0 ? number_format($cashVal, 0) : '0' ?>
                                         </td>
@@ -283,6 +243,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         </td>
                                     <?php else: ?>
                                         <!-- Blank columns for salesman to write with pen on delivery -->
+                                        <td style="border: 1px solid #000; background-color: #fcf9ea;"></td>
                                         <td style="border: 1px solid #000; background-color: #fff;"></td>
                                         <td style="border: 1px solid #000; background-color: #fff;"></td>
                                         <td style="border: 1px solid #000; background-color: #fff;"></td>
@@ -310,12 +271,13 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <td colspan="3" class="text-center text-uppercase">Total Summary</td>
                                 <td class="text-end pe-2"><?= number_format($totalPrevBal, 0) ?></td>
                                 <td class="text-end pe-2"><?= number_format($totalBillAmount, 0) ?></td>
-                                <td class="text-end pe-2 fw-bold"><?= number_format($totalDueAmount, 0) ?></td>
                                 <?php if ($showFilled): ?>
+                                    <td class="text-end pe-2 fw-bold"><?= number_format($totalCredit, 0) ?></td>
                                     <td class="text-end pe-2 fw-bold text-success"><?= number_format($totalCash, 0) ?></td>
                                     <td class="text-end pe-2 fw-bold text-danger"><?= number_format($totalReturn, 0) ?></td>
                                     <td class="text-end pe-2 fw-bold text-navy"><?= number_format($totalNetBal, 0) ?></td>
                                 <?php else: ?>
+                                    <td></td>
                                     <td></td>
                                     <td></td>
                                     <td></td>

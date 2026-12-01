@@ -1448,10 +1448,35 @@ input[type=number] {
     font-size: 0.8125rem;
 }
 
+/* Subtle Customer Ledger Link (preserves surrounding text style, underline + pointer on hover) */
+.customer-ledger-link {
+    color: inherit !important;
+    text-decoration: none;
+    cursor: pointer;
+}
+.customer-ledger-link:hover,
+.customer-ledger-link:focus-visible {
+    color: inherit !important;
+    text-decoration: underline !important;
+}
+.ledger-doc-link {
+    text-decoration: none;
+    cursor: pointer;
+}
+.ledger-doc-link:hover,
+.ledger-doc-link:focus-visible {
+    text-decoration: underline !important;
+}
+
 /* ==========================================================================
    Excel-like Congested Print Engine (Zero Paper Wastage)
    ========================================================================== */
 @media print {
+    .customer-ledger-link,
+    .ledger-doc-link {
+        color: inherit !important;
+        text-decoration: none !important;
+    }
     @page {
         size: A4 portrait;
         margin: 4mm 4mm !important;

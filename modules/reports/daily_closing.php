@@ -1234,9 +1234,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 </td>
                                                 <td><?= date('d-M-Y', strtotime($inv['invoice_date'])) ?></td>
                                                 <td class="fw-bold font-sans">
-                                                    <a href="<?= APP_URL ?>/modules/customers/view.php?id=<?= $inv['customer_id'] ?>" class="text-decoration-none text-dark">
-                                                        <?= htmlspecialchars($inv['shop_name']) ?>
-                                                    </a>
+                                                    <?= customer_ledger_link($inv['customer_id'], (string)$inv['shop_name'], 'text-dark') ?>
                                                 </td>
                                                 <td><?= htmlspecialchars($inv['area_name'] ?? '-') ?></td>
                                                 <td><?= htmlspecialchars($inv['booker_name'] ?? '-') ?></td>

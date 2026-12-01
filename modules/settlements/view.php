@@ -178,7 +178,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <tbody>
                             <?php foreach ($pendingReturns as $pr): ?>
                                 <tr>
-                                    <td class="fw-bold"><?= htmlspecialchars($pr['shop_name']) ?></td>
+                                    <td class="fw-bold"><?= customer_ledger_link($pr['customer_id'], (string)$pr['shop_name']) ?></td>
                                     <td><?= htmlspecialchars($pr['invoice_number'] ?: 'N/A') ?></td>
                                     <td class="fw-bold text-danger"><?= format_currency((float)$pr['total_amount']) ?></td>
                                     <td><span class="badge bg-warning text-dark">Pending Stock Check-In</span></td>
@@ -242,7 +242,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             ?>
                                 <tr style="height: 30px;">
                                     <td class="text-center" style="border: 1px solid #000;"><?= $sr++ ?></td>
-                                    <td class="ps-2 fw-bold" style="border: 1px solid #000;"><?= htmlspecialchars($item['shop_name']) ?></td>
+                                    <td class="ps-2 fw-bold" style="border: 1px solid #000;"><?= customer_ledger_link($item['customer_id'], (string)$item['shop_name']) ?></td>
                                     <td class="text-center" style="border: 1px solid #000;"><?= htmlspecialchars($item['invoice_number']) ?></td>
                                     <td class="text-center fw-bold" style="border: 1px solid #000;"><?= number_format($billVal, 0) ?></td>
                                     <td class="text-center" style="border: 1px solid #000;"><?= $creditVal > 0 ? number_format($creditVal, 0) : '' ?></td>

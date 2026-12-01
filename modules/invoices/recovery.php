@@ -388,7 +388,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </div>
                     <div class="col-md-2">
                         <label class="form-label small fw-bold">Search Shop / Bill</label>
-                        <input type="text" name="q" class="form-control form-control-sm" placeholder="Bill #, Shop..." value="<?= htmlspecialchars($search) ?>">
+                        <input type="text" name="q" id="recoverySearchInput" class="form-control form-control-sm" placeholder="Bill #, Shop... (Live)" value="<?= htmlspecialchars($search) ?>" autocomplete="off">
                     </div>
                     <div class="col-md-1 d-flex gap-1">
                         <button type="submit" class="btn btn-primary btn-sm flex-grow-1" title="Apply Filter">
@@ -445,13 +445,22 @@ require_once INCLUDES_PATH . '/topbar.php';
 
             <!-- Invoices Table Card -->
             <div class="card border-0 shadow-sm mb-4">
-                <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
                     <h6 class="mb-0 fw-bold text-navy">
                         <i class="bi bi-table me-2"></i>Dispatched Direct Invoices Pending Evening Settlement
                     </h6>
-                    <span class="badge bg-light text-dark border">
-                        <?= count($invoices) ?> Direct Bills Found
-                    </span>
+                    <div class="d-flex align-items-center gap-2">
+                        <div class="input-group input-group-sm" style="width: 240px;">
+                            <span class="input-group-text bg-light"><i class="bi bi-search"></i></span>
+                            <input type="text" id="recoveryLiveTableSearch" class="form-control form-control-sm" placeholder="Instant filter shop / bill #..." autocomplete="off">
+                            <button type="button" id="btnClearLiveSearch" class="btn btn-outline-secondary d-none" title="Clear Search">
+                                <i class="bi bi-x"></i>
+                            </button>
+                        </div>
+                        <span class="badge bg-light text-dark border" id="recoveryBillsCountBadge">
+                            <?= count($invoices) ?> Direct Bills Found
+                        </span>
+                    </div>
                 </div>
                 <div class="card-body p-0">
                     <div class="table-responsive">
@@ -491,8 +500,16 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         $returnAmt   = (float)$inv['return_amount'];
                                         $balanceDue  = max(0.00, round($netAmount - $paidAmount - $returnAmt, 2));
                                         $isSettled   = ($inv['status'] === 'settled');
+                                        $searchHaystack = strtolower(trim(
+                                            ($inv['invoice_number'] ?? '') . ' ' .
+                                            ($inv['customer_name'] ?? '') . ' ' .
+                                            ($inv['owner_name'] ?? '') . ' ' .
+                                            ($inv['customer_code'] ?? '') . ' ' .
+                                            ($inv['area_name'] ?? '') . ' ' .
+                                            ($inv['salesman_name'] ?? '')
+                                        ));
                                     ?>
-                                        <tr class="recovery-row" id="row_<?= $inv['id'] ?>" data-balance="<?= $balanceDue ?>" data-net="<?= $netAmount ?>" data-custbal="<?= (float)$inv['current_balance'] ?>">
+                                        <tr class="recovery-row" id="row_<?= $inv['id'] ?>" data-balance="<?= $balanceDue ?>" data-net="<?= $netAmount ?>" data-custbal="<?= (float)$inv['current_balance'] ?>" data-search="<?= htmlspecialchars($searchHaystack, ENT_QUOTES, 'UTF-8') ?>">
                                             <td class="ps-3 text-center">
                                                 <input type="checkbox" name="selected_invoices[]" value="<?= $inv['id'] ?>" 
                                                        class="form-check-input row-select-cb" 
@@ -508,7 +525,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                             </td>
                                             <td class="small text-nowrap"><?= date('d-M-y', strtotime($inv['invoice_date'])) ?></td>
                                             <td>
-                                                <div class="fw-bold text-dark"><?= htmlspecialchars($inv['customer_name']) ?></div>
+                                                <div class="fw-bold text-dark"><?= customer_ledger_link($inv['customer_id'], (string)$inv['customer_name']) ?></div>
                                                 <small class="text-muted"><?= htmlspecialchars($inv['owner_name'] ?: '') ?> &bull; Total Ledger: <span class="<?= (float)$inv['current_balance'] > 0 ? 'text-danger fw-bold' : 'text-success' ?>" id="lbl_cust_curr_<?= $inv['id'] ?>"><?= format_currency((float)$inv['current_balance']) ?></span></small>
                                             </td>
                                             <td class="small text-nowrap"><span class="badge bg-light text-dark border"><?= htmlspecialchars($inv['area_name'] ?: '-') ?></span></td>
@@ -538,6 +555,11 @@ require_once INCLUDES_PATH . '/topbar.php';
                                             </td>
                                         </tr>
                                     <?php endforeach; ?>
+                                    <tr id="recoveryNoMatchRow" class="d-none">
+                                        <td colspan="13" class="text-center py-4 text-muted">
+                                            <i class="bi bi-search me-1"></i> No matching shops or bills found for your search.
+                                        </td>
+                                    </tr>
                                 <?php endif; ?>
                             </tbody>
                             <?php if (!empty($invoices)): ?>
@@ -578,8 +600,11 @@ require_once INCLUDES_PATH . '/topbar.php';
 function toggleSelectAll(masterCb) {
     const cbs = document.querySelectorAll('.row-select-cb');
     cbs.forEach(cb => {
-        cb.checked = masterCb.checked;
         const row = cb.closest('tr');
+        if (row && row.style.display === 'none') {
+            return;
+        }
+        cb.checked = masterCb.checked;
         if (cb.checked) {
             row.classList.remove('opacity-50');
         } else {
@@ -672,6 +697,7 @@ function recalcAll() {
 
 function fillFullCashForSelected() {
     document.querySelectorAll('.recovery-row').forEach(row => {
+        if (row.style.display === 'none') return;
         const cb = row.querySelector('.row-select-cb');
         if (cb && cb.checked) {
             const balanceDue = parseFloat(row.getAttribute('data-balance')) || 0;
@@ -688,6 +714,7 @@ function fillFullCashForSelected() {
 
 function markCreditForSelected() {
     document.querySelectorAll('.recovery-row').forEach(row => {
+        if (row.style.display === 'none') return;
         const cb = row.querySelector('.row-select-cb');
         if (cb && cb.checked) {
             const cashInp = row.querySelector('.cash-input');
@@ -717,6 +744,40 @@ function clearInputs() {
     recalcAll();
 }
 
+function filterRecoveryRows(query) {
+    const q = (query || '').trim();
+    const rows = document.querySelectorAll('.recovery-row');
+    let visibleCount = 0;
+
+    rows.forEach(row => {
+        const hay = row.getAttribute('data-search') || '';
+        const matched = q === ''
+            ? true
+            : (typeof window.dmsMatchSearchTokens === 'function'
+                ? window.dmsMatchSearchTokens(hay, q)
+                : hay.includes(q.toLowerCase()));
+        row.style.display = matched ? '' : 'none';
+        if (matched) visibleCount++;
+    });
+
+    const noMatchRow = document.getElementById('recoveryNoMatchRow');
+    if (noMatchRow) {
+        noMatchRow.classList.toggle('d-none', visibleCount > 0 || rows.length === 0);
+    }
+
+    const badge = document.getElementById('recoveryBillsCountBadge');
+    if (badge) {
+        badge.innerText = q === ''
+            ? `${rows.length} Direct Bills Found`
+            : `${visibleCount} of ${rows.length} Bills Shown`;
+    }
+
+    const btnClear = document.getElementById('btnClearLiveSearch');
+    if (btnClear) {
+        btnClear.classList.toggle('d-none', q === '');
+    }
+}
+
 document.addEventListener('DOMContentLoaded', function() {
     // Initial calculation on load
     document.querySelectorAll('.recovery-row').forEach(row => {
@@ -725,6 +786,49 @@ document.addEventListener('DOMContentLoaded', function() {
             recalcRow(cb.value);
         }
     });
+
+    const topSearch = document.getElementById('recoverySearchInput');
+    const tableSearch = document.getElementById('recoveryLiveTableSearch');
+    const btnClearLive = document.getElementById('btnClearLiveSearch');
+
+    if (tableSearch) {
+        tableSearch.addEventListener('input', function() {
+            filterRecoveryRows(this.value);
+        });
+        tableSearch.addEventListener('keydown', function(e) {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+            } else if (e.key === 'Escape') {
+                this.value = '';
+                filterRecoveryRows('');
+            }
+        });
+    }
+
+    if (topSearch) {
+        topSearch.addEventListener('input', function() {
+            if (tableSearch) tableSearch.value = this.value;
+            filterRecoveryRows(this.value);
+        });
+        topSearch.addEventListener('keydown', function(e) {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+            } else if (e.key === 'Escape') {
+                this.value = '';
+                if (tableSearch) tableSearch.value = '';
+                filterRecoveryRows('');
+            }
+        });
+    }
+
+    if (btnClearLive) {
+        btnClearLive.addEventListener('click', function() {
+            if (tableSearch) tableSearch.value = '';
+            if (topSearch) topSearch.value = '';
+            filterRecoveryRows('');
+            if (tableSearch) tableSearch.focus();
+        });
+    }
 
     const form = document.getElementById('recoveryForm');
     if (form) {

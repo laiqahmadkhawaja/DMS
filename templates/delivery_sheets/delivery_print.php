@@ -70,37 +70,24 @@ $isSettled = !empty($run['status']) && $run['status'] === 'completed';
             $sr = 0;
             $totalPrevBal    = 0;
             $totalBillAmount = 0;
-            $totalDueAmount  = 0;
+            $totalCredit     = 0;
             $totalCash       = 0;
             $totalReturn     = 0;
             $totalNetBal     = 0;
 
             foreach ($bills as $b): 
                 $sr++;
-                $billAmount = (float)$b['net_amount'];
-                $cashVal    = (float)($b['cash_amount'] ?? 0);
-                $creditVal  = (float)($b['credit_amount'] ?? 0);
-                $returnVal  = (float)($b['return_amount'] ?? 0);
-
-                // Calculate Previous Balance & Total Due
-                $custBal = (float)($b['customer_current_balance'] ?? 0);
-                if ($run['run_type'] === 'manual') {
-                    $prevBal = ((float)$b['prev_balance'] > 0 || (float)$b['net_amount'] > 0) ? (float)$b['prev_balance'] : $custBal;
-                    $totalDue = $prevBal + $billAmount;
-                    $remainingBal = ($creditVal > 0) ? $creditVal : max(0, $totalDue - ($cashVal + $returnVal));
-                } elseif ($isSettled) {
-                    $prevBal = max(0, $custBal - $creditVal);
-                    $remainingBal = ($creditVal > 0) ? $creditVal : max(0, $prevBal + $billAmount - ($cashVal + $returnVal));
-                    $totalDue = $prevBal + $billAmount;
-                } else {
-                    $prevBal = $custBal;
-                    $remainingBal = ($creditVal > 0) ? $creditVal : ($prevBal + $billAmount);
-                    $totalDue = $prevBal + $billAmount;
-                }
+                $billAmount   = isset($b['computed_bill_amount']) ? (float)$b['computed_bill_amount'] : (float)$b['net_amount'];
+                $cashVal      = (float)($b['cash_amount'] ?? 0);
+                $creditVal    = (float)($b['credit_amount'] ?? 0);
+                $returnVal    = (float)($b['return_amount'] ?? 0);
+                $prevBal      = isset($b['computed_prev_balance']) ? (float)$b['computed_prev_balance'] : (float)($b['customer_current_balance'] ?? 0);
+                $totalDue     = isset($b['computed_total_due']) ? (float)$b['computed_total_due'] : ($prevBal + $billAmount);
+                $remainingBal = isset($b['computed_remaining_balance']) ? (float)$b['computed_remaining_balance'] : ($isSettled ? max(0, $totalDue - ($cashVal + $returnVal)) : $totalDue);
 
                 $totalPrevBal    += $prevBal;
                 $totalBillAmount += $billAmount;
-                $totalDueAmount  += $totalDue;
+                $totalCredit     += $creditVal;
                 $totalCash       += $cashVal;
                 $totalReturn     += $returnVal;
                 $totalNetBal     += $remainingBal;
@@ -114,16 +101,17 @@ $isSettled = !empty($run['status']) && $run['status'] === 'completed';
                         <?php endif; ?>
                     </td>
                     <td class="text-center fw-bold" style="border: 1px solid #000; padding: 0px 2px; font-size: 9.5px;"><?= htmlspecialchars($b['invoice_number']) ?></td>
-                    <td class="text-end pe-1" style="border: 1px solid #000; padding: 0px 2px;"><?= $prevBal > 0 ? number_format($prevBal, 0) : '0' ?></td>
+                    <td class="text-end pe-1" style="border: 1px solid #000; padding: 0px 2px;"><?= number_format($prevBal, 0) ?></td>
                     <td class="text-end pe-1" style="border: 1px solid #000; padding: 0px 2px;"><?= number_format($billAmount, 0) ?></td>
-                    <td class="text-end pe-1 fw-bold" style="border: 1px solid #000; padding: 0px 2px; background-color: #fcf9ea;"><?= number_format($totalDue, 0) ?></td>
                     
                     <?php if ($fillFigures): ?>
+                        <td class="text-end pe-1 fw-bold" style="border: 1px solid #000; padding: 0px 2px; background-color: #fcf9ea;"><?= $creditVal > 0 ? number_format($creditVal, 0) : '0' ?></td>
                         <td class="text-end pe-1 fw-bold" style="border: 1px solid #000; padding: 0px 2px;"><?= $cashVal > 0 ? number_format($cashVal, 0) : '0' ?></td>
                         <td class="text-end pe-1 text-danger" style="border: 1px solid #000; padding: 0px 2px;"><?= $returnVal > 0 ? number_format($returnVal, 0) : '0' ?></td>
                         <td class="text-end pe-1 fw-bold" style="border: 1px solid #000; padding: 0px 2px;"><?= number_format($remainingBal, 0) ?></td>
                     <?php else: ?>
                         <!-- Blank boxed cells for delivery salesman handwriting in the field -->
+                        <td style="border: 1px solid #000; background-color: #fcf9ea; padding: 0px;"></td>
                         <td style="border: 1px solid #000; background-color: #fff; padding: 0px;"></td>
                         <td style="border: 1px solid #000; background-color: #fff; padding: 0px;"></td>
                         <td style="border: 1px solid #000; background-color: #fff; padding: 0px;"></td>
@@ -154,12 +142,13 @@ $isSettled = !empty($run['status']) && $run['status'] === 'completed';
                 <td colspan="3" class="text-center text-uppercase" style="border: 1px solid #000; padding: 1px 3px;">Total Summary</td>
                 <td class="text-end pe-1" style="border: 1px solid #000; padding: 1px 2px;"><?= number_format($totalPrevBal, 0) ?></td>
                 <td class="text-end pe-1" style="border: 1px solid #000; padding: 1px 2px;"><?= number_format($totalBillAmount, 0) ?></td>
-                <td class="text-end pe-1 fw-bold" style="border: 1px solid #000; padding: 1px 2px;"><?= number_format($totalDueAmount, 0) ?></td>
                 <?php if ($fillFigures): ?>
+                    <td class="text-end pe-1 fw-bold" style="border: 1px solid #000; padding: 1px 2px;"><?= number_format($totalCredit, 0) ?></td>
                     <td class="text-end pe-1 fw-bold" style="border: 1px solid #000; padding: 1px 2px;"><?= number_format($totalCash, 0) ?></td>
                     <td class="text-end pe-1" style="border: 1px solid #000; padding: 1px 2px;"><?= number_format($totalReturn, 0) ?></td>
                     <td class="text-end pe-1 fw-bold" style="border: 1px solid #000; padding: 1px 2px;"><?= number_format($totalNetBal, 0) ?></td>
                 <?php else: ?>
+                    <td style="border: 1px solid #000;"></td>
                     <td style="border: 1px solid #000;"></td>
                     <td style="border: 1px solid #000;"></td>
                     <td style="border: 1px solid #000;"></td>

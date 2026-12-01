@@ -92,6 +92,7 @@ $orders = db_fetch_all("
         o.id,
         o.order_number,
         o.order_date,
+        o.customer_id,
         c.shop_name,
         c.phone as customer_phone,
         a.area_name,
@@ -683,7 +684,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                             <span class="text-muted small">Will generate on issue</span>
                                         <?php endif; ?>
                                     </td>
-                                    <td class="fw-semibold text-dark"><?= htmlspecialchars($o['shop_name']) ?></td>
+                                    <td class="fw-semibold text-dark"><?= customer_ledger_link($o['customer_id'], (string)$o['shop_name']) ?></td>
                                     <td><span class="badge bg-light text-dark border"><?= htmlspecialchars($o['area_name']) ?></span></td>
                                     <td><?= htmlspecialchars($o['booker_name']) ?></td>
                                     <td class="text-end fw-bold text-navy">
