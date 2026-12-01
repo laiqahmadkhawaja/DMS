@@ -47,6 +47,8 @@ if ($salesmanId > 0) {
 if (!empty($status)) {
     $where[] = "inv.status = ?";
     $params[] = $status;
+} else {
+    $where[] = "inv.status != 'cancelled'";
 }
 if (!empty($recStatus)) {
     $where[] = "inv.reconciliation_status = ?";
@@ -303,7 +305,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <?php foreach ($invoices as $inv): ?>
                                     <tr>
                                         <td class="ps-3 text-center">
-                                            <input type="checkbox" name="selected_invoices[]" value="<?= $inv['id'] ?>" class="form-check-input bill-select-cb" onchange="updateSelectedCount()">
+                                            <?php if ($inv['status'] !== 'cancelled'): ?>
+                                                <input type="checkbox" name="selected_invoices[]" value="<?= $inv['id'] ?>" class="form-check-input bill-select-cb" onchange="updateSelectedCount()">
+                                            <?php endif; ?>
                                         </td>
                                         <td class="ps-2 fw-bold text-navy">
                                             <a href="view.php?id=<?= $inv['id'] ?>" class="text-decoration-none">
@@ -342,24 +346,24 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 <a href="view.php?id=<?= $inv['id'] ?>" class="btn btn-outline-primary" title="View Bill Details">
                                                     <i class="bi bi-eye"></i>
                                                 </a>
-                                                <a href="edit.php?id=<?= $inv['id'] ?>" class="btn btn-outline-warning" title="Edit Bill & Pricing">
-                                                    <i class="bi bi-pencil"></i>
-                                                </a>
-                                                <a href="print.php?id=<?= $inv['id'] ?>" target="_blank" class="btn btn-outline-secondary" title="Print Customer Memo">
-                                                    <i class="bi bi-printer"></i>
-                                                </a>
-                                                <?php if (function_exists('is_whatsapp_feature_enabled') && is_whatsapp_feature_enabled()): ?>
-                                                <button type="button" class="btn btn-outline-success" title="Send WhatsApp Bill via Open-WA" onclick="openWhatsAppDrawer({
-                                                    invoiceId: <?= $inv['id'] ?>,
-                                                    phone: '<?= addslashes(htmlspecialchars($inv['customer_phone'] ?? '')) ?>',
-                                                    recipientName: '<?= addslashes(htmlspecialchars($inv['customer_name'] ?? '')) ?>',
-                                                    title: 'WhatsApp Invoice #<?= addslashes(htmlspecialchars($inv['invoice_number'])) ?>',
-                                                    contextNote: 'Bill #<?= addslashes(htmlspecialchars($inv['invoice_number'])) ?> (<?= format_currency((float)$inv['net_amount']) ?>)'
-                                                })">
-                                                    <i class="bi bi-whatsapp"></i>
-                                                </button>
-                                                <?php endif; ?>
                                                 <?php if ($inv['status'] !== 'cancelled'): ?>
+                                                    <a href="edit.php?id=<?= $inv['id'] ?>" class="btn btn-outline-warning" title="Edit Bill & Pricing">
+                                                        <i class="bi bi-pencil"></i>
+                                                    </a>
+                                                    <a href="print.php?id=<?= $inv['id'] ?>" target="_blank" class="btn btn-outline-secondary" title="Print Customer Memo">
+                                                        <i class="bi bi-printer"></i>
+                                                    </a>
+                                                    <?php if (function_exists('is_whatsapp_feature_enabled') && is_whatsapp_feature_enabled()): ?>
+                                                    <button type="button" class="btn btn-outline-success" title="Send WhatsApp Bill via Open-WA" onclick="openWhatsAppDrawer({
+                                                        invoiceId: <?= $inv['id'] ?>,
+                                                        phone: '<?= addslashes(htmlspecialchars($inv['customer_phone'] ?? '')) ?>',
+                                                        recipientName: '<?= addslashes(htmlspecialchars($inv['customer_name'] ?? '')) ?>',
+                                                        title: 'WhatsApp Invoice #<?= addslashes(htmlspecialchars($inv['invoice_number'])) ?>',
+                                                        contextNote: 'Bill #<?= addslashes(htmlspecialchars($inv['invoice_number'])) ?> (<?= format_currency((float)$inv['net_amount']) ?>)'
+                                                    })">
+                                                        <i class="bi bi-whatsapp"></i>
+                                                    </button>
+                                                    <?php endif; ?>
                                                     <a href="../returns/create.php?invoice_id=<?= $inv['id'] ?>" class="btn btn-outline-danger" title="Sales Return">
                                                         <i class="bi bi-arrow-return-left"></i>
                                                     </a>

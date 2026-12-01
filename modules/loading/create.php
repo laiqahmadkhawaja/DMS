@@ -369,7 +369,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         </div>
 
                         <!-- Filter Bar to narrow down orders -->
-                        <div class="col-md-3">
+                        <div class="col-md-2">
                             <label class="form-label small fw-bold text-secondary">Filter by Route / Area</label>
                             <select id="filterArea" class="form-select form-select-sm">
                                 <option value="">-- All Routes / Areas --</option>
@@ -378,7 +378,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <?php endforeach; ?>
                             </select>
                         </div>
-                        <div class="col-md-3">
+                        <div class="col-md-2">
                             <label class="form-label small fw-bold text-secondary">Filter by Order Booker</label>
                             <select id="filterBooker" class="form-select form-select-sm">
                                 <option value="">-- All Bookers --</option>
@@ -387,18 +387,30 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <?php endforeach; ?>
                             </select>
                         </div>
-                        <div class="col-md-3">
+                        <div class="col-md-4">
+                            <label class="form-label small fw-bold text-secondary">Filter by Order Date</label>
+                            <div class="input-group input-group-sm">
+                                <select id="filterOrderDate" class="form-select form-select-sm">
+                                    <option value="all" selected>-- All Order Dates --</option>
+                                    <option value="today">Today's Orders (<?= date('d M Y') ?>)</option>
+                                    <option value="yesterday">Yesterday (<?= date('d M Y', strtotime('-1 day')) ?>)</option>
+                                    <option value="custom">Specific Date</option>
+                                </select>
+                                <input type="date" id="filterSpecificOrderDate" class="form-control form-control-sm" value="" title="Pick specific order booking date">
+                            </div>
+                        </div>
+                        <div class="col-md-2">
                             <label class="form-label small fw-bold text-secondary">Filter by Delivery Date</label>
                             <select id="filterDeliveryDate" class="form-select form-select-sm">
-                                <option value="all" selected>-- All Confirmed Orders (Any Date) --</option>
+                                <option value="all" selected>-- Any Delivery Date --</option>
                                 <option value="match">Match Header Delivery Date</option>
                                 <option value="today">Today (<?= date('d M Y') ?>)</option>
                                 <option value="tomorrow">Tomorrow (<?= date('d M Y', strtotime('+1 day')) ?>)</option>
                             </select>
                         </div>
-                        <div class="col-md-3 d-flex align-items-end">
+                        <div class="col-md-2 d-flex align-items-end">
                             <button type="button" id="btnFetchOrders" class="btn btn-sm btn-outline-primary w-100">
-                                <i class="bi bi-arrow-repeat me-1"></i> Refresh Confirmed Orders
+                                <i class="bi bi-arrow-repeat me-1"></i> Refresh Orders
                             </button>
                         </div>
                     </div>
@@ -426,7 +438,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         <input type="checkbox" class="form-check-input" id="checkMaster">
                                     </th>
                                     <th>Order #</th>
-                                    <th>Delivery Date</th>
+                                    <th>Order / Delivery Date</th>
                                     <th>Customer / Retail Shop</th>
                                     <th>Route / Area</th>
                                     <th>Booker</th>
@@ -639,13 +651,27 @@ function submitQuickWarehouse(e) {
     });
 }
 
+const todayOrderDateStr = '<?= date('Y-m-d') ?>';
+const yesterdayOrderDateStr = '<?= date('Y-m-d', strtotime('-1 day')) ?>';
+
 // Fetch confirmed orders via AJAX
 function loadConfirmedOrders() {
     const areaId = document.getElementById('filterArea').value;
     const bookerId = document.getElementById('filterBooker').value;
+    const orderDateMode = document.getElementById('filterOrderDate').value;
+    const specificOrderDate = document.getElementById('filterSpecificOrderDate').value;
     const dateFilter = document.getElementById('filterDeliveryDate').value;
     const warehouseId = document.getElementById('warehouseSelect') ? document.getElementById('warehouseSelect').value : 1;
+    let orderDateParam = 'all';
     let deliveryDateParam = 'all';
+
+    if (orderDateMode === 'today') {
+        orderDateParam = 'today';
+    } else if (orderDateMode === 'yesterday') {
+        orderDateParam = 'yesterday';
+    } else if (orderDateMode === 'custom' && specificOrderDate) {
+        orderDateParam = specificOrderDate;
+    }
 
     if (dateFilter === 'match') {
         deliveryDateParam = document.getElementById('deliveryDate').value;
@@ -658,7 +684,7 @@ function loadConfirmedOrders() {
     const tbody = document.getElementById('ordersTbody');
     tbody.innerHTML = `<tr><td colspan="9" class="text-center py-4 text-muted"><i class="bi bi-hourglass-split me-1"></i> Fetching confirmed orders...</td></tr>`;
 
-    fetch(`../../ajax/loading/get_orders.php?area_id=${areaId}&booker_id=${bookerId}&delivery_date=${encodeURIComponent(deliveryDateParam)}&warehouse_id=${encodeURIComponent(warehouseId)}`)
+    fetch(`../../ajax/loading/get_orders.php?area_id=${areaId}&booker_id=${bookerId}&order_date=${encodeURIComponent(orderDateParam)}&delivery_date=${encodeURIComponent(deliveryDateParam)}&warehouse_id=${encodeURIComponent(warehouseId)}`)
         .then(res => res.json())
         .then(data => {
             if (data.success) {
@@ -712,8 +738,8 @@ function renderOrdersTable() {
                     </a>
                 </td>
                 <td>
-                    <div class="fw-bold text-navy"><i class="bi bi-calendar2-check me-1 text-primary"></i>${formatDate(o.delivery_date)}</div>
-                    <small class="text-muted">Booked: ${formatDate(o.order_date)}</small>
+                    <div class="fw-bold text-navy"><i class="bi bi-calendar-event me-1 text-primary"></i>${formatDate(o.order_date)}</div>
+                    <small class="text-muted">Delivery: ${formatDate(o.delivery_date)}</small>
                 </td>
                 <td>
                     <div class="fw-semibold text-dark">${escapeHtml(o.customer_name)}</div>
@@ -897,6 +923,35 @@ document.addEventListener('DOMContentLoaded', function() {
     document.getElementById('btnFetchOrders').addEventListener('click', loadConfirmedOrders);
     document.getElementById('filterArea').addEventListener('change', loadConfirmedOrders);
     document.getElementById('filterBooker').addEventListener('change', loadConfirmedOrders);
+    document.getElementById('filterOrderDate').addEventListener('change', function() {
+        const specificInput = document.getElementById('filterSpecificOrderDate');
+        if (this.value === 'all') {
+            specificInput.value = '';
+        } else if (this.value === 'today') {
+            specificInput.value = todayOrderDateStr;
+        } else if (this.value === 'yesterday') {
+            specificInput.value = yesterdayOrderDateStr;
+        } else if (this.value === 'custom') {
+            if (!specificInput.value) {
+                specificInput.value = todayOrderDateStr;
+            }
+            specificInput.focus();
+        }
+        loadConfirmedOrders();
+    });
+    document.getElementById('filterSpecificOrderDate').addEventListener('change', function() {
+        const modeSelect = document.getElementById('filterOrderDate');
+        if (!this.value) {
+            modeSelect.value = 'all';
+        } else if (this.value === todayOrderDateStr) {
+            modeSelect.value = 'today';
+        } else if (this.value === yesterdayOrderDateStr) {
+            modeSelect.value = 'yesterday';
+        } else {
+            modeSelect.value = 'custom';
+        }
+        loadConfirmedOrders();
+    });
     document.getElementById('filterDeliveryDate').addEventListener('change', loadConfirmedOrders);
     
     const whSelect = document.getElementById('warehouseSelect');

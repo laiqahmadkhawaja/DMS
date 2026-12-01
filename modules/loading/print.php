@@ -124,8 +124,9 @@ $retQuery = "
       AND (
           (sr.invoice_id IS NOT NULL AND sr.invoice_id IN (
               SELECT id FROM sales_invoices 
-              WHERE load_sheet_id = ? 
-                 OR (order_id IS NOT NULL AND order_id IN (SELECT order_id FROM load_sheet_orders WHERE load_sheet_id = ?))
+              WHERE status != 'cancelled'
+                AND (load_sheet_id = ? 
+                 OR (order_id IS NOT NULL AND order_id IN (SELECT order_id FROM load_sheet_orders WHERE load_sheet_id = ?)))
           ))
           " . (!empty($settlement) ? "OR (sr.settlement_id = ?)" : "") . "
       )
@@ -165,8 +166,9 @@ $invoiceLines = db_fetch_all("
     JOIN sales_invoices inv ON sii.invoice_id = inv.id
     JOIN products p ON sii.product_id = p.id
     LEFT JOIN settlement_items si ON (si.invoice_id = inv.id AND si.settlement_id = ?)
-    WHERE inv.load_sheet_id = ? 
-       OR inv.order_id IN (SELECT order_id FROM load_sheet_orders WHERE load_sheet_id = ?)
+    WHERE inv.status != 'cancelled'
+      AND (inv.load_sheet_id = ? 
+       OR inv.order_id IN (SELECT order_id FROM load_sheet_orders WHERE load_sheet_id = ?))
 ", [$settleId, $id, $id]);
 
 foreach ($invoiceLines as $il) {

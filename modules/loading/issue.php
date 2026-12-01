@@ -129,7 +129,7 @@ try {
         $stmtUpdOrder->execute([$ordId]);
 
         // Check if invoice already exists
-        $existingInv = db_fetch_val("SELECT id FROM sales_invoices WHERE order_id = ? AND load_sheet_id = ?", [$ordId, $id]);
+        $existingInv = db_fetch_val("SELECT id FROM sales_invoices WHERE order_id = ? AND load_sheet_id = ? AND status != 'cancelled'", [$ordId, $id]);
         if (!$existingInv) {
             $ord = db_fetch_one("SELECT * FROM orders WHERE id = ?", [$ordId]);
             if ($ord) {

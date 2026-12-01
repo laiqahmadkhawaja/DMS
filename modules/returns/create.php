@@ -37,7 +37,7 @@ if ($preInvoiceId > 0) {
         LEFT JOIN bookers b ON inv.booker_id = b.id
         LEFT JOIN salesmen sm ON inv.salesman_id = sm.id
         LEFT JOIN load_sheets ls ON inv.load_sheet_id = ls.id
-        WHERE inv.id = ?
+        WHERE inv.id = ? AND inv.status != 'cancelled'
     ", [$preInvoiceId]);
     if ($preInvoice) {
         $preCustomerId = (int)$preInvoice['customer_id'];
@@ -373,7 +373,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     SELECT COALESCE(inv.load_sheet_id, lso.load_sheet_id) 
                     FROM sales_invoices inv
                     LEFT JOIN load_sheet_orders lso ON inv.order_id = lso.order_id
-                    WHERE inv.id = ?
+                    WHERE inv.id = ? AND inv.status != 'cancelled'
                     LIMIT 1
                 ", [$invoiceId]);
 

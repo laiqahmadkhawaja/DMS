@@ -80,7 +80,7 @@ $invoices = db_fetch_all("
     FROM sales_invoices si
     LEFT JOIN bookers b ON si.booker_id = b.id
     LEFT JOIN users u ON si.created_by = u.id
-    WHERE si.customer_id = ?
+    WHERE si.customer_id = ? AND si.status != 'cancelled'
     ORDER BY si.invoice_date DESC, si.id DESC
     LIMIT 100
 ", [$customerId]);

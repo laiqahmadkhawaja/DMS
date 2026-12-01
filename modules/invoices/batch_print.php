@@ -32,7 +32,7 @@ $params = [];
 
 if (!empty($selectedIds)) {
     $placeholders = implode(',', array_fill(0, count($selectedIds), '?'));
-    $where = ["inv.id IN ({$placeholders})"];
+    $where[] = "inv.id IN ({$placeholders})";
     $params = $selectedIds;
 } elseif ($loadSheetId > 0) {
     $where[] = "inv.load_sheet_id = ?";

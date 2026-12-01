@@ -24,7 +24,7 @@ if ($invoiceId <= 0 && empty($invoiceNumber)) {
 }
 
 try {
-    $where = [];
+    $where = ["inv.status != 'cancelled'"];
     $params = [];
     if ($invoiceId > 0) {
         $where[] = "inv.id = ?";

@@ -107,30 +107,32 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <a href="index.php" class="btn btn-outline-secondary btn-sm">
                     <i class="bi bi-arrow-left me-1"></i> Back to Bills
                 </a>
-                <a href="edit.php?id=<?= $invoice['id'] ?>" class="btn btn-outline-warning btn-sm shadow-sm">
-                    <i class="bi bi-pencil me-1"></i> Edit Bill
-                </a>
-                <a href="../returns/create.php?invoice_id=<?= $invoice['id'] ?>" class="btn btn-outline-danger btn-sm shadow-sm fw-bold">
-                    <i class="bi bi-arrow-return-left me-1"></i> Sales Return
-                </a>
-                <div class="btn-group btn-group-sm">
-                    <a href="print.php?id=<?= $invoice['id'] ?>" target="_blank" class="btn btn-primary shadow-sm">
-                        <i class="bi bi-printer me-1"></i> Print Bill
+                <?php if ($invoice['status'] !== 'cancelled'): ?>
+                    <a href="edit.php?id=<?= $invoice['id'] ?>" class="btn btn-outline-warning btn-sm shadow-sm">
+                        <i class="bi bi-pencil me-1"></i> Edit Bill
                     </a>
-                    <a href="print.php?id=<?= $invoice['id'] ?>&mode=duplicate" target="_blank" class="btn btn-outline-primary shadow-sm" title="Print Customer + Office copy on single page">
-                        <i class="bi bi-files me-1"></i> 2-up Duplicate
+                    <a href="../returns/create.php?invoice_id=<?= $invoice['id'] ?>" class="btn btn-outline-danger btn-sm shadow-sm fw-bold">
+                        <i class="bi bi-arrow-return-left me-1"></i> Sales Return
                     </a>
-                </div>
-                <?php if (function_exists('is_whatsapp_feature_enabled') && is_whatsapp_feature_enabled()): ?>
-                <button type="button" class="btn btn-success btn-sm shadow-sm" onclick="openWhatsAppDrawer({
-                    invoiceId: <?= $invoice['id'] ?>,
-                    phone: '<?= addslashes(htmlspecialchars($invoice['customer_phone'] ?? '')) ?>',
-                    recipientName: '<?= addslashes(htmlspecialchars($invoice['customer_name'] ?? '')) ?>',
-                    title: 'WhatsApp Invoice #<?= addslashes(htmlspecialchars($invoice['invoice_number'])) ?>',
-                    contextNote: 'Bill #<?= addslashes(htmlspecialchars($invoice['invoice_number'])) ?> (<?= format_currency((float)$invoice['net_amount']) ?>)'
-                })" title="Send Invoice via WhatsApp (Open-WA)">
-                    <i class="bi bi-whatsapp me-1"></i> WhatsApp Bill
-                </button>
+                    <div class="btn-group btn-group-sm">
+                        <a href="print.php?id=<?= $invoice['id'] ?>" target="_blank" class="btn btn-primary shadow-sm">
+                            <i class="bi bi-printer me-1"></i> Print Bill
+                        </a>
+                        <a href="print.php?id=<?= $invoice['id'] ?>&mode=duplicate" target="_blank" class="btn btn-outline-primary shadow-sm" title="Print Customer + Office copy on single page">
+                            <i class="bi bi-files me-1"></i> 2-up Duplicate
+                        </a>
+                    </div>
+                    <?php if (function_exists('is_whatsapp_feature_enabled') && is_whatsapp_feature_enabled()): ?>
+                    <button type="button" class="btn btn-success btn-sm shadow-sm" onclick="openWhatsAppDrawer({
+                        invoiceId: <?= $invoice['id'] ?>,
+                        phone: '<?= addslashes(htmlspecialchars($invoice['customer_phone'] ?? '')) ?>',
+                        recipientName: '<?= addslashes(htmlspecialchars($invoice['customer_name'] ?? '')) ?>',
+                        title: 'WhatsApp Invoice #<?= addslashes(htmlspecialchars($invoice['invoice_number'])) ?>',
+                        contextNote: 'Bill #<?= addslashes(htmlspecialchars($invoice['invoice_number'])) ?> (<?= format_currency((float)$invoice['net_amount']) ?>)'
+                    })" title="Send Invoice via WhatsApp (Open-WA)">
+                        <i class="bi bi-whatsapp me-1"></i> WhatsApp Bill
+                    </button>
+                    <?php endif; ?>
                 <?php endif; ?>
                 <?php if ($invoice['status'] !== 'cancelled' && $invoice['status'] !== 'settled' && has_permission('invoices_cancel')): ?>
                     <a href="action.php?action=cancel&id=<?= $invoice['id'] ?>" class="btn btn-outline-danger btn-sm" onclick="return confirm('Cancel this invoice?');">

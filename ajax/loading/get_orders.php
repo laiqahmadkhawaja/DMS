@@ -23,6 +23,7 @@ if (!has_permission('loading_create') && !has_permission('loading_view')) {
 $salesmanId   = isset($_GET['salesman_id']) ? (int)$_GET['salesman_id'] : 0;
 $areaId       = isset($_GET['area_id']) ? (int)$_GET['area_id'] : 0;
 $bookerId     = isset($_GET['booker_id']) ? (int)$_GET['booker_id'] : 0;
+$orderDate    = isset($_GET['order_date']) ? trim(sanitize_input($_GET['order_date'])) : '';
 $deliveryDate = isset($_GET['delivery_date']) ? trim(sanitize_input($_GET['delivery_date'])) : '';
 $warehouseId  = isset($_GET['warehouse_id']) ? (int)$_GET['warehouse_id'] : 1;
 if ($warehouseId <= 0) $warehouseId = 1;
@@ -48,16 +49,31 @@ if ($bookerId > 0) {
     $params[] = $bookerId;
 }
 
+// Order booking date filtering (today, yesterday, or specific YYYY-MM-DD date)
+if (!empty($orderDate) && !in_array($orderDate, ['all', 'any', 'all_dates'], true)) {
+    if ($orderDate === 'today') {
+        $where[] = "o.order_date = ?";
+        $params[] = date('Y-m-d');
+    } elseif ($orderDate === 'yesterday') {
+        $where[] = "o.order_date = ?";
+        $params[] = date('Y-m-d', strtotime('-1 day'));
+    } elseif (preg_match('/^\d{4}-\d{2}-\d{2}$/', $orderDate)) {
+        $where[] = "o.order_date = ?";
+        $params[] = $orderDate;
+    }
+}
+
 // Delivery date filtering:
 // If empty, 'all', or 'any', do not restrict by delivery date (returns all confirmed orders ready for loading)
-// Also include orders with NULL delivery_date when filtering by date so they are never missed
 if (!empty($deliveryDate) && !in_array($deliveryDate, ['all', 'any', 'all_dates'], true)) {
     if ($deliveryDate === 'today') {
-        $where[] = "(o.delivery_date = CURDATE() OR o.delivery_date IS NULL)";
+        $where[] = "o.delivery_date = ?";
+        $params[] = date('Y-m-d');
     } elseif ($deliveryDate === 'tomorrow') {
-        $where[] = "(o.delivery_date = DATE_ADD(CURDATE(), INTERVAL 1 DAY) OR o.delivery_date IS NULL)";
+        $where[] = "o.delivery_date = ?";
+        $params[] = date('Y-m-d', strtotime('+1 day'));
     } elseif (preg_match('/^\d{4}-\d{2}-\d{2}$/', $deliveryDate)) {
-        $where[] = "(o.delivery_date = ? OR o.delivery_date IS NULL)";
+        $where[] = "o.delivery_date = ?";
         $params[] = $deliveryDate;
     }
 }
