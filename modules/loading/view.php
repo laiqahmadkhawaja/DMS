@@ -210,6 +210,7 @@ $totalReturnAmountVal = array_sum($productReturns);
 $hasRecordedReturns   = ($totalReturnAmountVal > 0) || !empty($settlement) || ($sheet['status'] === 'returned_closed');
 $viewMode             = $_GET['mode'] ?? ($hasRecordedReturns ? 'filled' : 'blank');
 $showFilled           = ($viewMode === 'filled');
+$showSubtotals        = isset($_GET['subtotals']) && $_GET['subtotals'] === '1';
 
 // Booker names for header
 $bookerNames = array_unique(array_column($orders, 'booker_name'));
@@ -303,15 +304,18 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <a href="index.php" class="btn btn-outline-secondary btn-sm">
                     <i class="bi bi-arrow-left me-1"></i> Back
                 </a>
-                <a href="?id=<?= $id ?>&mode=<?= $showFilled ? 'blank' : 'filled' ?>" class="btn btn-sm <?= $showFilled ? 'btn-outline-secondary' : 'btn-outline-success' ?> shadow-sm">
+                <a href="?id=<?= $id ?>&mode=<?= $showFilled ? 'blank' : 'filled' ?>&subtotals=<?= $showSubtotals ? '1' : '0' ?>" class="btn btn-sm <?= $showFilled ? 'btn-outline-secondary' : 'btn-outline-success' ?> shadow-sm">
                     <i class="bi <?= $showFilled ? 'bi-file-earmark' : 'bi-check2-circle' ?> me-1"></i> <?= $showFilled ? 'Blank Field Form' : 'Show Settled Figures' ?>
+                </a>
+                <a href="?id=<?= $id ?>&mode=<?= urlencode($viewMode) ?>&subtotals=<?= $showSubtotals ? '0' : '1' ?>" class="btn btn-sm <?= $showSubtotals ? 'btn-warning text-dark fw-bold' : 'btn-outline-secondary' ?> shadow-sm">
+                    <i class="bi <?= $showSubtotals ? 'bi-layers-fill' : 'bi-layers' ?> me-1"></i> <?= $showSubtotals ? 'Subtotals: ON' : 'Show Subtotals' ?>
                 </a>
                 <?php if ($sheet['status'] !== 'cancelled' && $sheet['status'] !== 'returned_closed' && !$settlement): ?>
                     <a href="edit.php?id=<?= $sheet['id'] ?>" class="btn btn-outline-secondary btn-sm">
                         <i class="bi bi-pencil me-1"></i> Edit Sheet
                     </a>
                 <?php endif; ?>
-                <a href="print.php?id=<?= $sheet['id'] ?>&filled=<?= $showFilled ? '1' : '0' ?>" target="_blank" class="btn btn-outline-primary btn-sm shadow-sm">
+                <a href="print.php?id=<?= $sheet['id'] ?>&filled=<?= $showFilled ? '1' : '0' ?>&subtotals=<?= $showSubtotals ? '1' : '0' ?>" target="_blank" class="btn btn-outline-primary btn-sm shadow-sm">
                     <i class="bi bi-printer me-1"></i> Print Sheet
                 </a>
                 <?php if ($settlement): ?>
@@ -459,11 +463,12 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 $famCreditAmt += $itemCredit;
 
                                 $isMultiFlavor = ($familyCounts[$fam] ?? 0) > 1;
+                                $showFlavorGroup = $showSubtotals && $isMultiFlavor;
                             ?>
                                 <tr>
                                     <td class="small fw-semibold"><?= htmlspecialchars($item['category_name'] ?: 'General') ?></td>
-                                    <td class="<?= $isMultiFlavor ? 'ps-3' : 'fw-bold text-dark' ?>">
-                                        <?= $isMultiFlavor ? '<span class="text-muted">↳</span> ' : '' ?><?= htmlspecialchars($item['product_name']) ?>
+                                    <td class="<?= $showFlavorGroup ? 'ps-3' : 'fw-bold text-dark' ?>">
+                                        <?= $showFlavorGroup ? '<span class="text-muted">↳</span> ' : '' ?><?= htmlspecialchars($item['product_name']) ?>
                                     </td>
                                     <td class="text-center fw-bold"><?= $ctnPart > 0 ? $ctnPart : '' ?></td>
                                     <td class="text-center"><?= $packPart > 0 ? $packPart : '' ?></td>
@@ -494,7 +499,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 $nextFam = $nextItem ? dms_get_product_family($nextItem['product_name'], $nextItem['category_name'] ?? '') : null;
 
                                 if ($nextFam !== $fam):
-                                    if ($isMultiFlavor):
+                                    if ($showFlavorGroup):
                                 ?>
                                     <tr class="table-light fw-bold" style="border-top: 1px solid #000; border-bottom: 2px solid #000;">
                                         <td colspan="2" class="ps-2">

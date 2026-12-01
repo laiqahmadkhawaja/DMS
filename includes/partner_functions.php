@@ -175,14 +175,23 @@ function calculate_expense_split(float $amount, string $splitType, ?array $custo
 
     if ($splitType === 'custom') {
         if (!empty($customShares)) {
+            $totalCustom = 0.0;
             foreach ($customShares as $pId => $shareAmt) {
                 $val = round((float)$shareAmt, 2);
+                if ($val < 0) {
+                    throw new InvalidArgumentException("Partner share amount cannot be negative.");
+                }
                 if ($val > 0) {
                     $shares[(int)$pId] = $val;
+                    $totalCustom += $val;
                 }
+            }
+            if (round($totalCustom, 2) > round($amount, 2)) {
+                throw new InvalidArgumentException("Total custom partner shares (" . format_currency($totalCustom) . ") cannot exceed total expense amount (" . format_currency($amount) . ").");
             }
             return $shares;
         }
+        return [];
     }
 
     // 2. Fetch all active equity partners
@@ -249,6 +258,43 @@ function calculate_expense_split(float $amount, string $splitType, ?array $custo
 }
 
 /**
+ * Reverse and delete all partner transactions linked to an expense.
+ *
+ * @param int $expenseId
+ * @return int[] Affected partner IDs
+ */
+function reverse_expense_partner_transactions(int $expenseId): array {
+    $priorTxns = db_fetch_all("
+        SELECT partner_id, debit, credit 
+        FROM partner_transactions 
+        WHERE reference_type = 'expense' AND reference_id = ?
+    ", [$expenseId]);
+
+    $affectedPartnerIds = [];
+    foreach ($priorTxns as $pt) {
+        $pid = (int)$pt['partner_id'];
+        $affectedPartnerIds[$pid] = true;
+        $revDebit = (float)$pt['debit'];
+        $revCredit = (float)$pt['credit'];
+        db()->prepare("
+            UPDATE partners 
+            SET current_balance = current_balance - ? + ?, updated_at = NOW() 
+            WHERE id = ?
+        ")->execute([$revCredit, $revDebit, $pid]);
+    }
+
+    db()->prepare("DELETE FROM partner_transactions WHERE reference_type = 'expense' AND reference_id = ?")
+        ->execute([$expenseId]);
+
+    $ids = array_keys($affectedPartnerIds);
+    foreach ($ids as $pid) {
+        recalculate_partner_balance($pid);
+    }
+
+    return $ids;
+}
+
+/**
  * Synchronize an expense with partner transactions ledger
  *
  * @param int $expenseId
@@ -256,27 +302,8 @@ function calculate_expense_split(float $amount, string $splitType, ?array $custo
  * @return void
  */
 function sync_expense_partner_transactions(int $expenseId, array $expenseData): void {
-    // 1. Delete prior transactions for this expense
-    $priorTxns = db_fetch_all("
-        SELECT partner_id, debit, credit 
-        FROM partner_transactions 
-        WHERE reference_type = 'expense' AND reference_id = ?
-    ", [$expenseId]);
-
-    // Reverse balances
-    foreach ($priorTxns as $pt) {
-        $revDebit = (float)$pt['debit'];
-        $revCredit = (float)$pt['credit'];
-        // Reverse: deduct credit, add back debit
-        db()->prepare("
-            UPDATE partners 
-            SET current_balance = current_balance - ? + ?, updated_at = NOW() 
-            WHERE id = ?
-        ")->execute([$revCredit, $revDebit, (int)$pt['partner_id']]);
-    }
-
-    db()->prepare("DELETE FROM partner_transactions WHERE reference_type = 'expense' AND reference_id = ?")
-        ->execute([$expenseId]);
+    // 1. Delete prior transactions for this expense and audit affected partners
+    $affectedPartnerIds = array_fill_keys(reverse_expense_partner_transactions($expenseId), true);
 
     // If partner expense sharing is disabled, stop here without recording partner transactions
     if (!is_partner_expense_sharing_enabled()) {
@@ -294,8 +321,7 @@ function sync_expense_partner_transactions(int $expenseId, array $expenseData): 
 
     // If a partner paid from their own personal pocket, credit that partner for funding the expense!
     if ($paidByType === 'partner' && $paidByPid > 0) {
-        $payer = get_partner_by_id($paidByPid);
-        $payerName = $payer ? $payer['partner_name'] : "Partner #{$paidByPid}";
+        $affectedPartnerIds[$paidByPid] = true;
         record_partner_transaction([
             'partner_id'       => $paidByPid,
             'transaction_date' => $date,
@@ -312,8 +338,7 @@ function sync_expense_partner_transactions(int $expenseId, array $expenseData): 
     $shares = calculate_expense_split($amount, $splitType, $customSplit);
     foreach ($shares as $pId => $shareAmt) {
         if ($shareAmt <= 0) continue;
-        $partner = get_partner_by_id($pId);
-        $pName = $partner ? $partner['partner_name'] : "Partner #{$pId}";
+        $affectedPartnerIds[(int)$pId] = true;
 
         record_partner_transaction([
             'partner_id'       => $pId,
@@ -325,6 +350,10 @@ function sync_expense_partner_transactions(int $expenseId, array $expenseData): 
             'credit'           => 0.00,
             'description'      => "Share of {$catName} expense: " . format_currency($shareAmt) . " (Split: {$splitType})" . ($desc ? " | {$desc}" : "")
         ]);
+    }
+
+    foreach (array_keys($affectedPartnerIds) as $pid) {
+        recalculate_partner_balance((int)$pid);
     }
 }
 
@@ -668,11 +697,14 @@ function record_partner_settlement(int $fromPartnerId, int $toPartnerId, float $
  * @param int $partnerId
  * @param string $fromDate
  * @param string $toDate
+ * @param bool $excludeInternalSplits When true, hides internal 'expense_share' entries so only direct cash/expense movements show.
  * @return array
  */
-function get_partner_statement(int $partnerId, string $fromDate, string $toDate): array {
+function get_partner_statement(int $partnerId, string $fromDate, string $toDate, bool $excludeInternalSplits = false): array {
     $partner = get_partner_by_id($partnerId);
     if (!$partner) return [];
+
+    $splitCondition = $excludeInternalSplits ? " AND transaction_type != 'expense_share'" : "";
 
     // 1. Calculate Opening Balance before $fromDate
     $prior = db_fetch_one("
@@ -680,16 +712,16 @@ function get_partner_statement(int $partnerId, string $fromDate, string $toDate)
             COALESCE(SUM(credit), 0) as total_credit,
             COALESCE(SUM(debit), 0) as total_debit
         FROM partner_transactions
-        WHERE partner_id = ? AND transaction_date < ?
+        WHERE partner_id = ? AND transaction_date < ?{$splitCondition}
     ", [$partnerId, $fromDate]);
 
-    $openingBalance = (float)($prior['total_credit'] - $prior['total_debit']);
+    $openingBalance = round((float)(($prior['total_credit'] ?? 0) - ($prior['total_debit'] ?? 0)), 2);
 
     // 2. Fetch transactions in range
     $transactions = db_fetch_all("
         SELECT *
         FROM partner_transactions
-        WHERE partner_id = ? AND transaction_date >= ? AND transaction_date <= ?
+        WHERE partner_id = ? AND transaction_date >= ? AND transaction_date <= ?{$splitCondition}
         ORDER BY transaction_date ASC, id ASC
     ", [$partnerId, $fromDate, $toDate]);
 
@@ -707,6 +739,138 @@ function get_partner_statement(int $partnerId, string $fromDate, string $toDate)
         'opening_balance' => $openingBalance,
         'transactions'    => $transactions,
         'closing_balance' => $running
+    ];
+}
+
+/**
+ * Get Combined Khata Ledger Statement across a group of partners (e.g., all Agency Partners acting as one joint partner).
+ *
+ * @param int[] $partnerIds
+ * @param string $fromDate
+ * @param string $toDate
+ * @param bool $excludeInternalSplits When true, hides internal 'expense_share' and intra-group 'inter_partner_transfer' rows.
+ * @return array
+ */
+function get_combined_partners_statement(array $partnerIds, string $fromDate, string $toDate, bool $excludeInternalSplits = false): array {
+    $partnerIds = array_values(array_unique(array_filter(array_map('intval', $partnerIds), fn($id) => $id > 0)));
+    if (empty($partnerIds)) {
+        return [];
+    }
+
+    $placeholders = implode(',', array_fill(0, count($partnerIds), '?'));
+    $groupPartners = db_fetch_all("
+        SELECT p.*, s.supplier_name, s.company_name as supplier_company
+        FROM partners p
+        LEFT JOIN suppliers s ON p.supplier_id = s.id
+        WHERE p.id IN ({$placeholders})
+        ORDER BY p.id ASC
+    ", $partnerIds);
+
+    if (empty($groupPartners)) {
+        return [];
+    }
+
+    $leadPartner = $groupPartners[0];
+    $partnerNames = array_map(fn($gp) => $gp['partner_name'], $groupPartners);
+    $agencyNames = array_values(array_unique(array_filter(array_map(fn($gp) => $gp['supplier_name'] ?? '', $groupPartners))));
+
+    $syntheticPartner = [
+        'id'            => 0,
+        'partner_code'  => implode(' + ', array_map(fn($gp) => $gp['partner_code'], $groupPartners)),
+        'partner_name'  => implode(' & ', $partnerNames),
+        'urdu_name'     => 'مشترکہ پارٹنر کھاتہ',
+        'role'          => 'joint_partners',
+        'supplier_name' => !empty($agencyNames) ? implode(' / ', $agencyNames) : null,
+        'lead_partner'  => $leadPartner['partner_name'],
+    ];
+
+    $filterSql = "";
+    $filterParams = [];
+    if ($excludeInternalSplits) {
+        $filterSql = " AND pt.transaction_type != 'expense_share'
+            AND NOT (pt.transaction_type = 'inter_settlement' AND pt.reference_type = 'inter_partner_transfer' AND pt.reference_id IN ({$placeholders}))";
+        $filterParams = $partnerIds;
+    }
+
+    // 1. Opening Balance before $fromDate
+    $priorParams = array_merge($partnerIds, [$fromDate], $filterParams);
+    $prior = db_fetch_one("
+        SELECT 
+            COALESCE(SUM(pt.credit), 0) as total_credit,
+            COALESCE(SUM(pt.debit), 0) as total_debit
+        FROM partner_transactions pt
+        WHERE pt.partner_id IN ({$placeholders}) AND pt.transaction_date < ?{$filterSql}
+    ", $priorParams);
+
+    $openingBalance = round((float)(($prior['total_credit'] ?? 0) - ($prior['total_debit'] ?? 0)), 2);
+
+    // 2. Period Transactions
+    $txnParams = array_merge($partnerIds, [$fromDate, $toDate], $filterParams);
+    $transactions = db_fetch_all("
+        SELECT pt.*, p.partner_name, p.urdu_name as partner_urdu_name, p.partner_code
+        FROM partner_transactions pt
+        JOIN partners p ON pt.partner_id = p.id
+        WHERE pt.partner_id IN ({$placeholders})
+          AND pt.transaction_date >= ? AND pt.transaction_date <= ?{$filterSql}
+        ORDER BY pt.transaction_date ASC, pt.id ASC
+    ", $txnParams);
+
+    $running = $openingBalance;
+    foreach ($transactions as &$t) {
+        $running = round($running + (float)$t['credit'] - (float)$t['debit'], 2);
+        $t['calculated_balance'] = $running;
+    }
+    unset($t);
+
+    // 3. Per-partner breakdown for internal comparison (who spent/drew how much in the selected period & overall)
+    $breakdownRows = db_fetch_all("
+        SELECT 
+            pt.partner_id,
+            COALESCE(SUM(CASE WHEN pt.transaction_type = 'expense_paid' THEN pt.credit ELSE 0 END), 0) as period_expense_paid,
+            COALESCE(SUM(CASE WHEN pt.transaction_type = 'expense_share' THEN pt.debit ELSE 0 END), 0) as period_expense_share,
+            COALESCE(SUM(CASE WHEN pt.transaction_type IN ('cash_drawn', 'sales_cash_handover') THEN pt.debit ELSE 0 END), 0) as period_cash_drawn,
+            COALESCE(SUM(CASE WHEN pt.transaction_type IN ('cash_returned', 'capital_added') THEN pt.credit ELSE 0 END), 0) as period_cash_returned,
+            COALESCE(SUM(CASE WHEN pt.transaction_type != 'expense_share' THEN pt.credit - pt.debit ELSE 0 END), 0) as period_direct_net,
+            COALESCE(SUM(pt.credit - pt.debit), 0) as period_full_net
+        FROM partner_transactions pt
+        WHERE pt.partner_id IN ({$placeholders})
+          AND pt.transaction_date >= ? AND pt.transaction_date <= ?
+        GROUP BY pt.partner_id
+    ", array_merge($partnerIds, [$fromDate, $toDate]));
+
+    $breakdownByPid = [];
+    foreach ($breakdownRows as $br) {
+        $breakdownByPid[(int)$br['partner_id']] = $br;
+    }
+
+    $partnerBreakdown = [];
+    foreach ($groupPartners as $gp) {
+        $pid = (int)$gp['id'];
+        $br = $breakdownByPid[$pid] ?? [];
+        $partnerBreakdown[] = [
+            'partner_id'           => $pid,
+            'partner_name'         => $gp['partner_name'],
+            'partner_code'         => $gp['partner_code'],
+            'supplier_name'        => $gp['supplier_name'] ?? '',
+            'period_expense_paid'  => round((float)($br['period_expense_paid'] ?? 0), 2),
+            'period_expense_share' => round((float)($br['period_expense_share'] ?? 0), 2),
+            'period_cash_drawn'    => round((float)($br['period_cash_drawn'] ?? 0), 2),
+            'period_cash_returned' => round((float)($br['period_cash_returned'] ?? 0), 2),
+            'period_direct_net'    => round((float)($br['period_direct_net'] ?? 0), 2),
+            'period_full_net'      => round((float)($br['period_full_net'] ?? 0), 2),
+            'current_balance'      => round((float)($gp['current_balance'] ?? 0), 2),
+        ];
+    }
+
+    return [
+        'partner'           => $syntheticPartner,
+        'group_partners'    => $groupPartners,
+        'partner_breakdown' => $partnerBreakdown,
+        'from_date'         => $fromDate,
+        'to_date'           => $toDate,
+        'opening_balance'   => $openingBalance,
+        'transactions'      => $transactions,
+        'closing_balance'   => $running,
     ];
 }
 

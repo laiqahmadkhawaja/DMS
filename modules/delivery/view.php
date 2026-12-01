@@ -135,10 +135,15 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <a href="print.php?id=<?= $run['id'] ?>&filled=<?= $showFilled ? '1' : '0' ?>" target="_blank" class="btn btn-outline-primary btn-sm shadow-sm">
                     <i class="bi bi-printer me-1"></i> Print Sheet
                 </a>
-                <?php if ($run['status'] !== 'completed'): ?>
+                <?php if (!$isSettled): ?>
                     <a href="../settlements/create.php?delivery_run_id=<?= $run['id'] ?>" class="btn btn-success btn-sm shadow-sm fw-bold">
                         <i class="bi bi-cash-stack me-1"></i> Settle Route (F8)
                     </a>
+                    <?php if (has_permission('delivery_manage')): ?>
+                        <button type="button" class="btn btn-outline-danger btn-sm shadow-sm" onclick="dmsConfirm('Delete unsettled sheet <?= htmlspecialchars(addslashes($run['run_number'])) ?>?', function() { window.location.href = 'delete.php?id=<?= (int)$run['id'] ?>'; });">
+                            <i class="bi bi-trash me-1"></i> Delete
+                        </button>
+                    <?php endif; ?>
                 <?php endif; ?>
             </div>
         </div>

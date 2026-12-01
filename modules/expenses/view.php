@@ -75,6 +75,12 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <span class="badge bg-success-subtle text-success border border-success-subtle">POSTED</span>
             </div>
             <div class="d-flex gap-2">
+                <a href="edit.php?id=<?= (int)$expense['id'] ?>" class="btn btn-outline-secondary btn-sm">
+                    <i class="bi bi-pencil me-1"></i> Edit
+                </a>
+                <button type="button" class="btn btn-outline-danger btn-sm" onclick="dmsConfirm('Delete expense <?= htmlspecialchars(addslashes($expense['expense_number'])) ?> and reverse its ledger & partner entries?', function() { window.location.href = 'delete.php?id=<?= (int)$expense['id'] ?>'; });">
+                    <i class="bi bi-trash me-1"></i> Delete
+                </button>
                 <a href="create.php" class="btn btn-outline-primary btn-sm">
                     <i class="bi bi-plus-circle me-1"></i> New Expense
                 </a>

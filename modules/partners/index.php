@@ -78,6 +78,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <a href="settle.php" class="btn btn-primary btn-sm">
                     <i class="bi bi-arrow-left-right me-1"></i> Inter-Partner Settlement
                 </a>
+                <a href="ledger.php?partner_id=combined_agency" class="btn btn-outline-primary btn-sm">
+                    <i class="bi bi-people me-1"></i> Joint Agency Statement
+                </a>
                 <a href="ledger.php" class="btn btn-outline-dark btn-sm">
                     <i class="bi bi-journal-text me-1"></i> Khata Statements
                 </a>

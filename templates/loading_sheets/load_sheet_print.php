@@ -143,13 +143,14 @@ if (!defined('DMS_RUNNING')) {
                 $famCreditAmt += $itemCredit;
 
                 $isMultiFlavor = ($familyCounts[$fam] ?? 0) > 1;
+                $showFlavorGroup = !empty($showSubtotals) && $isMultiFlavor;
             ?>
                 <tr style="height: 16px;">
                     <td class="fw-semibold ps-1 text-truncate" style="border: 1px solid #000; padding: 0px 3px; font-size: 9px;">
                         <?= htmlspecialchars($item['category_name'] ?: 'General') ?>
                     </td>
-                    <td class="ps-1 <?= $isMultiFlavor ? 'ps-3' : 'fw-bold' ?>" style="border: 1px solid #000; padding: 0px 3px; font-size: 9.5px;">
-                        <?= $isMultiFlavor ? '<span style="color:#64748b;">↳</span> ' : '' ?><?= htmlspecialchars($item['product_name']) ?>
+                    <td class="ps-1 <?= $showFlavorGroup ? 'ps-3' : 'fw-bold' ?>" style="border: 1px solid #000; padding: 0px 3px; font-size: 9.5px;">
+                        <?= $showFlavorGroup ? '<span style="color:#64748b;">↳</span> ' : '' ?><?= htmlspecialchars($item['product_name']) ?>
                     </td>
                     <td class="text-center fw-bold" style="border: 1px solid #000; padding: 0px 2px; font-size: 9.5px;">
                         <?= $ctnPart > 0 ? $ctnPart : '' ?>
@@ -191,7 +192,7 @@ if (!defined('DMS_RUNNING')) {
                 $nextFam = $nextItem ? dms_get_product_family($nextItem['product_name'], $nextItem['category_name'] ?? '') : null;
 
                 if ($nextFam !== $fam):
-                    if ($isMultiFlavor):
+                    if ($showFlavorGroup):
                 ?>
                     <!-- Subtotal Row for Multi-Flavor Product Family -->
                     <tr style="background-color: #f1f5f9; font-weight: bold; border-top: 1px solid #000; border-bottom: 2px solid #000; height: 18px; line-height: 1.25;">

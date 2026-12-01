@@ -90,7 +90,8 @@ $runs = db_fetch_all("
         dr.total_amount,
         dr.status,
         dr.route_notes,
-        dr.created_at
+        dr.created_at,
+        (SELECT COUNT(*) FROM settlements s2 WHERE s2.delivery_run_id = dr.id) as settlement_count
     FROM delivery_runs dr
     JOIN salesmen s ON dr.salesman_id = s.id
     LEFT JOIN load_sheets ls ON dr.load_sheet_id = ls.id
@@ -275,10 +276,15 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 <a href="view.php?id=<?= $r['id'] ?>" class="btn btn-outline-primary" title="View & Print Field Recovery Sheet">
                                                     <i class="bi bi-printer"></i> Recovery Sheet
                                                 </a>
-                                                <?php if ($r['status'] !== 'completed'): ?>
+                                                <?php if ($r['status'] !== 'completed' && (int)($r['settlement_count'] ?? 0) === 0): ?>
                                                     <a href="../settlements/create.php?delivery_run_id=<?= $r['id'] ?>" class="btn btn-success" title="Settle Route (F8)">
                                                         <i class="bi bi-cash-stack"></i> Settle
                                                     </a>
+                                                    <?php if (has_permission('delivery_manage')): ?>
+                                                        <button type="button" class="btn btn-outline-danger" title="Delete Unsettled Sheet" onclick="dmsConfirm('Delete unsettled sheet <?= htmlspecialchars(addslashes($r['run_number'])) ?>?', function() { window.location.href = 'delete.php?id=<?= (int)$r['id'] ?>'; });">
+                                                            <i class="bi bi-trash"></i>
+                                                        </button>
+                                                    <?php endif; ?>
                                                 <?php endif; ?>
                                             </div>
                                         </td>

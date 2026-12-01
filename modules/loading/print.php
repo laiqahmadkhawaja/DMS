@@ -191,6 +191,7 @@ foreach ($invoiceLines as $il) {
 $totalReturnAmountVal = array_sum($productReturns);
 $hasRecordedReturns   = ($totalReturnAmountVal > 0) || !empty($settlement) || ($sheet['status'] === 'returned_closed');
 $fillFigures          = isset($_GET['filled']) ? ($_GET['filled'] == '1') : $hasRecordedReturns;
+$showSubtotals        = isset($_GET['subtotals']) && $_GET['subtotals'] === '1';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -272,13 +273,16 @@ $fillFigures          = isset($_GET['filled']) ? ($_GET['filled'] == '1') : $has
         </div>
 
         <div class="d-flex align-items-center gap-2">
-            <a href="?id=<?= $id ?>&filled=<?= $fillFigures ? '0' : '1' ?>" class="btn btn-sm <?= $fillFigures ? 'btn-info text-white fw-bold' : 'btn-outline-light' ?>">
+            <a href="?id=<?= $id ?>&filled=<?= $fillFigures ? '0' : '1' ?>&subtotals=<?= $showSubtotals ? '1' : '0' ?>" class="btn btn-sm <?= $fillFigures ? 'btn-info text-white fw-bold' : 'btn-outline-light' ?>">
                 <i class="bi bi-pencil me-1"></i> <?= $fillFigures ? 'Figures: Filled' : 'Mode: Field Blank Form' ?>
+            </a>
+            <a href="?id=<?= $id ?>&filled=<?= $fillFigures ? '1' : '0' ?>&subtotals=<?= $showSubtotals ? '0' : '1' ?>" class="btn btn-sm <?= $showSubtotals ? 'btn-warning text-dark fw-bold' : 'btn-outline-light' ?>">
+                <i class="bi <?= $showSubtotals ? 'bi-layers-fill' : 'bi-layers' ?> me-1"></i> <?= $showSubtotals ? 'Subtotals: ON' : 'Show Subtotals' ?>
             </a>
             <button onclick="window.print();" class="btn btn-sm btn-primary fw-bold px-3">
                 <i class="bi bi-printer-fill me-1"></i> Print Sheet (Ctrl+P)
             </button>
-            <a href="view.php?id=<?= $id ?>" class="btn btn-sm btn-outline-light">
+            <a href="view.php?id=<?= $id ?>&subtotals=<?= $showSubtotals ? '1' : '0' ?>" class="btn btn-sm btn-outline-light">
                 <i class="bi bi-arrow-left me-1"></i> Back to Load Sheet
             </a>
             <button onclick="window.close();" class="btn btn-sm btn-outline-light">

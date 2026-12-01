@@ -16,7 +16,24 @@ $pageTitle = "Partner Khata Ledger";
 $activeMenu = "partner_ledger";
 
 $partners = get_partners(false);
-$selectedPartnerId = (int)($_GET['partner_id'] ?? ($partners[0]['id'] ?? 1));
+$agencyPartners = array_values(array_filter(
+    $partners,
+    fn($p) => ($p['role'] ?? 'partner') !== 'managing_partner' && (int)($p['is_active'] ?? 1) === 1
+));
+
+$rawPartnerParam = trim((string)($_GET['partner_id'] ?? ''));
+$isCombinedView = ($rawPartnerParam === 'combined_agency' && count($agencyPartners) >= 2);
+if ($isCombinedView) {
+    $selectedPartnerId = (int)$agencyPartners[0]['id'];
+    $selectedPartnerKey = 'combined_agency';
+} else {
+    $selectedPartnerId = (int)($rawPartnerParam !== '' ? $rawPartnerParam : ($partners[0]['id'] ?? 1));
+    $selectedPartnerKey = (string)$selectedPartnerId;
+}
+
+// Default ON (1): hide internal 50/50 expense_share rows so statements show direct entries cleanly.
+// Switching to 0 shows full internal share splits.
+$hideSplits = !isset($_GET['hide_splits']) || (string)$_GET['hide_splits'] !== '0';
 
 $today = date('Y-m-d');
 $firstDayOfMonth = date('Y-m-01');
@@ -36,12 +53,21 @@ if ($period === 'today') {
     $toDate   = clean_input($_GET['to_date'] ?? $today);
 }
 
-// Fetch Statement
-$statement = get_partner_statement($selectedPartnerId, $fromDate, $toDate);
+// Fetch Statement (Single or Combined Agency Partners)
+if ($isCombinedView) {
+    $statement = get_combined_partners_statement(array_column($agencyPartners, 'id'), $fromDate, $toDate, $hideSplits);
+} else {
+    $statement = get_partner_statement($selectedPartnerId, $fromDate, $toDate, $hideSplits);
+}
+
 $partner = $statement['partner'] ?? null;
+$partnerBreakdown = $statement['partner_breakdown'] ?? [];
 $openingBal = (float)($statement['opening_balance'] ?? 0);
 $transactions = $statement['transactions'] ?? [];
 $closingBal = (float)($statement['closing_balance'] ?? 0);
+
+// Show Partner column only when inspecting Combined Internal Khata (Filter OFF)
+$showPartnerCol = ($isCombinedView && !$hideSplits);
 
 // Calculate totals in the period
 $periodDebits = 0.0;
@@ -54,24 +80,47 @@ foreach ($transactions as $t) {
 // Handle CSV / Excel Export
 if (isset($_GET['export']) && $_GET['export'] === 'csv') {
     header('Content-Type: text/csv; charset=utf-8');
-    header('Content-Disposition: attachment; filename="Partner_Khata_' . ($partner['partner_code'] ?? 'PTR') . '_' . date('Ymd') . '.csv"');
+    $fileSlug = $isCombinedView ? 'JOINT_AGENCY' : ($partner['partner_code'] ?? 'PTR');
+    header('Content-Disposition: attachment; filename="Partner_Khata_' . preg_replace('/[^A-Za-z0-9_-]/', '_', $fileSlug) . '_' . date('Ymd') . '.csv"');
     $output = fopen('php://output', 'w');
-    fputcsv($output, ['Partner Khata Statement', $partner['partner_name'] ?? 'Partner', 'Period: ' . $fromDate . ' to ' . $toDate]);
-    fputcsv($output, ['Date', 'Txn Number', 'Type', 'Description', 'Debit (PKR)', 'Credit (PKR)', 'Running Balance (PKR)']);
-    fputcsv($output, [$fromDate, 'OPENING', 'Opening Balance', 'Opening balance before ' . $fromDate, '', '', $openingBal]);
-    
+    $viewLabel = $hideSplits ? 'Direct Entries Only' : 'Full Internal Khata';
+    fputcsv($output, ['Partner Khata Statement (' . $viewLabel . ')', $partner['partner_name'] ?? 'Partner', 'Period: ' . $fromDate . ' to ' . $toDate]);
+
+    $csvHeaders = ['Date', 'Txn Number'];
+    if ($showPartnerCol) {
+        $csvHeaders[] = 'Partner';
+    }
+    $csvHeaders = array_merge($csvHeaders, ['Type', 'Description', 'Debit (PKR)', 'Credit (PKR)', 'Running Balance (PKR)']);
+    fputcsv($output, $csvHeaders);
+
+    $openRow = [$fromDate, 'OPENING'];
+    if ($showPartnerCol) {
+        $openRow[] = 'All Combined';
+    }
+    $openRow = array_merge($openRow, ['Opening Balance', 'Opening balance before ' . $fromDate, '', '', $openingBal]);
+    fputcsv($output, $openRow);
+
     foreach ($transactions as $t) {
-        fputcsv($output, [
-            $t['transaction_date'],
-            $t['transaction_number'],
+        $rowCsv = [$t['transaction_date'], $t['transaction_number']];
+        if ($showPartnerCol) {
+            $rowCsv[] = $t['partner_name'] ?? '';
+        }
+        $rowCsv = array_merge($rowCsv, [
             $t['transaction_type'],
             $t['description'],
             $t['debit'] > 0 ? $t['debit'] : '',
             $t['credit'] > 0 ? $t['credit'] : '',
             $t['calculated_balance']
         ]);
+        fputcsv($output, $rowCsv);
     }
-    fputcsv($output, ['CLOSING', '', 'Closing Balance as of ' . $toDate, '', $periodDebits, $periodCredits, $closingBal]);
+
+    $closeRow = ['CLOSING', ''];
+    if ($showPartnerCol) {
+        $closeRow[] = '';
+    }
+    $closeRow = array_merge($closeRow, ['Closing Balance as of ' . $toDate, '', $periodDebits, $periodCredits, $closingBal]);
+    fputcsv($output, $closeRow);
     fclose($output);
     exit;
 }
@@ -104,7 +153,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <a href="settle.php?from_partner_id=<?= $selectedPartnerId ?>" class="btn btn-primary btn-sm">
                     <i class="bi bi-arrow-left-right me-1"></i> Settle
                 </a>
-                <a href="ledger.php?partner_id=<?= $selectedPartnerId ?>&from_date=<?= $fromDate ?>&to_date=<?= $toDate ?>&export=csv" class="btn btn-outline-success btn-sm">
+                <a href="ledger.php?partner_id=<?= urlencode($selectedPartnerKey) ?>&from_date=<?= urlencode($fromDate) ?>&to_date=<?= urlencode($toDate) ?>&hide_splits=<?= $hideSplits ? '1' : '0' ?>&export=csv" class="btn btn-outline-success btn-sm">
                     <i class="bi bi-file-earmark-excel me-1"></i> Export Excel
                 </a>
                 <button type="button" class="btn btn-navy btn-sm" onclick="window.print()">
@@ -117,33 +166,62 @@ require_once INCLUDES_PATH . '/topbar.php';
         <div class="card border-0 shadow-sm mb-4 no-print">
             <div class="card-body py-3">
                 <form method="GET" action="ledger.php" class="row g-2 align-items-end">
-                    <div class="col-md-4">
+                    <div class="col-md-3">
                         <label class="form-label small fw-bold text-navy mb-1">Select Partner</label>
                         <select name="partner_id" class="form-select form-select-sm" onchange="this.form.submit()">
+                            <?php if (count($agencyPartners) >= 2): ?>
+                                <optgroup label="Combined / Joint Account">
+                                    <option value="combined_agency" <?= $isCombinedView ? 'selected' : '' ?>>
+                                        Joint: <?= e(implode(' + ', array_column($agencyPartners, 'partner_name'))) ?> (Combined)
+                                    </option>
+                                </optgroup>
+                                <optgroup label="Individual Partners">
+                            <?php endif; ?>
                             <?php foreach ($partners as $p): ?>
-                                <option value="<?= $p['id'] ?>" <?= ($selectedPartnerId === (int)$p['id']) ? 'selected' : '' ?>>
+                                <option value="<?= $p['id'] ?>" <?= (!$isCombinedView && $selectedPartnerId === (int)$p['id']) ? 'selected' : '' ?>>
                                     <?= e($p['partner_name']) ?> <?= !empty($p['urdu_name']) ? '(' . e($p['urdu_name']) . ')' : '' ?> [<?= e($p['partner_code']) ?>]
                                 </option>
                             <?php endforeach; ?>
+                            <?php if (count($agencyPartners) >= 2): ?>
+                                </optgroup>
+                            <?php endif; ?>
                         </select>
                     </div>
-                    <div class="col-md-3">
+                    <div class="col-md-2">
                         <label class="form-label small fw-bold text-navy mb-1">From Date</label>
                         <input type="date" name="from_date" class="form-control form-control-sm" value="<?= e($fromDate) ?>">
                     </div>
-                    <div class="col-md-3">
+                    <div class="col-md-2">
                         <label class="form-label small fw-bold text-navy mb-1">To Date</label>
                         <input type="date" name="to_date" class="form-control form-control-sm" value="<?= e($toDate) ?>">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-bold text-navy mb-1">Internal Splits Filter</label>
+                        <select name="hide_splits" class="form-select form-select-sm" onchange="this.form.submit()">
+                            <option value="1" <?= $hideSplits ? 'selected' : '' ?>>Direct Entries Only (Hide Internal Splits)</option>
+                            <option value="0" <?= !$hideSplits ? 'selected' : '' ?>>Full Internal Khata (Show 50/50 Splits)</option>
+                        </select>
                     </div>
                     <div class="col-md-2 d-flex gap-1">
                         <button type="submit" class="btn btn-primary btn-sm flex-fill">
                             <i class="bi bi-funnel me-1"></i> Filter
                         </button>
-                        <a href="ledger.php?partner_id=<?= $selectedPartnerId ?>&period=month" class="btn btn-outline-secondary btn-sm" title="This Month">
+                        <a href="ledger.php?partner_id=<?= urlencode($selectedPartnerKey) ?>&period=month&hide_splits=<?= $hideSplits ? '1' : '0' ?>" class="btn btn-outline-secondary btn-sm" title="This Month">
                             This Month
                         </a>
                     </div>
                 </form>
+                <div class="mt-2 small text-muted d-flex align-items-center justify-content-between">
+                    <span>
+                        <?php if ($hideSplits): ?>
+                            <i class="bi bi-eye-slash text-primary me-1"></i>
+                            <strong>External / Direct Mode ON:</strong> Internal expense share splits are hidden. Only direct out-of-pocket expenses, cash drawings, and returns appear.
+                        <?php else: ?>
+                            <i class="bi bi-diagram-3 text-warning me-1"></i>
+                            <strong>Full Internal Khata Mode:</strong> Internal 50/50 &amp; custom expense share splits are included in running totals and balances.
+                        <?php endif; ?>
+                    </span>
+                </div>
             </div>
         </div>
 
@@ -177,7 +255,11 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <td class="text-muted py-1">Partner Code / Role:</td>
                                 <td class="fw-semibold py-1">
                                     <span class="badge bg-light text-dark border font-monospace"><?= e($partner['partner_code'] ?? '—') ?></span>
-                                    <span class="badge bg-secondary-subtle text-secondary border ms-1"><?= ucfirst(str_replace('_', ' ', $partner['role'] ?? 'Partner')) ?></span>
+                                    <?php if ($isCombinedView): ?>
+                                        <span class="badge bg-info-subtle text-info border border-info-subtle ms-1">Joint Partner Account<?= !empty($partner['lead_partner']) ? ' • Lead: ' . e($partner['lead_partner']) : '' ?></span>
+                                    <?php else: ?>
+                                        <span class="badge bg-secondary-subtle text-secondary border ms-1"><?= ucfirst(str_replace('_', ' ', $partner['role'] ?? 'Partner')) ?></span>
+                                    <?php endif; ?>
                                 </td>
                             </tr>
                             <?php if (!empty($partner['supplier_name'])): ?>
@@ -229,6 +311,55 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </div>
                 </div>
 
+                <?php if ($isCombinedView && !$hideSplits && !empty($partnerBreakdown)): ?>
+                <!-- Internal Partner-by-Partner Contribution & Split Breakdown (Visible when Internal Splits Filter is OFF) -->
+                <div class="mb-4">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <h6 class="fw-bold text-navy mb-0">
+                            <i class="bi bi-people-fill me-1 text-warning"></i> Partner-Wise Contribution &amp; Internal Share Breakdown
+                        </h6>
+                        <span class="small text-muted">Selected Period + Cumulative Khata Position</span>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-bordered align-middle mb-0 font-monospace-amount">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Partner</th>
+                                    <th class="text-end">Expenses Paid</th>
+                                    <th class="text-end">Cash Drawn</th>
+                                    <th class="text-end">Cash Returned</th>
+                                    <th class="text-end">Internal Expense Share</th>
+                                    <th class="text-end">Period Net (With Share)</th>
+                                    <th class="text-end">Cumulative Khata Bal</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php foreach ($partnerBreakdown as $pb): ?>
+                                <tr>
+                                    <td>
+                                        <span class="fw-bold text-navy"><?= e($pb['partner_name']) ?></span>
+                                        <?php if (!empty($pb['supplier_name'])): ?>
+                                            <span class="small text-muted ms-1">(<?= e($pb['supplier_name']) ?>)</span>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td class="text-end text-success fw-semibold"><?= format_currency($pb['period_expense_paid']) ?></td>
+                                    <td class="text-end text-danger"><?= format_currency($pb['period_cash_drawn']) ?></td>
+                                    <td class="text-end text-success"><?= format_currency($pb['period_cash_returned']) ?></td>
+                                    <td class="text-end text-warning-emphasis fw-semibold"><?= format_currency($pb['period_expense_share']) ?></td>
+                                    <td class="text-end fw-bold <?= $pb['period_full_net'] >= 0 ? 'text-success' : 'text-danger' ?>">
+                                        <?= format_currency($pb['period_full_net']) ?>
+                                    </td>
+                                    <td class="text-end fw-bold <?= $pb['current_balance'] >= 0 ? 'text-success' : 'text-danger' ?>">
+                                        <?= format_currency($pb['current_balance']) ?>
+                                    </td>
+                                </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                <?php endif; ?>
+
                 <!-- Ledger Statement Table -->
                 <div class="table-responsive mb-4">
                     <table class="table table-bordered table-hover align-middle mb-0 font-monospace-amount">
@@ -236,6 +367,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <tr>
                                 <th style="width: 110px;">Date</th>
                                 <th style="width: 140px;">Doc / Txn #</th>
+                                <?php if ($showPartnerCol): ?>
+                                <th style="width: 140px;">Partner</th>
+                                <?php endif; ?>
                                 <th style="width: 150px;">Type</th>
                                 <th>Description / Narration</th>
                                 <th style="width: 130px;" class="text-end">Debit</th>
@@ -248,6 +382,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <tr class="table-light fw-bold">
                                 <td><?= format_date($fromDate) ?></td>
                                 <td><span class="badge bg-secondary font-monospace">OPENING</span></td>
+                                <?php if ($showPartnerCol): ?>
+                                <td><span class="text-muted small">All Combined</span></td>
+                                <?php endif; ?>
                                 <td>Opening Balance</td>
                                 <td class="fst-italic text-muted">Brought forward balance prior to <?= format_date($fromDate) ?></td>
                                 <td class="text-end">—</td>
@@ -259,7 +396,7 @@ require_once INCLUDES_PATH . '/topbar.php';
 
                             <?php if (empty($transactions)): ?>
                             <tr>
-                                <td colspan="7" class="text-center py-4 text-muted fst-italic">
+                                <td colspan="<?= $showPartnerCol ? 8 : 7 ?>" class="text-center py-4 text-muted fst-italic">
                                     No transactions recorded for this partner in the selected date range.
                                 </td>
                             </tr>
@@ -290,6 +427,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <tr>
                                 <td><?= format_date($t['transaction_date']) ?></td>
                                 <td><span class="badge bg-light text-dark border font-monospace"><?= e($t['transaction_number']) ?></span></td>
+                                <?php if ($showPartnerCol): ?>
+                                <td class="small fw-semibold text-navy"><?= e($t['partner_name'] ?? '—') ?></td>
+                                <?php endif; ?>
                                 <td><span class="badge <?= $badgeClass ?>"><?= $badgeLabel ?></span></td>
                                 <td class="small"><?= e($t['description'] ?: '—') ?></td>
                                 <td class="text-end text-danger fw-semibold">
@@ -307,7 +447,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         </tbody>
                         <tfoot class="table-light fw-bold">
                             <tr>
-                                <td colspan="4" class="text-end text-uppercase">Period Totals & Net Balance:</td>
+                                <td colspan="<?= $showPartnerCol ? 5 : 4 ?>" class="text-end text-uppercase">Period Totals & Net Balance:</td>
                                 <td class="text-end text-danger fs-6"><?= format_currency($periodDebits) ?></td>
                                 <td class="text-end text-success fs-6"><?= format_currency($periodCredits) ?></td>
                                 <td class="text-end fs-6 <?= $closingBal >= 0 ? 'text-success' : 'text-danger' ?>">

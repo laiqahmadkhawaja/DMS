@@ -211,7 +211,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <th>Paid From</th>
                                 <th class="text-center">Mode</th>
                                 <th class="text-end">Amount</th>
-                                <th class="text-center" style="width: 100px;">Actions</th>
+                                <th class="text-center" style="width: 135px;">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -258,6 +258,12 @@ require_once INCLUDES_PATH . '/topbar.php';
                                             <a href="view.php?id=<?= $row['id'] ?>" class="btn btn-sm btn-outline-primary" title="View / Print Voucher">
                                                 <i class="bi bi-printer"></i>
                                             </a>
+                                            <a href="edit.php?id=<?= $row['id'] ?>" class="btn btn-sm btn-outline-secondary" title="Edit Expense">
+                                                <i class="bi bi-pencil"></i>
+                                            </a>
+                                            <button type="button" class="btn btn-sm btn-outline-danger" title="Delete Expense" onclick="dmsConfirm('Delete expense <?= htmlspecialchars(addslashes($row['expense_number'])) ?> and reverse its ledger & partner entries?', function() { window.location.href = 'delete.php?id=<?= (int)$row['id'] ?>'; });">
+                                                <i class="bi bi-trash"></i>
+                                            </button>
                                         </td>
                                     </tr>
                                 <?php endforeach; ?>
