@@ -41,15 +41,11 @@ if (!$run) {
     redirect(APP_URL . '/modules/delivery/index.php');
 }
 
-$settlement = db_fetch_one("
-    SELECT * FROM settlements 
-    WHERE delivery_run_id = ? 
-    ORDER BY id DESC LIMIT 1
-", [$id]);
+$settlement = resolve_delivery_run_settlement($id);
 
 $bills = fetch_delivery_run_bills($id, $run, $settlement ?: null);
 
-$isSettled = !empty($settlement) || $run['status'] === 'completed';
+$isSettled = is_delivery_run_settled($run, $settlement);
 $viewMode = $_GET['mode'] ?? ($isSettled ? 'filled' : 'blank');
 $showFilled = ($viewMode === 'filled');
 
@@ -111,7 +107,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <i class="bi bi-journal-check me-2"></i>Credit Sheet: <?= htmlspecialchars($run['run_number']) ?>
                 </h4>
                 <div class="d-flex gap-2 align-items-center">
-                    <?php if ($run['status'] === 'completed'): ?>
+                    <?php if ($isSettled): ?>
                         <span class="badge bg-success"><i class="bi bi-check-circle me-1"></i>Completed</span>
                     <?php else: ?>
                         <span class="badge bg-primary"><?= htmlspecialchars($run['status']) ?></span>

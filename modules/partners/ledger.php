@@ -8,6 +8,7 @@ define('DMS_RUNNING', true);
 require_once __DIR__ . '/../../config/config.php';
 require_once INCLUDES_PATH . '/auth.php';
 require_once INCLUDES_PATH . '/permission.php';
+require_once __DIR__ . '/_txn_action_helper.php';
 
 require_login();
 require_permission('partners_view');
@@ -68,6 +69,10 @@ $closingBal = (float)($statement['closing_balance'] ?? 0);
 
 // Show Partner column only when inspecting Combined Internal Khata (Filter OFF)
 $showPartnerCol = ($isCombinedView && !$hideSplits);
+$ledgerReturnTo = 'ledger.php?partner_id=' . urlencode($selectedPartnerKey)
+    . '&from_date=' . urlencode($fromDate)
+    . '&to_date=' . urlencode($toDate)
+    . '&hide_splits=' . ($hideSplits ? '1' : '0');
 
 // Calculate totals in the period
 $periodDebits = 0.0;
@@ -375,6 +380,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <th style="width: 130px;" class="text-end">Debit</th>
                                 <th style="width: 130px;" class="text-end">Credit</th>
                                 <th style="width: 140px;" class="text-end">Running Balance</th>
+                                <th style="width: 70px;" class="text-center no-print">Action</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -392,6 +398,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <td class="text-end <?= $openingBal >= 0 ? 'text-success' : 'text-danger' ?>">
                                     <?= format_currency($openingBal) ?>
                                 </td>
+                                <td class="no-print"></td>
                             </tr>
 
                             <?php if (empty($transactions)): ?>
@@ -399,6 +406,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <td colspan="<?= $showPartnerCol ? 8 : 7 ?>" class="text-center py-4 text-muted fst-italic">
                                     No transactions recorded for this partner in the selected date range.
                                 </td>
+                                <td class="no-print"></td>
                             </tr>
                             <?php else: ?>
                             <?php foreach ($transactions as $t): 
@@ -441,6 +449,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <td class="text-end fw-bold <?= (float)$t['calculated_balance'] >= 0 ? 'text-success' : 'text-danger' ?>">
                                     <?= format_currency($t['calculated_balance']) ?>
                                 </td>
+                                <td class="text-center no-print"><?= render_partner_txn_action_cell($t, $ledgerReturnTo) ?></td>
                             </tr>
                             <?php endforeach; ?>
                             <?php endif; ?>
@@ -453,6 +462,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <td class="text-end fs-6 <?= $closingBal >= 0 ? 'text-success' : 'text-danger' ?>">
                                     <?= format_currency($closingBal) ?>
                                 </td>
+                                <td class="no-print"></td>
                             </tr>
                         </tfoot>
                     </table>

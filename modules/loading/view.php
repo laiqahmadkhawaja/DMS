@@ -118,7 +118,7 @@ $orders = db_fetch_all("
     LEFT JOIN sales_invoices inv ON (inv.order_id = o.id AND (inv.load_sheet_id = lso.load_sheet_id OR inv.load_sheet_id IS NULL) AND inv.status != 'cancelled')
     LEFT JOIN settlement_items si ON (si.invoice_id = inv.id AND si.settlement_id = ?)
     WHERE lso.load_sheet_id = ?
-    ORDER BY a.area_name ASC, c.shop_name ASC
+    ORDER BY COALESCE(inv.invoice_number, o.order_number) ASC, o.id ASC
 ", [$settlement ? $settlement['id'] : 0, $id]);
 
 // Calculate per-product returns & credits

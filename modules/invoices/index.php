@@ -126,7 +126,7 @@ $invoices = db_fetch_all("
     JOIN bookers b ON inv.booker_id = b.id
     LEFT JOIN salesmen s ON inv.salesman_id = s.id
     WHERE {$whereClause}
-    ORDER BY inv.invoice_date DESC, inv.id DESC
+    ORDER BY inv.invoice_number ASC, inv.id ASC
     LIMIT {$perPage} OFFSET {$offset}
 ", $params);
 

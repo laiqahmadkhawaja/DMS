@@ -29,13 +29,21 @@ $search     = sanitize_input($_GET['q'] ?? '');
 $where = ["dr.run_date BETWEEN ? AND ?"];
 $params = [$startDate, $endDate];
 
+$settledExpr = delivery_run_settled_sql_expr('dr');
+
 if ($salesmanId > 0) {
     $where[] = "dr.salesman_id = ?";
     $params[] = $salesmanId;
 }
 if (!empty($status)) {
-    $where[] = "dr.status = ?";
-    $params[] = $status;
+    if ($status === 'completed') {
+        $where[] = $settledExpr;
+    } elseif ($status === 'assigned') {
+        $where[] = "(dr.status = 'assigned' AND NOT {$settledExpr})";
+    } else {
+        $where[] = "dr.status = ?";
+        $params[] = $status;
+    }
 }
 if (!empty($search)) {
     $where[] = "(dr.run_number LIKE ? OR s.salesman_name LIKE ?)";
@@ -49,8 +57,8 @@ $whereClause = implode(" AND ", $where);
 $statsSql = "
     SELECT 
         COUNT(dr.id) as total_runs,
-        SUM(CASE WHEN dr.status = 'assigned' THEN 1 ELSE 0 END) as assigned_count,
-        SUM(CASE WHEN dr.status = 'completed' THEN 1 ELSE 0 END) as completed_count,
+        SUM(CASE WHEN dr.status = 'assigned' AND NOT {$settledExpr} THEN 1 ELSE 0 END) as assigned_count,
+        SUM(CASE WHEN {$settledExpr} THEN 1 ELSE 0 END) as completed_count,
         SUM(dr.total_amount) as total_run_value
     FROM delivery_runs dr
     JOIN salesmen s ON dr.salesman_id = s.id
@@ -91,13 +99,13 @@ $runs = db_fetch_all("
         dr.status,
         dr.route_notes,
         dr.created_at,
-        (SELECT COUNT(*) FROM settlements s2 WHERE s2.delivery_run_id = dr.id) as settlement_count
+        CASE WHEN {$settledExpr} THEN 1 ELSE 0 END as is_settled
     FROM delivery_runs dr
     JOIN salesmen s ON dr.salesman_id = s.id
     LEFT JOIN load_sheets ls ON dr.load_sheet_id = ls.id
     LEFT JOIN areas a ON dr.area_id = a.id
     WHERE {$whereClause}
-    ORDER BY dr.run_date DESC, dr.id DESC
+    ORDER BY dr.run_number ASC, dr.id ASC
     LIMIT {$perPage} OFFSET {$offset}
 ", $params);
 
@@ -261,12 +269,13 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         </td>
                                         <td class="text-end fw-bold text-dark"><?= format_currency((float)$r['total_amount']) ?></td>
                                         <td class="text-center">
-                                            <?php if ($r['status'] === 'assigned'): ?>
+                                            <?php $rowSettled = !empty($r['is_settled']) || $r['status'] === 'completed'; ?>
+                                            <?php if ($rowSettled): ?>
+                                                <span class="badge bg-success"><i class="bi bi-check2-all me-1"></i>Completed</span>
+                                            <?php elseif ($r['status'] === 'assigned'): ?>
                                                 <span class="badge bg-warning text-dark"><i class="bi bi-clock me-1"></i>Assigned</span>
                                             <?php elseif ($r['status'] === 'in_progress'): ?>
                                                 <span class="badge bg-info text-dark"><i class="bi bi-truck me-1"></i>In Progress</span>
-                                            <?php elseif ($r['status'] === 'completed'): ?>
-                                                <span class="badge bg-success"><i class="bi bi-check2-all me-1"></i>Completed</span>
                                             <?php else: ?>
                                                 <span class="badge bg-secondary"><?= htmlspecialchars($r['status']) ?></span>
                                             <?php endif; ?>
@@ -276,7 +285,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 <a href="view.php?id=<?= $r['id'] ?>" class="btn btn-outline-primary" title="View & Print Field Recovery Sheet">
                                                     <i class="bi bi-printer"></i> Recovery Sheet
                                                 </a>
-                                                <?php if ($r['status'] !== 'completed' && (int)($r['settlement_count'] ?? 0) === 0): ?>
+                                                <?php if (!$rowSettled): ?>
                                                     <a href="../settlements/create.php?delivery_run_id=<?= $r['id'] ?>" class="btn btn-success" title="Settle Route (F8)">
                                                         <i class="bi bi-cash-stack"></i> Settle
                                                     </a>

@@ -61,7 +61,7 @@ if ($statusFilter !== 'all') {
     $params[] = $statusFilter;
 }
 
-$sql .= " ORDER BY o.id DESC";
+$sql .= " ORDER BY o.order_number ASC, o.id ASC";
 $orders = db_fetch_all($sql, $params);
 
 // Calculate totals

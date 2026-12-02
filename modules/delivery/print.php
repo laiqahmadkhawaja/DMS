@@ -39,13 +39,9 @@ if (!$run) {
     exit('Delivery run not found');
 }
 
-$settlement = db_fetch_one("
-    SELECT * FROM settlements 
-    WHERE delivery_run_id = ? 
-    ORDER BY id DESC LIMIT 1
-", [$id]);
+$settlement = resolve_delivery_run_settlement($id);
 
-$isSettled = !empty($settlement) || $run['status'] === 'completed';
+$isSettled = is_delivery_run_settled($run, $settlement);
 $fillFigures = isset($_GET['filled']) ? ($_GET['filled'] == '1') : $isSettled;
 
 $bills = fetch_delivery_run_bills($id, $run, $settlement ?: null);

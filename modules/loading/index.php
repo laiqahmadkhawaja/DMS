@@ -125,7 +125,7 @@ $sheets = db_fetch_all("
     JOIN warehouses w ON ls.warehouse_id = w.id
     LEFT JOIN users u ON ls.created_by = u.id
     WHERE {$whereClause}
-    ORDER BY ls.load_date DESC, ls.id DESC
+    ORDER BY ls.load_number ASC, ls.id ASC
     LIMIT {$perPage} OFFSET {$offset}
 ", $params);
 

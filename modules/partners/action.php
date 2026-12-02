@@ -15,6 +15,11 @@ require_permission('partners_manage');
 $action = sanitize_input($_POST['action'] ?? $_GET['action'] ?? '');
 $redirectUrl = APP_URL . '/modules/partners/index.php';
 
+$rawReturnTo = trim((string)($_POST['return_to'] ?? ''));
+if ($rawReturnTo !== '' && preg_match('/^(index|drawings|settle|ledger)\.php(\?[A-Za-z0-9_=&%.-]*)?$/', $rawReturnTo)) {
+    $redirectUrl = APP_URL . '/modules/partners/' . $rawReturnTo;
+}
+
 // Only allowed in partnership mode
 if (!is_partner_expense_sharing_enabled()) {
     set_flash('danger', 'Partner operations are disabled in Standard Business Mode. Enable Partnership Mode in Settings first.');
@@ -129,6 +134,34 @@ try {
                 set_flash('success', "Partner <strong>" . htmlspecialchars($partner['partner_name']) . "</strong> deleted successfully.");
             }
 
+            redirect($redirectUrl);
+            break;
+
+        case 'delete_transaction':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                set_flash('danger', 'Invalid request method for deleting a transaction.');
+                redirect($redirectUrl);
+            }
+
+            $txnId = (int)($_POST['txn_id'] ?? 0);
+            if ($txnId <= 0) {
+                set_flash('danger', 'Invalid transaction ID.');
+                redirect($redirectUrl);
+            }
+
+            $res = delete_partner_transaction($txnId);
+            $msg = "Entry <strong>" . htmlspecialchars($res['transaction_number']) . "</strong> deleted safely. " .
+                   htmlspecialchars($res['partner_name']) . "'s balance rolled back to <strong>" .
+                   format_currency((float)$res['new_balance']) . "</strong>";
+            if (!empty($res['paired_transaction_number'])) {
+                $msg .= " (paired entry <strong>" . htmlspecialchars($res['paired_transaction_number']) . "</strong> also removed)";
+            }
+            if ((int)($res['reversed_journals_count'] ?? 0) > 0) {
+                $msg .= " and linked Cash/GL voucher(s) reversed";
+            }
+            $msg .= ".";
+
+            set_flash('success', $msg);
             redirect($redirectUrl);
             break;
 

@@ -763,6 +763,78 @@ function format_ledger_voucher_badge(array $entry): string {
 }
 
 /**
+ * SQL boolean expression indicating whether a delivery_runs row (alias $alias) is settled.
+ */
+function delivery_run_settled_sql_expr(string $alias = 'dr'): string {
+    return "(
+        {$alias}.status = 'completed'
+        OR EXISTS (SELECT 1 FROM settlements s_chk WHERE s_chk.delivery_run_id = {$alias}.id)
+        OR (
+            EXISTS (
+                SELECT 1
+                FROM delivery_run_bills drb_chk1
+                JOIN sales_invoices si_chk1 ON drb_chk1.invoice_id = si_chk1.id
+                WHERE drb_chk1.delivery_run_id = {$alias}.id AND si_chk1.status != 'cancelled'
+            )
+            AND NOT EXISTS (
+                SELECT 1
+                FROM delivery_run_bills drb_chk2
+                JOIN sales_invoices si_chk2 ON drb_chk2.invoice_id = si_chk2.id
+                WHERE drb_chk2.delivery_run_id = {$alias}.id AND si_chk2.status != 'cancelled' AND si_chk2.status != 'settled'
+            )
+        )
+    )";
+}
+
+/**
+ * Resolve linked settlement record for a delivery run (direct FK or via settled run bill invoices).
+ */
+function resolve_delivery_run_settlement(int $runId): ?array {
+    $settlement = db_fetch_one("
+        SELECT * FROM settlements
+        WHERE delivery_run_id = ?
+        ORDER BY id DESC LIMIT 1
+    ", [$runId]);
+    if ($settlement) {
+        return $settlement;
+    }
+
+    $viaInvoice = db_fetch_one("
+        SELECT s.*
+        FROM settlements s
+        JOIN settlement_items si ON si.settlement_id = s.id
+        JOIN delivery_run_bills drb ON drb.invoice_id = si.invoice_id
+        WHERE drb.delivery_run_id = ?
+        ORDER BY s.id DESC LIMIT 1
+    ", [$runId]);
+
+    return $viaInvoice ?: null;
+}
+
+/**
+ * Determine whether a delivery run / credit sheet has been settled.
+ */
+function is_delivery_run_settled(array $run, ?array $settlement = null): bool {
+    if (($run['status'] ?? '') === 'completed' || !empty($settlement)) {
+        return true;
+    }
+    $runId = (int)($run['id'] ?? 0);
+    if ($runId <= 0) {
+        return false;
+    }
+    $counts = db_fetch_one("
+        SELECT
+            SUM(CASE WHEN si.status != 'cancelled' THEN 1 ELSE 0 END) as active_cnt,
+            SUM(CASE WHEN si.status != 'cancelled' AND si.status != 'settled' THEN 1 ELSE 0 END) as pending_cnt
+        FROM delivery_run_bills drb
+        JOIN sales_invoices si ON drb.invoice_id = si.id
+        WHERE drb.delivery_run_id = ?
+    ", [$runId]);
+
+    return ((int)($counts['active_cnt'] ?? 0) > 0 && (int)($counts['pending_cnt'] ?? 0) === 0);
+}
+
+/**
  * Fetch delivery run bills with authoritative bill amounts, settled amounts,
  * and audited customer previous balances for both view and print sheets.
  *
@@ -812,7 +884,7 @@ function fetch_delivery_run_bills(int $runId, array $run, ?array $settlement = n
         LEFT JOIN bookers b_inv ON inv.booker_id = b_inv.id
         LEFT JOIN bookers b_direct ON c_direct.booker_id = b_direct.id
         WHERE drb.delivery_run_id = ?
-        ORDER BY drb.stop_sequence ASC, drb.id ASC
+        ORDER BY COALESCE(inv.invoice_number, drb.bill_number) ASC, drb.stop_sequence ASC, drb.id ASC
     ", [$settlementId, $runId]);
 
     // Ensure customer balances are audited against the ledger before computing previous balances

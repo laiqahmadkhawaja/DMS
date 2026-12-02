@@ -1486,6 +1486,18 @@ function backup_finalize_relay_upload(int $logId, bool $ok, array $driveData = [
         throw new RuntimeException('Backup log entry not found.');
     }
 
+    // Idempotency guard: if this relay log was already finalized as uploaded, do nothing again
+    if (($log['status'] ?? '') === 'success' && ($log['drive_status'] ?? '') === 'uploaded') {
+        update_setting('backup_lock_until', '0', 'backup');
+        return [
+            'success'        => true,
+            'status'         => 'success',
+            'filename'       => (string)$log['filename'],
+            'drive_web_link' => $log['drive_web_link'] ?? null,
+            'message'        => (string)($log['message'] ?? 'Backup already finalized.')
+        ];
+    }
+
     $triggerType    = (string)$log['trigger_type'];
     $filename       = (string)$log['filename'];
     $fileSize       = (int)$log['file_size'];
@@ -1581,8 +1593,21 @@ function backup_finalize_relay_upload(int $logId, bool $ok, array $driveData = [
  * Execute a full database backup, upload to Google Drive (if connected), and record logs.
  */
 function backup_run_full(string $triggerType = 'manual', ?int $userId = null, bool $allowBrowserRelay = false): array {
-    $lockUntil = (int)get_setting('backup_lock_until', '0', true);
-    if ($lockUntil > time()) {
+    // Atomically acquire backup lock so concurrent tabs/requests cannot run in the same minute
+    $nowTs = time();
+    $lockExpiry = $nowTs + 600;
+    db_execute(
+        "INSERT IGNORE INTO settings (setting_group, setting_key, setting_value, data_type, description, updated_at)
+         VALUES ('backup', 'backup_lock_until', '0', 'number', 'Unix timestamp lock to prevent concurrent backup runs', NOW())"
+    );
+    $lockStmt = db()->prepare("
+        UPDATE settings
+        SET setting_value = ?, updated_at = NOW()
+        WHERE setting_key = 'backup_lock_until'
+          AND CAST(COALESCE(NULLIF(setting_value, ''), '0') AS UNSIGNED) <= ?
+    ");
+    $lockStmt->execute([(string)$lockExpiry, $nowTs]);
+    if ($lockStmt->rowCount() !== 1) {
         return [
             'success' => false,
             'skipped' => true,
@@ -1590,13 +1615,21 @@ function backup_run_full(string $triggerType = 'manual', ?int $userId = null, bo
         ];
     }
 
-    update_setting('backup_lock_until', (string)(time() + 600), 'backup');
-
+    $keepLockForRelay = false;
     $startMs = microtime(true);
     $tz = backup_get_timezone();
     $now = new DateTimeImmutable('now', $tz);
     $today = $now->format('Y-m-d');
     $nowFormatted = $now->format('Y-m-d H:i:s');
+
+    if ($triggerType !== 'manual' && trim(get_setting('backup_last_run_date', '', true)) === $today) {
+        update_setting('backup_lock_until', '0', 'backup');
+        return [
+            'success' => true,
+            'skipped' => true,
+            'message' => "Today's backup ({$today}) has already completed."
+        ];
+    }
 
     $format          = get_setting('backup_format', 'zip', true);
     $folderId        = trim(get_setting('backup_gdrive_folder_id', 'root', true)) ?: 'root';
@@ -1636,6 +1669,9 @@ function backup_run_full(string $triggerType = 'manual', ?int $userId = null, bo
         if (gdrive_is_connected()) {
             // If hosting is already known to block outbound cURL, hand off upload directly to Browser Relay
             if ($allowBrowserRelay && gdrive_get_mode() === 'apps_script' && gdrive_is_relay_mode()) {
+                // Keep lock active until confirm_upload_relay completes (or expires in 180s)
+                $keepLockForRelay = true;
+                update_setting('backup_lock_until', (string)(time() + 180), 'backup');
                 return backup_build_relay_upload_payload((int)$logId, $filepath, $filename, $fileSize, $triggerType);
             }
 
@@ -1703,6 +1739,8 @@ function backup_run_full(string $triggerType = 'manual', ?int $userId = null, bo
             } catch (Throwable $driveErr) {
                 if ($allowBrowserRelay && gdrive_get_mode() === 'apps_script' && gdrive_is_network_blocked_error($driveErr)) {
                     update_setting('backup_gdrive_relay_mode', '1', 'backup');
+                    $keepLockForRelay = true;
+                    update_setting('backup_lock_until', (string)(time() + 180), 'backup');
                     return backup_build_relay_upload_payload((int)$logId, $filepath, $filename, $fileSize, $triggerType);
                 }
                 $driveStatus = 'failed';
@@ -1788,6 +1826,8 @@ function backup_run_full(string $triggerType = 'manual', ?int $userId = null, bo
             'message' => $errMsg
         ];
     } finally {
-        update_setting('backup_lock_until', '0', 'backup');
+        if (!$keepLockForRelay) {
+            update_setting('backup_lock_until', '0', 'backup');
+        }
     }
 }

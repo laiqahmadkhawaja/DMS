@@ -24,8 +24,8 @@ if (!$run) {
     redirect(APP_URL . '/modules/delivery/index.php');
 }
 
-$settlement = db_fetch_one("SELECT id, settlement_number FROM settlements WHERE delivery_run_id = ? LIMIT 1", [$id]);
-if ($run['status'] === 'completed' || !empty($settlement)) {
+$settlement = resolve_delivery_run_settlement($id);
+if (is_delivery_run_settled($run, $settlement)) {
     set_flash('danger', "Settled / completed sheet <strong>" . htmlspecialchars($run['run_number']) . "</strong> cannot be deleted.");
     redirect(APP_URL . '/modules/delivery/view.php?id=' . $id);
 }

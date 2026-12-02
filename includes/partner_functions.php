@@ -128,9 +128,9 @@ function record_partner_transaction(array $data): int {
     ]);
     $txnId = (int)db()->lastInsertId();
 
-    // Update partner balance
-    db()->prepare("UPDATE partners SET current_balance = ?, updated_at = NOW() WHERE id = ?")
-        ->execute([$newBal, $partnerId]);
+    // Rebuild running_balance chronologically and sync partners.current_balance
+    // so backdated entries also keep subsequent running balances accurate.
+    recalculate_partner_balance($partnerId);
 
     return $txnId;
 }
@@ -1141,23 +1141,195 @@ function update_partner(int $id, array $data): bool {
 }
 
 /**
- * Recalculate and audit a partner's exact ledger balance
+ * Recalculate a partner's chronological running balances and current ledger balance
  *
  * @param int $partnerId
  * @return float Audited net balance
  */
 function recalculate_partner_balance(int $partnerId): float {
-    $row = db_fetch_one("
-        SELECT 
-            COALESCE(SUM(credit), 0) as total_credit,
-            COALESCE(SUM(debit), 0) as total_debit
-        FROM partner_transactions 
+    $rows = db_fetch_all("
+        SELECT id, debit, credit, running_balance
+        FROM partner_transactions
         WHERE partner_id = ?
+        ORDER BY transaction_date ASC, id ASC
     ", [$partnerId]);
 
-    $auditedBal = round((float)($row['total_credit'] - $row['total_debit']), 2);
-    db()->prepare("UPDATE partners SET current_balance = ?, updated_at = NOW() WHERE id = ?")
-        ->execute([$auditedBal, $partnerId]);
+    $running = 0.0;
+    $stmtUpdateRow = db()->prepare("UPDATE partner_transactions SET running_balance = ? WHERE id = ?");
 
-    return $auditedBal;
+    foreach ($rows as $row) {
+        $running = round($running + (float)$row['credit'] - (float)$row['debit'], 2);
+        if (abs((float)$row['running_balance'] - $running) > 0.009) {
+            $stmtUpdateRow->execute([$running, (int)$row['id']]);
+        }
+    }
+
+    db()->prepare("UPDATE partners SET current_balance = ?, updated_at = NOW() WHERE id = ?")
+        ->execute([$running, $partnerId]);
+
+    return $running;
+}
+
+/**
+ * Map a partner transaction type to its linked General Ledger journal reference_type
+ *
+ * @param string $txnType
+ * @return string|null
+ */
+function get_partner_transaction_journal_ref_type(string $txnType): ?string {
+    return match ($txnType) {
+        'cash_drawn'          => 'partner_drawing',
+        'sales_cash_handover' => 'sales_cash_handover',
+        'cash_returned'       => 'partner_cash_received',
+        default               => null,
+    };
+}
+
+/**
+ * Safely delete a Partner Khata transaction and roll back all linked balances & GL entries.
+ * Recalculates chronological running_balance for all remaining entries of affected partners
+ * (so deleting a past-date entry updates every subsequent row safely).
+ *
+ * @param int $txnId
+ * @return array Summary of deleted transaction and updated balances
+ * @throws Exception
+ */
+function delete_partner_transaction(int $txnId): array {
+    $txn = db_fetch_one("
+        SELECT pt.*, p.partner_name
+        FROM partner_transactions pt
+        JOIN partners p ON p.id = pt.partner_id
+        WHERE pt.id = ?
+    ", [$txnId]);
+
+    if (!$txn) {
+        throw new Exception("Partner transaction not found.");
+    }
+
+    // Expense-linked rows must be deleted/edited from Daily Expenses so splits & GL stay intact
+    if ($txn['reference_type'] === 'expense' && !empty($txn['reference_id'])) {
+        $expense = db_fetch_one("SELECT id, expense_number FROM expenses WHERE id = ?", [(int)$txn['reference_id']]);
+        if ($expense) {
+            throw new Exception(
+                "Entry {$txn['transaction_number']} is linked to Daily Expense {$expense['expense_number']}. " .
+                "Please edit or delete it from Daily Expenses so all partner splits and General Ledger entries roll back together."
+            );
+        }
+    }
+
+    $openedTxn = false;
+    if (!db()->inTransaction()) {
+        db()->beginTransaction();
+        $openedTxn = true;
+    }
+
+    try {
+        $affectedPartnerIds = [(int)$txn['partner_id'] => true];
+        $affectedAccountIds = [];
+        $reversedJournalsCount = 0;
+
+        // 1. Reverse any linked General Ledger journal entry (e.g. cash_drawn, sales_cash_handover, cash_returned)
+        $jeRefType = get_partner_transaction_journal_ref_type((string)$txn['transaction_type']);
+        if ($jeRefType !== null) {
+            $jes = db_fetch_all("
+                SELECT id FROM journal_entries
+                WHERE reference_type = ? AND reference_id = ?
+            ", [$jeRefType, $txnId]);
+
+            foreach ($jes as $je) {
+                $jeId = (int)$je['id'];
+                $lines = db_fetch_all("SELECT DISTINCT account_id FROM journal_entry_lines WHERE journal_entry_id = ?", [$jeId]);
+                foreach ($lines as $ln) {
+                    $affectedAccountIds[(int)$ln['account_id']] = true;
+                }
+                db()->prepare("DELETE FROM journal_entry_lines WHERE journal_entry_id = ?")->execute([$jeId]);
+                db()->prepare("DELETE FROM journal_entries WHERE id = ?")->execute([$jeId]);
+                $reversedJournalsCount++;
+            }
+        }
+
+        // 2. If this is an inter-partner settlement, also remove the paired counterpart row
+        $pairedTxnNumber = null;
+        if ($txn['transaction_type'] === 'inter_settlement' && $txn['reference_type'] === 'inter_partner_transfer' && !empty($txn['reference_id'])) {
+            $isCreditRow = ((float)$txn['credit'] > 0);
+            $matchCol    = $isCreditRow ? 'debit' : 'credit';
+            $matchAmt    = $isCreditRow ? (float)$txn['credit'] : (float)$txn['debit'];
+
+            $pairedCandidates = db_fetch_all("
+                SELECT id, partner_id, transaction_number
+                FROM partner_transactions
+                WHERE partner_id = ?
+                  AND transaction_type = 'inter_settlement'
+                  AND reference_type = 'inter_partner_transfer'
+                  AND reference_id = ?
+                  AND transaction_date = ?
+                  AND ABS({$matchCol} - ?) < 0.01
+                  AND id != ?
+            ", [
+                (int)$txn['reference_id'],
+                (int)$txn['partner_id'],
+                $txn['transaction_date'],
+                $matchAmt,
+                $txnId
+            ]);
+            usort($pairedCandidates, fn($a, $b) => abs((int)$a['id'] - $txnId) <=> abs((int)$b['id'] - $txnId));
+            $paired = $pairedCandidates[0] ?? null;
+
+            if ($paired) {
+                db()->prepare("DELETE FROM partner_transactions WHERE id = ?")->execute([(int)$paired['id']]);
+                $affectedPartnerIds[(int)$paired['partner_id']] = true;
+                $pairedTxnNumber = $paired['transaction_number'];
+            }
+        }
+
+        // 3. Delete the target partner transaction
+        db()->prepare("DELETE FROM partner_transactions WHERE id = ?")->execute([$txnId]);
+
+        if ($txn['reference_type'] === 'opening_balance') {
+            db()->prepare("UPDATE partners SET opening_balance = 0.00, updated_at = NOW() WHERE id = ?")
+                ->execute([(int)$txn['partner_id']]);
+        }
+
+        // 4. Rebuild chronological running_balance & current_balance for all affected partners
+        $updatedBalances = [];
+        foreach (array_keys($affectedPartnerIds) as $pid) {
+            $updatedBalances[$pid] = recalculate_partner_balance($pid);
+        }
+
+        // 5. Recalculate affected GL account balances (e.g. Cash / Bank / 3010)
+        foreach (array_keys($affectedAccountIds) as $accId) {
+            if (function_exists('recalculate_account_balance')) {
+                recalculate_account_balance($accId);
+            }
+        }
+
+        $amt = max((float)$txn['debit'], (float)$txn['credit']);
+        $side = ((float)$txn['debit'] > 0) ? 'Debit' : 'Credit';
+        $auditMsg = "Deleted partner entry {$txn['transaction_number']} ({$txn['partner_name']}, {$side} " .
+            format_currency($amt) . " on {$txn['transaction_date']})" .
+            ($pairedTxnNumber ? " + paired {$pairedTxnNumber}" : '') .
+            ($reversedJournalsCount > 0 ? " + {$reversedJournalsCount} GL voucher(s) reversed" : '');
+        if (function_exists('log_audit')) {
+            log_audit('delete_partner_transaction', 'partner_transactions', $txnId, $auditMsg);
+        }
+
+        if ($openedTxn && db()->inTransaction()) {
+            db()->commit();
+        }
+
+        return [
+            'transaction_number'        => $txn['transaction_number'],
+            'partner_id'                => (int)$txn['partner_id'],
+            'partner_name'              => $txn['partner_name'],
+            'new_balance'               => $updatedBalances[(int)$txn['partner_id']] ?? 0.0,
+            'paired_transaction_number' => $pairedTxnNumber,
+            'reversed_journals_count'   => $reversedJournalsCount,
+            'reversed_accounts_count'   => count($affectedAccountIds),
+        ];
+    } catch (Exception $e) {
+        if ($openedTxn && db()->inTransaction()) {
+            db()->rollBack();
+        }
+        throw $e;
+    }
 }

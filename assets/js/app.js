@@ -921,16 +921,121 @@
         customerSelects.forEach(s => window.initSearchableSelect(s));
     }
 
+    function initDateRangeQuickButtons() {
+        const fmtYmd = (d) => {
+            const y = d.getFullYear();
+            const m = String(d.getMonth() + 1).padStart(2, '0');
+            const day = String(d.getDate()).padStart(2, '0');
+            return `${y}-${m}-${day}`;
+        };
+
+        const now = new Date();
+        const todayStr = fmtYmd(now);
+        const yestDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+        const yesterdayStr = fmtYmd(yestDate);
+
+        const datePairs = [
+            ['from_date', 'to_date'],
+            ['start_date', 'end_date'],
+            ['date_from', 'date_to']
+        ];
+
+        const urlPeriod = new URLSearchParams(window.location.search).get('period') || '';
+
+        document.querySelectorAll('form').forEach(form => {
+            const method = (form.getAttribute('method') || 'get').toLowerCase();
+            if (method !== 'get') return;
+            if (form.dataset.quickDatesInit === '1' || form.hasAttribute('data-no-quick-dates')) return;
+            if (form.querySelector('.dms-quick-dates, a[href*="yesterday"], button[data-quick-date="yesterday"]')) return;
+
+            let fromInput = null;
+            let toInput = null;
+            let singleInput = null;
+
+            for (const [fName, tName] of datePairs) {
+                const fEl = form.querySelector(`input[type="date"][name="${fName}"]`);
+                const tEl = form.querySelector(`input[type="date"][name="${tName}"]`);
+                if (fEl && tEl) {
+                    fromInput = fEl;
+                    toInput = tEl;
+                    break;
+                }
+            }
+
+            if (!fromInput) {
+                singleInput = form.querySelector('input[type="date"][name="date"]');
+                if (!singleInput) return;
+            }
+
+            form.dataset.quickDatesInit = '1';
+
+            const curFrom = fromInput ? fromInput.value : singleInput.value;
+            const curTo = toInput ? toInput.value : singleInput.value;
+            const isToday = !urlPeriod && curFrom === todayStr && curTo === todayStr;
+            const isYesterday = !urlPeriod && curFrom === yesterdayStr && curTo === yesterdayStr;
+
+            const bar = document.createElement('div');
+            bar.className = (form.classList.contains('row') ? 'col-12 ' : 'w-100 ') +
+                'd-flex flex-wrap align-items-center gap-2 mt-2 pt-2 border-top dms-quick-dates no-print';
+
+            const label = document.createElement('span');
+            label.className = 'text-muted small fw-semibold';
+            label.innerHTML = '<i class="bi bi-calendar-event me-1"></i>Quick Date:';
+            bar.appendChild(label);
+
+            const applyQuickDate = (targetDate) => {
+                if (fromInput && toInput) {
+                    fromInput.value = targetDate;
+                    toInput.value = targetDate;
+                } else if (singleInput) {
+                    singleInput.value = targetDate;
+                }
+
+                const periodInput = form.querySelector('input[name="period"]');
+                if (periodInput) periodInput.value = '';
+
+                const actionAttr = form.getAttribute('action');
+                if (actionAttr && actionAttr.includes('period=')) {
+                    try {
+                        const u = new URL(actionAttr, window.location.href);
+                        u.searchParams.delete('period');
+                        form.setAttribute('action', u.pathname + u.search);
+                    } catch (_) {}
+                }
+
+                form.submit();
+            };
+
+            const makeBtn = (text, targetDate, isActive) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'btn btn-sm ' + (isActive ? 'btn-primary fw-bold' : 'btn-outline-secondary');
+                btn.style.cssText = 'padding: 2px 10px; font-size: 12px;';
+                btn.dataset.quickDate = text.toLowerCase();
+                btn.textContent = text;
+                btn.addEventListener('click', () => applyQuickDate(targetDate));
+                return btn;
+            };
+
+            bar.appendChild(makeBtn('Today', todayStr, isToday));
+            bar.appendChild(makeBtn('Yesterday', yesterdayStr, isYesterday));
+
+            form.appendChild(bar);
+        });
+    }
+
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', () => {
             initSidebarCollapse();
             initSidebarScroll();
             initAllCustomerSelects();
+            initDateRangeQuickButtons();
         });
     } else {
         initSidebarCollapse();
         initSidebarScroll();
         initAllCustomerSelects();
+        initDateRangeQuickButtons();
     }
     requestAnimationFrame(initSidebarScroll);
 

@@ -97,7 +97,13 @@ try {
     }
 
     // 3. Update orders and auto-generate Sales Invoices
-    $orderLinks = db_fetch_all("SELECT order_id FROM load_sheet_orders WHERE load_sheet_id = ?", [$id]);
+    $orderLinks = db_fetch_all("
+        SELECT lso.order_id 
+        FROM load_sheet_orders lso
+        JOIN orders o ON lso.order_id = o.id
+        WHERE lso.load_sheet_id = ?
+        ORDER BY o.order_number ASC, o.id ASC
+    ", [$id]);
     $stmtUpdOrder = db()->prepare("UPDATE orders SET status = 'loaded', updated_at = NOW() WHERE id = ?");
 
     $stmtInv = db()->prepare("

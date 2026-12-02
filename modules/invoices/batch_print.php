@@ -67,7 +67,7 @@ $invoices = db_fetch_all("
     LEFT JOIN salesmen s ON inv.salesman_id = s.id
     LEFT JOIN load_sheets ls ON inv.load_sheet_id = ls.id
     WHERE {$whereClause}
-    ORDER BY a.area_name ASC, c.shop_name ASC, inv.id ASC
+    ORDER BY inv.invoice_number ASC, inv.id ASC
 ", $params);
 
 if (empty($invoices)) {
@@ -130,9 +130,9 @@ $loadSheetNumber = $invoices[0]['load_number'] ?? '';
             z-index: 1000;
         }
 
-        /* Container sheet preview */
+        /* Container sheet preview — matches A4 width so screen wrapping matches print wrapping */
         .print-container {
-            max-width: 820px;
+            max-width: 210mm;
             margin: 24px auto 40px auto;
             padding: 0 15px;
         }
@@ -312,6 +312,88 @@ $loadSheetNumber = $invoices[0]['load_number'] ?? '';
             const current = <?= $duplicateCopies ? '1' : '0' ?>;
             updateQueryParam('duplicate', current === 1 ? '0' : '1');
         }
+
+        <?php if ($layoutMode === 'auto'): ?>
+        // Measure actual rendered bill heights at exact A4 print width and repack into A4 sheets
+        // so bills never overflow onto half-empty pages in print preview.
+        function repackAutoFitSheets() {
+            const container = document.querySelector('.print-container.layout-auto');
+            if (!container) return;
+
+            const slots = Array.from(container.querySelectorAll('.bill-slot'));
+            if (slots.length === 0) return;
+
+            const showCutLine = <?= $showCutLine ? 'true' : 'false' ?>;
+            const cutLineTemplate = container.querySelector('.cut-line');
+
+            // Probe exact browser pixels for 276mm (A4 297mm - 12mm @page margin - 4mm sheet padding - 5mm safety buffer)
+            const probe = document.createElement('div');
+            probe.style.cssText = 'position:absolute;visibility:hidden;height:276mm;width:188mm;pointer-events:none;';
+            document.body.appendChild(probe);
+            const maxPagePx = probe.getBoundingClientRect().height || 1040;
+            document.body.removeChild(probe);
+
+            // Print cut-line height (~6px top margin + ~16px text + ~6px bottom margin = ~28px)
+            const cutLinePx = showCutLine ? 28 : 4;
+
+            // Temporarily ensure container inner content matches exact 188mm print width during measurement
+            const slotHeights = slots.map(slot => Math.ceil(slot.getBoundingClientRect().height));
+
+            const pages = [];
+            let currentPage = [];
+            let currentH = 0;
+
+            slots.forEach((slot, idx) => {
+                const h = slotHeights[idx];
+                const extraCut = currentPage.length > 0 ? cutLinePx : 0;
+
+                if (currentPage.length > 0 && (currentH + extraCut + h > maxPagePx)) {
+                    pages.push(currentPage);
+                    currentPage = [slot];
+                    currentH = h;
+                } else {
+                    currentPage.push(slot);
+                    currentH += extraCut + h;
+                }
+            });
+            if (currentPage.length > 0) {
+                pages.push(currentPage);
+            }
+
+            // Rebuild .a4-sheet wrappers cleanly in sorted order
+            const frag = document.createDocumentFragment();
+            pages.forEach((pageSlots, pIdx) => {
+                const sheet = document.createElement('div');
+                sheet.className = 'a4-sheet' + (pIdx === pages.length - 1 ? ' last-sheet' : '');
+                sheet.setAttribute('data-bills-count', String(pageSlots.length));
+
+                pageSlots.forEach((slot, bIdx) => {
+                    // Normalize slot class for bills count on this sheet
+                    slot.className = 'bill-slot bill-slot-' + pageSlots.length + 'up';
+                    sheet.appendChild(slot);
+
+                    if (showCutLine && bIdx < pageSlots.length - 1) {
+                        const cutEl = cutLineTemplate
+                            ? cutLineTemplate.cloneNode(true)
+                            : (() => {
+                                const d = document.createElement('div');
+                                d.className = 'cut-line';
+                                d.innerHTML = '<span class="cut-scissors">✁</span><span class="cut-text">------------------------------------ Cut Here (یہاں سے کاٹیں) ------------------------------------</span><span class="cut-scissors">✁</span>';
+                                return d;
+                            })();
+                        sheet.appendChild(cutEl);
+                    }
+                });
+
+                frag.appendChild(sheet);
+            });
+
+            container.innerHTML = '';
+            container.appendChild(frag);
+        }
+
+        document.addEventListener('DOMContentLoaded', repackAutoFitSheets);
+        <?php endif; ?>
     </script>
 </body>
 </html>

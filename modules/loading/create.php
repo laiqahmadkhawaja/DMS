@@ -78,6 +78,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new Exception("None of the selected orders are in 'confirmed' status or contain items.");
             }
 
+            // Sort confirmed order IDs ascending by order_number so load sheet links and invoices generate in Order # order
+            $selectedOrders = array_column(db_fetch_all("
+                SELECT id FROM orders
+                WHERE id IN ({$inPlaceholders}) AND status = 'confirmed'
+                ORDER BY order_number ASC, id ASC
+            ", $selectedOrders), 'id');
+
             // Aggregate items by product
             $aggregated = [];
             $totalLoadAmount = 0.0;

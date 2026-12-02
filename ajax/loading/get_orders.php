@@ -103,7 +103,7 @@ try {
         JOIN areas a ON o.area_id = a.id
         JOIN bookers b ON o.booker_id = b.id
         WHERE {$whereClause}
-        ORDER BY o.delivery_date ASC, a.area_name ASC, c.shop_name ASC
+        ORDER BY o.order_number ASC, o.id ASC
     ", $params);
 
     // If orders found, also get aggregated items for each order or all selected orders

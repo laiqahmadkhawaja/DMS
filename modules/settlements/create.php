@@ -292,14 +292,69 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ]);
             }
 
-            // 4. Mark Delivery Run as completed and Load Sheet as returned_closed if linked
+            // 4. Mark Delivery Run(s) as completed and Load Sheet(s) as returned_closed
+            $settledInvIds = array_values(array_unique(array_filter(array_map(fn($vi) => (int)$vi['invoice_id'], $validItems))));
+            $runsToComplete = [];
             if ($deliveryRunId) {
-                db()->prepare("UPDATE delivery_runs SET status = 'completed', updated_at = NOW() WHERE id = ?")
-                    ->execute([$deliveryRunId]);
+                $runsToComplete[$deliveryRunId] = true;
             }
+            $loadSheetsToClose = [];
             if ($loadSheetId) {
-                db()->prepare("UPDATE load_sheets SET status = 'returned_closed', updated_at = NOW() WHERE id = ?")
-                    ->execute([$loadSheetId]);
+                $loadSheetsToClose[$loadSheetId] = true;
+            }
+
+            if (!empty($settledInvIds)) {
+                $invPlaceholders = implode(',', array_fill(0, count($settledInvIds), '?'));
+
+                // Find delivery runs whose active invoice bills are now all settled
+                $candidateRuns = db_fetch_all("
+                    SELECT DISTINCT delivery_run_id
+                    FROM delivery_run_bills
+                    WHERE invoice_id IN ({$invPlaceholders})
+                ", $settledInvIds);
+                foreach ($candidateRuns as $cr) {
+                    $cRunId = (int)$cr['delivery_run_id'];
+                    $pendingCnt = (int)db_fetch_val("
+                        SELECT COUNT(*)
+                        FROM delivery_run_bills drb
+                        JOIN sales_invoices si ON drb.invoice_id = si.id
+                        WHERE drb.delivery_run_id = ? AND si.status != 'cancelled' AND si.status != 'settled'
+                    ", [$cRunId]);
+                    if ($pendingCnt === 0) {
+                        $runsToComplete[$cRunId] = true;
+                    }
+                }
+
+                // Find load sheets whose active invoices are now all settled
+                $candidateSheets = db_fetch_all("
+                    SELECT DISTINCT load_sheet_id
+                    FROM sales_invoices
+                    WHERE id IN ({$invPlaceholders}) AND load_sheet_id IS NOT NULL
+                ", $settledInvIds);
+                foreach ($candidateSheets as $cs) {
+                    $cLsId = (int)$cs['load_sheet_id'];
+                    $pendingLsCnt = (int)db_fetch_val("
+                        SELECT COUNT(*)
+                        FROM sales_invoices
+                        WHERE load_sheet_id = ? AND status != 'cancelled' AND status != 'settled'
+                    ", [$cLsId]);
+                    if ($pendingLsCnt === 0) {
+                        $loadSheetsToClose[$cLsId] = true;
+                    }
+                }
+            }
+
+            if (!empty($runsToComplete)) {
+                $stmtCloseRun = db()->prepare("UPDATE delivery_runs SET status = 'completed', updated_at = NOW() WHERE id = ?");
+                foreach (array_keys($runsToComplete) as $rId) {
+                    $stmtCloseRun->execute([$rId]);
+                }
+            }
+            if (!empty($loadSheetsToClose)) {
+                $stmtCloseLs = db()->prepare("UPDATE load_sheets SET status = 'returned_closed', updated_at = NOW() WHERE id = ?");
+                foreach (array_keys($loadSheetsToClose) as $lsId) {
+                    $stmtCloseLs->execute([$lsId]);
+                }
             }
 
             // 5. Post to General Ledger (Balanced Double-Entry)

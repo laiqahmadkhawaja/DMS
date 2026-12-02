@@ -333,7 +333,7 @@ function filterF1Guide() {
 
 <!-- Local Scripts (No CDNs) -->
 <script src="<?= APP_URL ?>/assets/bootstrap/bootstrap.bundle.min.js"></script>
-<script src="<?= APP_URL ?>/assets/js/app.js"></script>
+<script src="<?= APP_URL ?>/assets/js/app.js?v=<?= @filemtime(BASE_PATH . '/assets/js/app.js') ?: '1' ?>"></script>
 <?php
 // Lightweight background fallback trigger for daily auto-backup
 if (function_exists('is_logged_in') && is_logged_in()
@@ -358,6 +358,13 @@ if (function_exists('is_logged_in') && is_logged_in()
 <script>
 (function() {
     var key = 'dms_backup_ping_' + <?= json_encode($bToday . '_' . $bSched) ?>;
+    var doneKey = 'dms_backup_done_' + <?= json_encode($bToday) ?>;
+    var storeGet = function(k) {
+        try { return localStorage.getItem(k); } catch (e) { try { return sessionStorage.getItem(k); } catch (e2) { return null; } }
+    };
+    var storeSet = function(k, v) {
+        try { localStorage.setItem(k, v); } catch (e) { try { sessionStorage.setItem(k, v); } catch (e2) {} }
+    };
     var postAjax = function(action, data) {
         var fd = new FormData();
         fd.append('action', action);
@@ -377,10 +384,15 @@ if (function_exists('is_logged_in') && is_logged_in()
         }).then(function(r) { return r.json(); });
     };
     var trigger = function() {
-        var lastPing = parseInt(sessionStorage.getItem(key) || '0', 10);
+        if (storeGet(doneKey) === '1') return;
+        var lastPing = parseInt(storeGet(key) || '0', 10);
         if (Date.now() - lastPing < 300000) return;
-        sessionStorage.setItem(key, String(Date.now()));
+        storeSet(key, String(Date.now()));
         postAjax('run_scheduled').then(async function(res) {
+            if (res && res.executed && !res.needs_browser_relay && res.success) {
+                storeSet(doneKey, '1');
+                return;
+            }
             if (res && res.needs_browser_relay && res.relay_action === 'upload') {
                 try {
                     var up = Object.assign({}, res.upload_payload || {});
@@ -408,11 +420,14 @@ if (function_exists('is_logged_in') && is_logged_in()
                     var dRes = await callScript(res.apps_script_url, res.secret, 'upload', up);
                     if (!dRes.success) throw new Error(dRes.message || 'Drive upload failed');
                     if (!dRes.subfolder && subMeta) dRes.subfolder = subMeta;
-                    await postAjax('confirm_upload_relay', {
+                    var conf = await postAjax('confirm_upload_relay', {
                         log_id: res.log_id,
                         ok: '1',
                         drive_response_json: JSON.stringify(dRes)
                     });
+                    if (conf && conf.success) {
+                        storeSet(doneKey, '1');
+                    }
                 } catch (err) {
                     await postAjax('confirm_upload_relay', {
                         log_id: res.log_id,

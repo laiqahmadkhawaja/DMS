@@ -8,6 +8,7 @@ define('DMS_RUNNING', true);
 require_once __DIR__ . '/../../config/config.php';
 require_once INCLUDES_PATH . '/auth.php';
 require_once INCLUDES_PATH . '/permission.php';
+require_once __DIR__ . '/_txn_action_helper.php';
 
 require_login();
 require_permission('partners_view');
@@ -255,12 +256,13 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <th class="text-end">Credit</th>
                                 <th class="text-end">Balance</th>
                                 <th class="text-center">Recorded By</th>
+                                <th class="text-center">Action</th>
                             </tr>
                         </thead>
                         <tbody>
                             <?php if (empty($recentTxns)): ?>
                             <tr>
-                                <td colspan="9" class="text-center py-4 text-muted">
+                                <td colspan="10" class="text-center py-4 text-muted">
                                     <i class="bi bi-inbox fs-3 d-block mb-2"></i>
                                     No partner transactions recorded yet. When expenses are divided or cash advances are taken, they will appear here.
                                 </td>
@@ -310,6 +312,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     <?= format_currency($txn['running_balance']) ?>
                                 </td>
                                 <td class="text-center small text-muted"><?= e($txn['created_by_name'] ?? 'Admin') ?></td>
+                                <td class="text-center"><?= render_partner_txn_action_cell($txn, 'index.php') ?></td>
                             </tr>
                             <?php endforeach; ?>
                             <?php endif; ?>

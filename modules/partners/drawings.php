@@ -8,6 +8,7 @@ define('DMS_RUNNING', true);
 require_once __DIR__ . '/../../config/config.php';
 require_once INCLUDES_PATH . '/auth.php';
 require_once INCLUDES_PATH . '/permission.php';
+require_once __DIR__ . '/_txn_action_helper.php';
 
 require_login();
 require_permission('partners_manage');
@@ -240,12 +241,13 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         <th>Type</th>
                                         <th>Purpose / Description</th>
                                         <th class="text-end">Amount (PKR)</th>
+                                        <th class="text-center">Action</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     <?php if (empty($recentDrawings)): ?>
                                     <tr>
-                                        <td colspan="6" class="text-center py-4 text-muted">
+                                        <td colspan="7" class="text-center py-4 text-muted">
                                             No partner cash transactions recorded yet.
                                         </td>
                                     </tr>
@@ -277,6 +279,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         <td class="text-end fw-bold <?= $isDebit ? 'text-danger' : 'text-success' ?>">
                                             <?= $isDebit ? '-' : '+' ?><?= format_currency($isDebit ? (float)$d['debit'] : (float)$d['credit']) ?>
                                         </td>
+                                        <td class="text-center"><?= render_partner_txn_action_cell($d, 'drawings.php' . ($preselectedPartnerId > 0 ? '?partner_id=' . $preselectedPartnerId : '')) ?></td>
                                     </tr>
                                     <?php endforeach; ?>
                                     <?php endif; ?>

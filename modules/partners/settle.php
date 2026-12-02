@@ -8,6 +8,7 @@ define('DMS_RUNNING', true);
 require_once __DIR__ . '/../../config/config.php';
 require_once INCLUDES_PATH . '/auth.php';
 require_once INCLUDES_PATH . '/permission.php';
+require_once __DIR__ . '/_txn_action_helper.php';
 
 require_login();
 require_permission('partners_manage');
@@ -197,12 +198,13 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         <th>Payer Partner</th>
                                         <th>Details / Reason</th>
                                         <th class="text-end">Amount (PKR)</th>
+                                        <th class="text-center">Action</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     <?php if (empty($recentSettlements)): ?>
                                     <tr>
-                                        <td colspan="5" class="text-center py-4 text-muted">
+                                        <td colspan="6" class="text-center py-4 text-muted">
                                             No inter-partner settlements recorded yet.
                                         </td>
                                     </tr>
@@ -219,6 +221,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         </td>
                                         <td class="small text-muted"><?= e($s['description'] ?: '—') ?></td>
                                         <td class="text-end fw-bold text-success"><?= format_currency($s['credit']) ?></td>
+                                        <td class="text-center"><?= render_partner_txn_action_cell($s, 'settle.php?from_partner_id=' . $preselectedFrom . '&to_partner_id=' . $preselectedTo) ?></td>
                                     </tr>
                                     <?php endforeach; ?>
                                     <?php endif; ?>

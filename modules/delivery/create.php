@@ -49,12 +49,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 SELECT id, customer_id, invoice_number, net_amount, previous_balance, status
                 FROM sales_invoices
                 WHERE id IN ({$inPlaceholders}) AND status != 'cancelled'
+                ORDER BY invoice_number ASC, id ASC
             ", $selectedInvoices);
 
-            $billsById = [];
-            foreach ($bills as $bRow) {
-                $billsById[(int)$bRow['id']] = $bRow;
-            }
             $totalRunAmount = array_sum(array_column($bills, 'net_amount'));
 
             // 1. Insert delivery_runs
@@ -88,12 +85,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $custBalCache = [];
             $seq = 1;
-            foreach ($selectedInvoices as $invId) {
-                $invIdInt = (int)$invId;
-                if (!isset($billsById[$invIdInt])) {
-                    continue;
-                }
-                $bRow = $billsById[$invIdInt];
+            foreach ($bills as $bRow) {
+                $invIdInt = (int)$bRow['id'];
                 $custId = (int)$bRow['customer_id'];
                 if (!array_key_exists($custId, $custBalCache)) {
                     $custBalCache[$custId] = recalculate_customer_balance($custId);
@@ -157,7 +150,7 @@ $availableInvoices = db_fetch_all("
     JOIN areas a ON inv.area_id = a.id
     JOIN bookers b ON inv.booker_id = b.id
     WHERE inv.status = 'finalized'
-    ORDER BY a.area_name ASC, c.shop_name ASC
+    ORDER BY inv.invoice_number ASC, inv.id ASC
 ");
 
 require_once INCLUDES_PATH . '/header.php';

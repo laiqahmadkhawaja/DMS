@@ -51,13 +51,14 @@ foreach ($invoices as $inv) {
 }
 
 // Function to estimate bill height in printable units (pixels)
-// Standard A4 printable height is ~1020px with 5-6mm margins.
+// Standard A4 printable height is ~1060px with 6mm top/bottom margins.
 if (!function_exists('dms_estimate_bill_height')) {
-    function dms_estimate_bill_height($itemsCount, $hasDiscount = false) {
-        // Base height: header + address (~36px), metadata (~40px), thead (~22px), total row (~24px), previous balance (~38px), signatures (~24px), cut line & margin (~16px)
-        $base = $hasDiscount ? 228 : 200;
-        // Each line item in compact mode takes ~19px
-        $itemHeight = 19 * max(1, $itemsCount);
+    function dms_estimate_bill_height($itemsCount, $hasDiscount = false, $hasPaid = false) {
+        // Base height: header + address (~40px), metadata (~50px), thead (~24px),
+        // subtotal (~24px), 4-box summary (~40px), instructions (~30px), signatures (~30px), cut line & margins (~26px)
+        $base = 240 + ($hasDiscount ? 22 : 0) + ($hasPaid ? 22 : 0);
+        // Each line item in compact mode takes ~20px (with border & slight wrap allowance)
+        $itemHeight = 20 * max(1, $itemsCount);
         return $base + $itemHeight;
     }
 }
@@ -66,14 +67,15 @@ $pages = [];
 
 if ($layoutMode === 'auto') {
     // Dynamic Packing: pack maximum bills per page up to safe A4 height
-    $pageCapacity = 1000;
+    $pageCapacity = 1020;
     $currentPage = [];
     $currentHeight = 0;
     
     foreach ($printableQueue as $slot) {
         $itemCount = count($slot['items']);
         $hasDiscount = ((float)($slot['invoice']['extra_discount_amount'] ?? 0) + (float)($slot['invoice']['item_discount_amount'] ?? 0)) > 0;
-        $billHeight = dms_estimate_bill_height($itemCount, $hasDiscount);
+        $hasPaid = (float)($slot['invoice']['paid_amount'] ?? 0) > 0;
+        $billHeight = dms_estimate_bill_height($itemCount, $hasDiscount, $hasPaid);
         
         // If adding this bill exceeds capacity and current page already has bills:
         if (!empty($currentPage) && ($currentHeight + $billHeight > $pageCapacity)) {
