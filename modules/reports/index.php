@@ -233,6 +233,16 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <i class="bi bi-chevron-right text-muted"></i>
                             </a>
 
+                            <a href="stock_valuation.php" class="list-group-item list-group-item-action p-3 d-flex justify-content-between align-items-center bg-success-subtle bg-opacity-10">
+                                <div>
+                                    <div class="fw-bold text-navy mb-1">
+                                        <i class="bi bi-clipboard-data-fill text-success me-2"></i>Stock &amp; Inventory Valuation Report (Excel Print)
+                                    </div>
+                                    <div class="text-muted small">Warehouse item-wise stock (Ctns / Packs / Pcs), Purchase Value, Ledger Cost Valuation, Wholesale worth &amp; XLSX export.</div>
+                                </div>
+                                <i class="bi bi-chevron-right text-muted"></i>
+                            </a>
+
                         </div>
                     </div>
                 </div>

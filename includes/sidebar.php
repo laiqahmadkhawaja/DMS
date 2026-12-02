@@ -22,7 +22,7 @@ $isPurchasesActive  = in_array($activeMenu, ['suppliers', 'purchases', 'goods_re
 $isInventoryActive  = in_array($activeMenu, ['inventory', 'stock_ledger', 'products', 'products_import', 'categories', 'brands', 'warehouses', 'bulk_brands', 'bulk_categories', 'import_stock', 'bulk_prices']);
 $isAccountsActive   = in_array($activeMenu, ['accounts', 'manage_accounts', 'general_ledger', 'journal_entries', 'expenses', 'sm_ledger', 'partners', 'partner_drawings', 'partner_settle', 'partner_ledger']);
 $isOperationsActive = in_array($activeMenu, ['areas', 'bookers', 'salesmen']);
-$isReportsActive    = in_array($activeMenu, ['reports', 'rpt_closing', 'rpt_daily', 'rpt_company', 'rpt_profitability', 'rpt_tb', 'rpt_pl', 'rpt_bs', 'excel']);
+$isReportsActive    = in_array($activeMenu, ['reports', 'rpt_closing', 'rpt_daily', 'rpt_company', 'rpt_profitability', 'rpt_stock_valuation', 'rpt_tb', 'rpt_pl', 'rpt_bs', 'excel']);
 $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backup', 'users', 'audit']);
 ?>
 <aside class="dms-sidebar" id="dmsSidebar">
@@ -233,6 +233,13 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
                             <i class="bi bi-journal-check"></i> Stock Movement Ledger
                         </a>
                     </li>
+                    <?php if (has_permission('reports_daily') || has_permission('inventory_view')): ?>
+                    <li>
+                        <a href="<?= APP_URL ?>/modules/reports/stock_valuation.php" class="dms-menu-item <?= $activeMenu === 'rpt_stock_valuation' ? 'active' : '' ?>">
+                            <i class="bi bi-clipboard-data text-info"></i> Stock &amp; Valuation Report
+                        </a>
+                    </li>
+                    <?php endif; ?>
                     <?php if (has_permission('inventory_adjust') || has_permission('excel_import')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/inventory/import_stock.php" class="dms-menu-item <?= $activeMenu === 'import_stock' ? 'active' : '' ?>">
@@ -416,6 +423,11 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
                     <li>
                         <a href="<?= APP_URL ?>/modules/reports/daily_sales.php" class="dms-menu-item <?= $activeMenu === 'rpt_daily' ? 'active' : '' ?>">
                             <i class="bi bi-table"></i> Daily Sales Register
+                        </a>
+                    </li>
+                    <li>
+                        <a href="<?= APP_URL ?>/modules/reports/stock_valuation.php" class="dms-menu-item <?= $activeMenu === 'rpt_stock_valuation' ? 'active' : '' ?>">
+                            <i class="bi bi-clipboard-data text-success"></i> Stock &amp; Valuation Report
                         </a>
                     </li>
                     <li>

@@ -402,6 +402,7 @@ function get_active_menu(): string {
     if (strpos($script, 'modules/goods_receiving/') !== false) return 'goods_receiving';
     if (strpos($script, 'modules/reports/daily_closing.php') !== false) return 'rpt_closing';
     if (strpos($script, 'modules/reports/customer_aging.php') !== false) return 'rpt_aging';
+    if (strpos($script, 'modules/reports/stock_valuation.php') !== false) return 'rpt_stock_valuation';
     if (strpos($script, 'modules/reports/trial_balance.php') !== false) return 'rpt_tb';
     if (strpos($script, 'modules/reports/profit_loss.php') !== false) return 'rpt_pl';
     if (strpos($script, 'modules/reports/balance_sheet.php') !== false) return 'rpt_bs';

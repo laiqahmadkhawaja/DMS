@@ -114,9 +114,14 @@ require_once INCLUDES_PATH . '/topbar.php';
                             </div>
                         </div>
                         <p class="text-muted small mb-4">Complete stock inventory report with carton conversions (e.g. 1*24, 1*36), wholesale pricing, and total stock values.</p>
-                        <a href="export_handler.php?type=products_inventory" class="btn btn-info text-white btn-sm w-100 fw-bold">
-                            <i class="bi bi-download me-1"></i> Download Inventory XLSX
-                        </a>
+                        <div class="d-flex gap-2">
+                            <a href="export_handler.php?type=products_inventory" class="btn btn-info text-white btn-sm flex-grow-1 fw-bold">
+                                <i class="bi bi-download me-1"></i> Download Inventory XLSX
+                            </a>
+                            <a href="../reports/stock_valuation.php" class="btn btn-outline-success btn-sm fw-bold">
+                                <i class="bi bi-clipboard-data me-1"></i> Valuation Report
+                            </a>
+                        </div>
                     </div>
                 </div>
             </div>

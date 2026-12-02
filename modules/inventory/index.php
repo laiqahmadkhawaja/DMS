@@ -139,7 +139,12 @@ require_once INCLUDES_PATH . '/topbar.php';
                 </h4>
                 <p class="text-muted small mb-0">Real-time carton/pack stock balances, inventory valuation, and stock health alerts</p>
             </div>
-            <div class="d-flex gap-2">
+            <div class="d-flex flex-wrap gap-2">
+                <?php if (has_permission('reports_daily') || has_permission('inventory_view')): ?>
+                    <a href="../reports/stock_valuation.php" class="btn btn-success shadow-sm fw-bold">
+                        <i class="bi bi-clipboard-data me-1"></i> Stock &amp; Valuation Report
+                    </a>
+                <?php endif; ?>
                 <a href="ledger.php" class="btn btn-outline-primary shadow-sm">
                     <i class="bi bi-journal-text me-1"></i> Stock Movement Ledger
                 </a>
