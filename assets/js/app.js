@@ -117,6 +117,100 @@
         }
     };
 
+    // 3.05 Low Stock Pre-Submit Confirmation for Sales Invoices
+    function formatStockBreakdown(totalPieces, packsPerCtn, pcsPerPack) {
+        packsPerCtn = packsPerCtn > 0 ? packsPerCtn : 1;
+        pcsPerPack  = pcsPerPack > 0 ? pcsPerPack : 1;
+        const pcsPerCtn = packsPerCtn * pcsPerPack;
+
+        const isNeg = totalPieces < 0;
+        const absPcs = Math.abs(totalPieces);
+
+        let cartons = Math.floor(absPcs / pcsPerCtn);
+        const rem = absPcs - (cartons * pcsPerCtn);
+        let packs = 0;
+        let pieces = rem;
+        if (pcsPerPack > 1) {
+            packs = Math.floor(rem / pcsPerPack);
+            pieces = rem - (packs * pcsPerPack);
+        }
+
+        let roundedPieces = Math.round(pieces);
+        if (pcsPerPack > 1 && roundedPieces >= Math.round(pcsPerPack)) {
+            packs += Math.floor(roundedPieces / pcsPerPack);
+            roundedPieces = roundedPieces % Math.round(pcsPerPack);
+        }
+        if (packsPerCtn > 0 && packs >= Math.round(packsPerCtn)) {
+            cartons += Math.floor(packs / packsPerCtn);
+            packs = packs % Math.round(packsPerCtn);
+        }
+
+        const parts = [];
+        if (cartons > 0) parts.push(`${cartons} ${cartons === 1 ? 'Ctn' : 'Ctns'}`);
+        if (packs > 0) parts.push(`${packs} ${packs === 1 ? 'Pck' : 'Pcks'}`);
+        if (roundedPieces > 0 || parts.length === 0) parts.push(`${roundedPieces} Pcs`);
+
+        const sign = isNeg ? '-' : '';
+        const unitsLabel = Number(totalPieces).toLocaleString('en-US', { maximumFractionDigits: 2 });
+        return `${sign}${parts.join(' + ')} (${unitsLabel} units)`;
+    }
+
+    window.dmsConfirmInvoiceStock = function (itemsObj, productMap, existingQtyByProd) {
+        if (!itemsObj || !productMap) return true;
+        existingQtyByProd = existingQtyByProd || {};
+
+        const shortages = [];
+        Object.values(itemsObj).forEach(item => {
+            if (!item || !item.product_id) return;
+            const ctn  = parseFloat(item.carton_qty) || 0;
+            const pack = parseFloat(item.pack_qty) || 0;
+            const pcs  = parseFloat(item.pcs_qty) || 0;
+            if (ctn <= 0 && pack <= 0 && pcs <= 0) return;
+
+            const prod = productMap[item.product_id];
+            if (!prod) return;
+
+            const packsPerCtn = parseFloat(item.packs_per_ctn) > 0
+                ? parseFloat(item.packs_per_ctn)
+                : (parseFloat(prod.carton_qty) > 0 ? parseFloat(prod.carton_qty) : 1);
+            const pcsPerPack = parseFloat(item.pcs_per_pack) > 0
+                ? parseFloat(item.pcs_per_pack)
+                : (parseFloat(prod.pack_qty) > 0 ? parseFloat(prod.pack_qty) : 1);
+            const pcsPerCtn = packsPerCtn * pcsPerPack;
+
+            const requestedQty = Math.round(((ctn * pcsPerCtn) + (pack * pcsPerPack) + pcs) * 10000) / 10000;
+            const dbAvail      = parseFloat(prod.saleable_qty) || 0;
+            const prevBilled   = parseFloat(existingQtyByProd[item.product_id] || 0) || 0;
+            const availableQty = Math.round((dbAvail + prevBilled) * 10000) / 10000;
+
+            if (requestedQty > availableQty + 0.0001) {
+                const shortQty = Math.round((requestedQty - Math.max(0, availableQty)) * 10000) / 10000;
+                shortages.push({
+                    name: prod.product_name || item.product_name || ('Product #' + item.product_id),
+                    code: prod.product_code || item.product_code || '',
+                    availText: formatStockBreakdown(availableQty, packsPerCtn, pcsPerPack),
+                    reqText:   formatStockBreakdown(requestedQty, packsPerCtn, pcsPerPack),
+                    shortText: formatStockBreakdown(shortQty, packsPerCtn, pcsPerPack)
+                });
+            }
+        });
+
+        if (shortages.length === 0) return true;
+
+        const lines = shortages.map(s =>
+            `• ${s.name}${s.code ? ' (' + s.code + ')' : ''}\n` +
+            `  Available Stock: ${s.availText} | Bill Qty: ${s.reqText} | Kam: ${s.shortText}`
+        );
+
+        const message =
+            `⚠️ Low Stock Warning!\n\n` +
+            `Aap ki inventory mein stock kam hai aur aap zyada quantity ka bill bana rahe hain:\n\n` +
+            lines.join('\n\n') +
+            `\n\nKya aap phir bhi yeh sale invoice save karna chahte hain?`;
+
+        return window.confirm(message);
+    };
+
     // 3.1 Universal Multi-Token Smart Search Matcher
     // Matches search terms in any order, case-insensitive, ignoring punctuation/parentheses/brackets/dashes,
     // and normalizing unit spacing (e.g. '9mm' <-> '9 mm', '2kg' <-> '2 kg', '10gm' <-> '10 gm').

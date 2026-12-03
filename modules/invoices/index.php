@@ -8,6 +8,7 @@ define('DMS_RUNNING', true);
 require_once __DIR__ . '/../../config/config.php';
 require_once INCLUDES_PATH . '/auth.php';
 require_once INCLUDES_PATH . '/permission.php';
+require_once INCLUDES_PATH . '/accounting_functions.php';
 
 require_login();
 require_permission('invoices_view');
@@ -18,6 +19,53 @@ $breadcrumbs = [
     ['label' => 'Dashboard', 'url' => APP_URL . '/dashboard.php'],
     ['label' => 'Sales Invoices', 'url' => '']
 ];
+
+// Handle Direct Settle Modal Submission (POST)
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['action'] ?? '') === 'direct_settle_invoice') {
+    if (!has_permission('invoices_create') && !has_permission('settlements_create') && !has_permission('customer_payments')) {
+        set_flash('danger', 'Access denied. You do not have permission to settle invoices.');
+        redirect('index.php');
+    }
+
+    $invId          = (int)($_POST['invoice_id'] ?? 0);
+    $settleDate     = sanitize_input($_POST['settle_date'] ?? date('Y-m-d'));
+    $depositAccId   = (int)($_POST['deposit_account_id'] ?? ACC_CASH_MAIN);
+    $paymentMode    = sanitize_input($_POST['payment_mode'] ?? 'cash');
+    $amountReceived = (float)($_POST['amount_received'] ?? 0);
+    $remarks        = sanitize_input($_POST['remarks'] ?? '');
+    $returnQuery    = trim((string)($_POST['return_query'] ?? ''));
+
+    try {
+        $res = settle_invoice_directly(
+            $invId,
+            $amountReceived,
+            $settleDate,
+            $depositAccId,
+            $paymentMode,
+            $remarks,
+            (int)current_user_id()
+        );
+
+        $msg = "Bill <strong>{$res['invoice_number']}</strong> ({$res['customer_name']}) settled!";
+        if ($res['cash_received'] > 0) {
+            $msg .= " Received: <strong>" . format_currency($res['cash_received']) . "</strong>";
+            if (!empty($res['payment_number'])) {
+                $msg .= " (Receipt: <code>{$res['payment_number']}</code>)";
+            }
+        }
+        if ($res['excess_credit'] > 0) {
+            $msg .= " &mdash; Excess <strong>" . format_currency($res['excess_credit']) . "</strong> saved as credit in customer ledger.";
+        } elseif ($res['remaining_balance'] > 0) {
+            $msg .= " &mdash; Remaining balance on bill: <strong class=\"text-danger\">" . format_currency($res['remaining_balance']) . "</strong>.";
+        }
+        set_flash('success', $msg);
+    } catch (Exception $e) {
+        set_flash('danger', 'Settlement failed: ' . htmlspecialchars($e->getMessage()));
+    }
+
+    $redirectUrl = 'index.php' . ($returnQuery !== '' ? ('?' . ltrim($returnQuery, '?')) : '');
+    redirect($redirectUrl);
+}
 
 // Filters
 $startDate  = !empty($_GET['start_date']) ? sanitize_input($_GET['start_date']) : date('Y-m-d');
@@ -108,6 +156,7 @@ $invoices = db_fetch_all("
         inv.customer_id,
         c.shop_name as customer_name,
         c.phone as customer_phone,
+        c.current_balance as customer_balance,
         a.area_name,
         b.booker_name,
         s.salesman_name,
@@ -118,7 +167,13 @@ $invoices = db_fetch_all("
         inv.return_amount,
         inv.status,
         inv.reconciliation_status,
-        inv.created_at
+        inv.payment_status,
+        inv.created_at,
+        (SELECT COUNT(*) FROM settlement_items si_chk WHERE si_chk.invoice_id = inv.id) as settled_item_cnt,
+        (SELECT COUNT(*) FROM sales_returns sr_all WHERE sr_all.invoice_id = inv.id AND sr_all.status != 'cancelled') as sr_total_cnt,
+        (SELECT sr_p.id FROM sales_returns sr_p WHERE sr_p.invoice_id = inv.id AND sr_p.status != 'cancelled' AND COALESCE(sr_p.stock_settled, 1) = 0 ORDER BY sr_p.id DESC LIMIT 1) as sr_pending_id,
+        (SELECT sr_p.settlement_id FROM sales_returns sr_p WHERE sr_p.invoice_id = inv.id AND sr_p.status != 'cancelled' AND COALESCE(sr_p.stock_settled, 1) = 0 ORDER BY sr_p.id DESC LIMIT 1) as sr_pending_settlement_id,
+        (SELECT COALESCE(SUM(sr_p.total_amount), 0) FROM sales_returns sr_p WHERE sr_p.invoice_id = inv.id AND sr_p.status != 'cancelled' AND COALESCE(sr_p.stock_settled, 1) = 0) as sr_pending_amount
     FROM sales_invoices inv
     JOIN customers c ON inv.customer_id = c.id
     JOIN areas a ON inv.area_id = a.id
@@ -133,6 +188,12 @@ $invoices = db_fetch_all("
 $customers = db_fetch_all("SELECT id, shop_name FROM customers WHERE is_deleted = 0 ORDER BY shop_name ASC");
 $bookers   = db_fetch_all("SELECT id, booker_name FROM bookers WHERE is_active = 1 ORDER BY booker_name ASC");
 $salesmen  = db_fetch_all("SELECT id, salesman_name FROM salesmen WHERE is_active = 1 ORDER BY salesman_name ASC");
+$liquidAccounts = db_fetch_all("
+    SELECT id, account_code, account_name, sub_type
+    FROM accounts
+    WHERE sub_type IN ('cash', 'bank', 'wallet') AND is_active = 1
+    ORDER BY CASE sub_type WHEN 'cash' THEN 1 WHEN 'bank' THEN 2 WHEN 'wallet' THEN 3 END, account_code ASC
+");
 
 require_once INCLUDES_PATH . '/header.php';
 require_once INCLUDES_PATH . '/sidebar.php';
@@ -359,10 +420,36 @@ require_once INCLUDES_PATH . '/topbar.php';
                                             <?php endif; ?>
                                         </td>
                                         <td class="text-end pe-3">
+                                            <?php
+                                                $invNetAmt        = round((float)$inv['net_amount'], 2);
+                                                $invPaidAmt       = round((float)$inv['paid_amount'], 2);
+                                                $invReturnAmt     = round((float)$inv['return_amount'], 2);
+                                                $invRemBal        = max(0.00, round($invNetAmt - $invPaidAmt - $invReturnAmt, 2));
+                                                $wasSettledBefore = ($inv['status'] === 'settled' || $inv['reconciliation_status'] === 'settled' || (int)($inv['settled_item_cnt'] ?? 0) > 0 || $invPaidAmt > 0.009);
+                                                $canDirectSettle  = (has_permission('invoices_create') || has_permission('settlements_create') || has_permission('customer_payments'));
+                                            ?>
                                             <div class="btn-group btn-group-sm">
                                                 <a href="view.php?id=<?= $inv['id'] ?>" class="btn btn-outline-primary" title="View Bill Details">
                                                     <i class="bi bi-eye"></i>
                                                 </a>
+                                                <?php if ($canDirectSettle && !in_array($inv['status'], ['cancelled', 'draft'], true) && $invRemBal > 0.009): ?>
+                                                    <button type="button"
+                                                        class="btn <?= $wasSettledBefore ? 'btn-danger' : 'btn-success' ?>"
+                                                        title="<?= $wasSettledBefore ? 'Settle Remaining Balance (' . format_currency($invRemBal) . ')' : 'Direct Settle Invoice (' . format_currency($invRemBal) . ')' ?>"
+                                                        onclick='openDirectSettleModal(<?= json_encode([
+                                                            "id"            => (int)$inv["id"],
+                                                            "invoice_no"    => (string)$inv["invoice_number"],
+                                                            "customer"      => (string)$inv["customer_name"],
+                                                            "cust_balance"  => round((float)($inv["customer_balance"] ?? 0), 2),
+                                                            "net_amount"    => $invNetAmt,
+                                                            "paid_amount"   => $invPaidAmt,
+                                                            "return_amount" => $invReturnAmt,
+                                                            "remaining"     => $invRemBal,
+                                                            "is_partial"    => $wasSettledBefore
+                                                        ], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)'>
+                                                        <i class="bi bi-cash-coin"></i>
+                                                    </button>
+                                                <?php endif; ?>
                                                 <?php if ($inv['status'] !== 'cancelled'): ?>
                                                     <a href="edit.php?id=<?= $inv['id'] ?>" class="btn btn-outline-warning" title="Edit Bill & Pricing">
                                                         <i class="bi bi-pencil"></i>
@@ -381,9 +468,23 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                         <i class="bi bi-whatsapp"></i>
                                                     </button>
                                                     <?php endif; ?>
-                                                    <a href="../returns/create.php?invoice_id=<?= $inv['id'] ?>" class="btn btn-outline-danger" title="Sales Return">
-                                                        <i class="bi bi-arrow-return-left"></i>
-                                                    </a>
+                                                    <?php
+                                                        $srTotalCnt            = (int)($inv['sr_total_cnt'] ?? 0);
+                                                        $srPendingId           = (int)($inv['sr_pending_id'] ?? 0);
+                                                        $srPendingSettlementId = (int)($inv['sr_pending_settlement_id'] ?? 0);
+                                                        $srPendingAmt          = (float)($inv['sr_pending_amount'] ?? 0);
+                                                    ?>
+                                                    <?php if ($srPendingId > 0): ?>
+                                                        <a href="../returns/create.php?settlement_id=<?= $srPendingSettlementId ?>&invoice_id=<?= $inv['id'] ?>&customer_id=<?= $inv['customer_id'] ?>&amount=<?= $srPendingAmt ?>"
+                                                           class="btn btn-warning text-dark fw-semibold"
+                                                           title="Return Recorded — Stock Settlement Pending (<?= format_currency($srPendingAmt) ?>). Click to Settle Return Stock">
+                                                            <i class="bi bi-box-seam"></i>
+                                                        </a>
+                                                    <?php elseif ($srTotalCnt === 0 && $invReturnAmt <= 0.009): ?>
+                                                        <a href="../returns/create.php?invoice_id=<?= $inv['id'] ?>" class="btn btn-outline-danger" title="Sales Return">
+                                                            <i class="bi bi-arrow-return-left"></i>
+                                                        </a>
+                                                    <?php endif; ?>
                                                 <?php endif; ?>
                                                 <?php if ($inv['status'] !== 'cancelled' && $inv['status'] !== 'settled' && has_permission('invoices_cancel')): ?>
                                                     <a href="action.php?action=cancel&id=<?= $inv['id'] ?>" class="btn btn-outline-danger" title="Cancel Invoice" onclick="return confirm('Are you sure you want to cancel this invoice?');">
@@ -486,6 +587,182 @@ function batchPrintSelected() {
     });
     var url = 'batch_print.php?ids=' + encodeURIComponent(ids.join(',')) + '&layout=auto';
     window.open(url, '_blank');
+}
+</script>
+
+<!-- Direct Invoice Settlement Modal -->
+<div class="modal fade" id="modalDirectSettle" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <form method="POST" action="index.php" id="directSettleForm">
+                <input type="hidden" name="action" value="direct_settle_invoice">
+                <input type="hidden" name="invoice_id" id="dsInvoiceId" value="">
+                <input type="hidden" name="return_query" value="<?= e($_SERVER['QUERY_STRING'] ?? '') ?>">
+
+                <div class="modal-header bg-navy text-white py-3" id="dsModalHeader">
+                    <div>
+                        <h5 class="modal-title fw-bold mb-0">
+                            <i class="bi bi-cash-coin me-2"></i>Direct Settle Invoice <span id="dsHeaderInvNo"></span>
+                        </h5>
+                        <small class="text-white-50" id="dsHeaderBadgeText"></small>
+                    </div>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+
+                <div class="modal-body">
+                    <div class="p-3 rounded bg-light border mb-3">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <span class="fw-bold text-navy" id="dsCustomerName">-</span>
+                            <span class="badge bg-secondary-subtle text-dark border">
+                                Ledger Bal: <span id="dsCustBalance">Rs. 0.00</span>
+                            </span>
+                        </div>
+                        <div class="row g-2 small text-center mt-2 pt-2 border-top">
+                            <div class="col-4">
+                                <div class="text-muted">Bill Net</div>
+                                <div class="fw-bold text-dark" id="dsNetAmount">Rs. 0.00</div>
+                            </div>
+                            <div class="col-4">
+                                <div class="text-muted">Paid / Return</div>
+                                <div class="fw-bold text-success" id="dsPaidAmount">Rs. 0.00</div>
+                            </div>
+                            <div class="col-4">
+                                <div class="text-muted">Remaining Bal</div>
+                                <div class="fw-bold text-danger fs-6" id="dsRemainingAmount">Rs. 0.00</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label small fw-bold">Settlement Date <span class="text-danger">*</span></label>
+                            <input type="date" name="settle_date" id="dsSettleDate" class="form-control form-control-sm" value="<?= date('Y-m-d') ?>" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-bold">Payment Mode</label>
+                            <select name="payment_mode" id="dsPaymentMode" class="form-select form-select-sm">
+                                <option value="cash" selected>Cash</option>
+                                <option value="bank_transfer">Bank Transfer</option>
+                                <option value="online">Online / Wallet</option>
+                                <option value="cheque">Cheque</option>
+                            </select>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label small fw-bold">Deposit Into Account <span class="text-danger">*</span></label>
+                            <select name="deposit_account_id" id="dsDepositAccount" class="form-select form-select-sm" required>
+                                <?php foreach ($liquidAccounts as $acc): ?>
+                                    <option value="<?= (int)$acc['id'] ?>" <?= ((int)$acc['id'] === ACC_CASH_MAIN) ? 'selected' : '' ?>>
+                                        <?= htmlspecialchars($acc['account_code'] . ' - ' . $acc['account_name']) ?>
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="col-12">
+                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                <label class="form-label small fw-bold mb-0">Amount Received (Rs.) <span class="text-danger">*</span></label>
+                                <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" onclick="fillFullDirectSettleAmount()">
+                                    Fill Remaining (<span id="dsFillRemainingTxt">0.00</span>)
+                                </button>
+                            </div>
+                            <input type="number" step="0.01" min="0" name="amount_received" id="dsAmountInput" class="form-control form-control-lg fw-bold text-success" required oninput="updateDirectSettlePreview()">
+                            <div id="dsPreviewNote" class="form-text fw-semibold mt-1"></div>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label small fw-bold">Remarks / Notes</label>
+                            <input type="text" name="remarks" id="dsRemarks" class="form-control form-control-sm" placeholder="Optional note or receipt ref...">
+                        </div>
+                    </div>
+                </div>
+
+                <div class="modal-footer bg-light py-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-sm btn-success fw-bold px-3" id="dsSubmitBtn">
+                        <i class="bi bi-check2-circle me-1"></i> Confirm Settlement
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+var _dsState = { remaining: 0, isPartial: false };
+
+function fmtRs(val) {
+    return 'Rs. ' + Number(val || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function openDirectSettleModal(data) {
+    _dsState.remaining = Number(data.remaining || 0);
+    _dsState.isPartial = !!data.is_partial;
+
+    document.getElementById('dsInvoiceId').value = data.id;
+    document.getElementById('dsHeaderInvNo').textContent = '#' + data.invoice_no;
+    document.getElementById('dsHeaderBadgeText').textContent = data.is_partial
+        ? 'Partially settled earlier — settle remaining credit balance'
+        : 'Unsettled invoice — direct bill settlement';
+
+    var hdr = document.getElementById('dsModalHeader');
+    var btn = document.getElementById('dsSubmitBtn');
+    if (data.is_partial) {
+        hdr.className = 'modal-header bg-danger text-white py-3';
+        btn.className = 'btn btn-sm btn-danger fw-bold px-3';
+    } else {
+        hdr.className = 'modal-header bg-success text-white py-3';
+        btn.className = 'btn btn-sm btn-success fw-bold px-3';
+    }
+
+    document.getElementById('dsCustomerName').textContent = data.customer || '-';
+    document.getElementById('dsCustBalance').textContent = fmtRs(data.cust_balance);
+    document.getElementById('dsNetAmount').textContent = fmtRs(data.net_amount);
+    document.getElementById('dsPaidAmount').textContent = fmtRs(Number(data.paid_amount || 0) + Number(data.return_amount || 0));
+    document.getElementById('dsRemainingAmount').textContent = fmtRs(_dsState.remaining);
+    document.getElementById('dsFillRemainingTxt').textContent = _dsState.remaining.toFixed(2);
+
+    var amtInput = document.getElementById('dsAmountInput');
+    amtInput.value = _dsState.remaining.toFixed(2);
+    amtInput.min = data.is_partial ? '0.01' : '0';
+    document.getElementById('dsRemarks').value = '';
+
+    updateDirectSettlePreview();
+
+    var modalEl = document.getElementById('modalDirectSettle');
+    var modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    modal.show();
+    setTimeout(function() {
+        amtInput.focus();
+        amtInput.select();
+    }, 220);
+}
+
+function fillFullDirectSettleAmount() {
+    var amtInput = document.getElementById('dsAmountInput');
+    amtInput.value = _dsState.remaining.toFixed(2);
+    updateDirectSettlePreview();
+    amtInput.focus();
+}
+
+function updateDirectSettlePreview() {
+    var val = parseFloat(document.getElementById('dsAmountInput').value);
+    var noteEl = document.getElementById('dsPreviewNote');
+    if (isNaN(val) || val < 0) {
+        noteEl.className = 'form-text text-danger fw-semibold mt-1';
+        noteEl.textContent = 'Please enter a valid non-negative amount.';
+        return;
+    }
+    var rem = _dsState.remaining;
+    var diff = Math.round((val - rem) * 100) / 100;
+    if (Math.abs(diff) <= 0.009) {
+        noteEl.className = 'form-text text-success fw-semibold mt-1';
+        noteEl.innerHTML = '<i class="bi bi-check-circle me-1"></i>Full invoice balance will be settled (bill marked Paid).';
+    } else if (diff > 0) {
+        noteEl.className = 'form-text text-primary fw-semibold mt-1';
+        noteEl.innerHTML = '<i class="bi bi-info-circle me-1"></i>Bill ' + fmtRs(rem) + ' settled completely + Excess <strong>' + fmtRs(diff) + '</strong> will be saved as Credit in Customer Ledger.';
+    } else {
+        var left = Math.round((rem - val) * 100) / 100;
+        noteEl.className = 'form-text text-danger fw-semibold mt-1';
+        noteEl.innerHTML = '<i class="bi bi-exclamation-triangle me-1"></i>Partial payment — remaining <strong>' + fmtRs(left) + '</strong> will stay on credit.';
+    }
 }
 </script>
 

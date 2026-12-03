@@ -1546,8 +1546,18 @@ document.addEventListener('DOMContentLoaded', function () {
     document.addEventListener('keydown', function (e) {
         if (e.key === 'F9') {
             e.preventDefault();
+            e.stopImmediatePropagation();
             const form = document.getElementById('invoiceForm');
-            if (form) form.submit();
+            if (form) {
+                const submitBtn = form.querySelector('button[type="submit"]');
+                if (typeof form.requestSubmit === 'function') {
+                    form.requestSubmit(submitBtn || undefined);
+                } else if (submitBtn) {
+                    submitBtn.click();
+                } else {
+                    form.submit();
+                }
+            }
         } else if (e.key === 'Escape') {
             window.location.href = '<?= APP_URL ?>/modules/invoices/view.php?id=<?= $invoice['id'] ?>';
         } else if (e.key === 'F2' || e.key === '/') {
@@ -1560,6 +1570,27 @@ document.addEventListener('DOMContentLoaded', function () {
             }
         }
     });
+
+    // Warn once before saving changes on a direct invoice if any item exceeds available stock
+    const isDirectInvoice = <?= json_encode(empty($invoice['load_sheet_id'])) ?>;
+    const existingQtyByProd = {};
+    if (Array.isArray(EXISTING_INVOICE_ITEMS)) {
+        EXISTING_INVOICE_ITEMS.forEach(sii => {
+            const pid = parseInt(sii.product_id, 10);
+            if (pid > 0) {
+                existingQtyByProd[pid] = (existingQtyByProd[pid] || 0) + (parseFloat(sii.quantity) || 0);
+            }
+        });
+    }
+    const invoiceForm = document.getElementById('invoiceForm');
+    if (invoiceForm && isDirectInvoice) {
+        invoiceForm.addEventListener('submit', function (e) {
+            if (typeof window.dmsConfirmInvoiceStock === 'function' && !window.dmsConfirmInvoiceStock(cartItems, productMap, existingQtyByProd)) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+            }
+        });
+    }
 
     // Update cards to reflect current pricing tier on initial load
     updateProductCardsPricing(currentPricingMode);

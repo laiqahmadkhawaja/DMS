@@ -227,7 +227,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             db()->beginTransaction();
             $userId = current_user_id();
 
-            // Check if there is an existing pending route settlement return for this invoice & settlement
+            // Check if there is an existing pending return (e.g. from route settlement) for this invoice
             $existingReturnId = null;
             if ($settlementId > 0) {
                 if ($invoiceId > 0) {
@@ -243,6 +243,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         LIMIT 1
                     ", [$settlementId, $customerId]);
                 }
+            } elseif ($invoiceId > 0) {
+                $existingReturnId = db_fetch_val("
+                    SELECT id FROM sales_returns 
+                    WHERE invoice_id = ? AND stock_settled = 0 AND status != 'cancelled'
+                    LIMIT 1
+                ", [$invoiceId]);
             }
 
             if ($existingReturnId) {

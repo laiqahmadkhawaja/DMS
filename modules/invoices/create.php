@@ -891,9 +891,34 @@ document.addEventListener('DOMContentLoaded', function () {
             }
         } else if (e.key === 'F9') {
             e.preventDefault();
-            document.getElementById('invoiceForm').submit();
+            e.stopImmediatePropagation();
+            const form = document.getElementById('invoiceForm');
+            if (form) {
+                const submitBtn = form.querySelector('button[type="submit"]');
+                if (typeof form.requestSubmit === 'function') {
+                    form.requestSubmit(submitBtn || undefined);
+                } else if (submitBtn) {
+                    submitBtn.click();
+                } else {
+                    form.submit();
+                }
+            }
         }
     });
+
+    // Warn once before creating invoice if any item exceeds available inventory stock
+    const invoiceForm = document.getElementById('invoiceForm');
+    if (invoiceForm) {
+        invoiceForm.addEventListener('submit', function(e) {
+            if (customerSelect && (!customerSelect.value || customerSelect.value === '0')) {
+                return;
+            }
+            if (typeof window.dmsConfirmInvoiceStock === 'function' && !window.dmsConfirmInvoiceStock(invoiceItems, productMap)) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+            }
+        });
+    }
 
     if (currentPricingMode === 'mrp') {
         updateProductCardsPricing('mrp');

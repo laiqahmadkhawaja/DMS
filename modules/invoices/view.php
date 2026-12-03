@@ -64,6 +64,14 @@ $items = db_fetch_all("
     ORDER BY sii.id ASC
 ", [$id]);
 
+$srTotalCnt = (int)db_fetch_val("SELECT COUNT(*) FROM sales_returns WHERE invoice_id = ? AND status != 'cancelled'", [$id]);
+$pendingReturnRow = db_fetch_one("
+    SELECT id, settlement_id, total_amount
+    FROM sales_returns
+    WHERE invoice_id = ? AND status != 'cancelled' AND COALESCE(stock_settled, 1) = 0
+    ORDER BY id DESC LIMIT 1
+", [$id]);
+
 $pageTitle = 'Invoice ' . $invoice['invoice_number'];
 $activeMenu = 'invoices';
 $breadcrumbs = [
@@ -111,9 +119,20 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <a href="edit.php?id=<?= $invoice['id'] ?>" class="btn btn-outline-warning btn-sm shadow-sm">
                         <i class="bi bi-pencil me-1"></i> Edit Bill
                     </a>
-                    <a href="../returns/create.php?invoice_id=<?= $invoice['id'] ?>" class="btn btn-outline-danger btn-sm shadow-sm fw-bold">
-                        <i class="bi bi-arrow-return-left me-1"></i> Sales Return
-                    </a>
+                    <?php if (!empty($pendingReturnRow)): ?>
+                        <a href="../returns/create.php?settlement_id=<?= (int)($pendingReturnRow['settlement_id'] ?? 0) ?>&invoice_id=<?= $invoice['id'] ?>&customer_id=<?= $invoice['customer_id'] ?>&amount=<?= (float)$pendingReturnRow['total_amount'] ?>"
+                           class="btn btn-warning text-dark btn-sm shadow-sm fw-bold">
+                            <i class="bi bi-box-seam me-1"></i> Settle Return Stock (Pending)
+                        </a>
+                    <?php elseif ($srTotalCnt > 0 || (float)$invoice['return_amount'] > 0.009): ?>
+                        <span class="badge bg-success-subtle text-success border border-success d-flex align-items-center px-2">
+                            <i class="bi bi-check2-circle me-1"></i> Return Stock Settled
+                        </span>
+                    <?php else: ?>
+                        <a href="../returns/create.php?invoice_id=<?= $invoice['id'] ?>" class="btn btn-outline-danger btn-sm shadow-sm fw-bold">
+                            <i class="bi bi-arrow-return-left me-1"></i> Sales Return
+                        </a>
+                    <?php endif; ?>
                     <div class="btn-group btn-group-sm">
                         <a href="print.php?id=<?= $invoice['id'] ?>" target="_blank" class="btn btn-primary shadow-sm">
                             <i class="bi bi-printer me-1"></i> Print Bill

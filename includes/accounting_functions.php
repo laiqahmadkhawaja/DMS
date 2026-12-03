@@ -452,3 +452,260 @@ function get_account_ledger(int $accountId, string $fromDate, string $toDate): a
         'closing_balance' => round($runningBalance, 2)
     ];
 }
+
+/**
+ * Directly settle an unsettled or partially settled sales invoice.
+ * Handles both unposted Load Sheet bills (realizing Sales + Receivable GL) and
+ * already-posted Direct/Credit-Sheet bills, applying any excess cash collected
+ * as credit in the customer ledger.
+ *
+ * @throws Exception on validation or database error
+ */
+function settle_invoice_directly(
+    int $invoiceId,
+    float $cashReceived,
+    string $settleDate,
+    int $depositAccountId,
+    string $paymentMode = 'cash',
+    string $remarks = '',
+    int $userId = 0
+): array {
+    $cashReceived = round($cashReceived, 2);
+    if ($invoiceId <= 0) {
+        throw new Exception('Invalid invoice selected.');
+    }
+    if (empty($settleDate) || !strtotime($settleDate)) {
+        throw new Exception('Valid settlement date is required.');
+    }
+    if ($cashReceived < 0) {
+        throw new Exception('Received amount cannot be negative.');
+    }
+    $allowedModes = ['cash', 'bank_transfer', 'online', 'cheque'];
+    if (!in_array($paymentMode, $allowedModes, true)) {
+        $paymentMode = 'cash';
+    }
+
+    $ownTx = !db()->inTransaction();
+    if ($ownTx) {
+        db()->beginTransaction();
+    }
+
+    try {
+        $inv = db_fetch_one("
+            SELECT inv.*, c.shop_name, c.owner_name, c.customer_code
+            FROM sales_invoices inv
+            JOIN customers c ON inv.customer_id = c.id
+            WHERE inv.id = ?
+            FOR UPDATE
+        ", [$invoiceId]);
+
+        if (!$inv) {
+            throw new Exception('Invoice not found.');
+        }
+        if (in_array($inv['status'], ['cancelled', 'draft'], true)) {
+            throw new Exception('Cancelled or draft invoices cannot be directly settled.');
+        }
+
+        $netAmount        = round((float)$inv['net_amount'], 2);
+        $currentPaid      = round((float)$inv['paid_amount'], 2);
+        $returnAmount     = round((float)$inv['return_amount'], 2);
+        $remainingBalance = max(0.00, round($netAmount - $currentPaid - $returnAmount, 2));
+
+        if ($remainingBalance <= 0.009) {
+            throw new Exception("Invoice #{$inv['invoice_number']} is already fully settled.");
+        }
+
+        $hasSettlementItem = (bool)db_fetch_val(
+            "SELECT id FROM settlement_items WHERE invoice_id = ? LIMIT 1",
+            [$invoiceId]
+        );
+        $wasSettledEarlier = ($inv['status'] === 'settled' || $inv['reconciliation_status'] === 'settled' || $hasSettlementItem || $currentPaid > 0.009);
+
+        if ($wasSettledEarlier && $cashReceived <= 0) {
+            throw new Exception('Please enter an amount greater than 0 to settle the remaining balance.');
+        }
+
+        $account = null;
+        if ($cashReceived > 0) {
+            $account = db_fetch_one("SELECT * FROM accounts WHERE id = ? AND is_active = 1", [$depositAccountId]);
+            if (!$account) {
+                throw new Exception('Selected cash/bank deposit account was not found or is inactive.');
+            }
+        }
+
+        $customerId    = (int)$inv['customer_id'];
+        $customerLabel = $inv['shop_name'] . (!empty($inv['owner_name']) ? " ({$inv['owner_name']})" : '');
+
+        // Realize Sales & Receivable GL if this Load Sheet invoice has not yet been posted to GL
+        $hasSalesGl = (bool)db_fetch_val("
+            SELECT id FROM journal_entries
+            WHERE is_posted = 1
+              AND (
+                  (reference_type IN ('invoice', 'sales_invoice') AND reference_id = ?)
+                  OR (reference_type = 'settlement' AND reference_id IN (SELECT settlement_id FROM settlement_items WHERE invoice_id = ?))
+              )
+            LIMIT 1
+        ", [$invoiceId, $invoiceId]);
+
+        if (!empty($inv['load_sheet_id']) && !$wasSettledEarlier && !$hasSalesGl && $remainingBalance > 0) {
+            post_journal_entry([
+                'entry_date'     => $inv['invoice_date'] ?: $settleDate,
+                'reference_type' => 'sales_invoice',
+                'reference_id'   => $invoiceId,
+                'narration'      => "Direct Settlement Sales Realization: Invoice #{$inv['invoice_number']} ({$customerLabel})",
+                'created_by'     => $userId
+            ], [
+                [
+                    'account_id'  => ACC_RECEIVABLES,
+                    'debit'       => $remainingBalance,
+                    'credit'      => 0.00,
+                    'party_type'  => 'customer',
+                    'party_id'    => $customerId,
+                    'description' => "Sales invoice #{$inv['invoice_number']} ({$customerLabel})"
+                ],
+                [
+                    'account_id'  => ACC_SALES,
+                    'debit'       => 0.00,
+                    'credit'      => $remainingBalance,
+                    'party_type'  => null,
+                    'party_id'    => null,
+                    'description' => "Sales realized from direct settlement #{$inv['invoice_number']}"
+                ]
+            ]);
+        }
+
+        $cashForBill         = min($cashReceived, $remainingBalance);
+        $excessCustomerCredit = max(0.00, round($cashReceived - $cashForBill, 2));
+        $paymentNumber       = null;
+
+        if ($cashReceived > 0) {
+            $paymentNumber = generate_document_number(PREFIX_PAYMENT, 'customer_payments', 'payment_number');
+
+            $note = "Direct Settlement on Bill #{$inv['invoice_number']}";
+            if ($excessCustomerCredit > 0) {
+                $note .= " (Bill: " . format_currency($cashForBill) . " + Excess Saved to Customer Credit: " . format_currency($excessCustomerCredit) . ")";
+            }
+            if ($remarks !== '') {
+                $note .= " | {$remarks}";
+            }
+
+            $stmtCp = db()->prepare("
+                INSERT INTO customer_payments (
+                    payment_number, payment_date, customer_id, salesman_id,
+                    amount, payment_mode, account_id, reference_no,
+                    remarks, created_by, created_at
+                ) VALUES (
+                    ?, ?, ?, ?,
+                    ?, ?, ?, ?,
+                    ?, ?, NOW()
+                )
+            ");
+            $stmtCp->execute([
+                $paymentNumber, $settleDate, $customerId, $inv['salesman_id'],
+                $cashReceived, $paymentMode, $depositAccountId, $inv['invoice_number'],
+                $note, $userId > 0 ? $userId : null
+            ]);
+            $paymentId = (int)db()->lastInsertId();
+
+            post_journal_entry([
+                'entry_date'     => $settleDate,
+                'reference_type' => 'cash_receipt',
+                'reference_id'   => $paymentId,
+                'narration'      => "Direct Settlement Bill #{$inv['invoice_number']}: {$customerLabel}" . ($remarks !== '' ? " | {$remarks}" : ''),
+                'created_by'     => $userId
+            ], [
+                [
+                    'account_id'  => $depositAccountId,
+                    'debit'       => $cashReceived,
+                    'credit'      => 0.00,
+                    'description' => "Payment received for Bill #{$inv['invoice_number']} from {$customerLabel}" . ($excessCustomerCredit > 0 ? " (includes " . format_currency($excessCustomerCredit) . " excess customer credit)" : ''),
+                    'party_type'  => null,
+                    'party_id'    => null
+                ],
+                [
+                    'account_id'  => ACC_RECEIVABLES,
+                    'debit'       => 0.00,
+                    'credit'      => $cashReceived,
+                    'description' => "Credit recovery for {$customerLabel} on Bill #{$inv['invoice_number']}" . ($excessCustomerCredit > 0 ? " (includes " . format_currency($excessCustomerCredit) . " ledger credit)" : ''),
+                    'party_type'  => 'customer',
+                    'party_id'    => $customerId
+                ]
+            ]);
+        }
+
+        // Update sales_invoices amounts and status
+        $newPaidAmount    = round($currentPaid + $cashForBill, 2);
+        $newCreditAmount  = max(0.00, round($netAmount - $newPaidAmount - $returnAmount, 2));
+        $settledCovered   = round($newPaidAmount + $returnAmount, 2);
+        $newPaymentStatus = ($newCreditAmount <= 0.009) ? 'paid' : ($settledCovered > 0 ? 'partial' : 'unpaid');
+
+        db()->prepare("
+            UPDATE sales_invoices
+            SET paid_amount = ?, credit_amount = ?, status = 'settled',
+                reconciliation_status = 'settled', payment_status = ?, updated_at = NOW()
+            WHERE id = ?
+        ")->execute([$newPaidAmount, $newCreditAmount, $newPaymentStatus, $invoiceId]);
+
+        $newCustomerBalance = recalculate_customer_balance($customerId);
+
+        // Auto-complete parent delivery runs / load sheets if all active bills are now settled
+        $linkedRuns = db_fetch_all("SELECT DISTINCT delivery_run_id FROM delivery_run_bills WHERE invoice_id = ?", [$invoiceId]);
+        foreach ($linkedRuns as $lr) {
+            $rId = (int)$lr['delivery_run_id'];
+            $pendingRunBills = (int)db_fetch_val("
+                SELECT COUNT(*)
+                FROM delivery_run_bills drb
+                JOIN sales_invoices si ON drb.invoice_id = si.id
+                WHERE drb.delivery_run_id = ? AND si.status != 'cancelled' AND si.status != 'settled'
+            ", [$rId]);
+            if ($pendingRunBills === 0) {
+                db()->prepare("UPDATE delivery_runs SET status = 'completed', updated_at = NOW() WHERE id = ? AND status != 'completed'")->execute([$rId]);
+            }
+        }
+
+        if (!empty($inv['load_sheet_id'])) {
+            $lsId = (int)$inv['load_sheet_id'];
+            $pendingLsBills = (int)db_fetch_val("
+                SELECT COUNT(*)
+                FROM sales_invoices
+                WHERE load_sheet_id = ? AND status != 'cancelled' AND status != 'settled'
+            ", [$lsId]);
+            if ($pendingLsBills === 0) {
+                db()->prepare("UPDATE load_sheets SET status = 'returned_closed', updated_at = NOW() WHERE id = ? AND status != 'returned_closed'")->execute([$lsId]);
+            }
+        }
+
+        if (function_exists('audit_log')) {
+            audit_log(
+                'direct_settle_invoice',
+                'sales_invoices',
+                (string)$invoiceId,
+                "Direct settled Bill #{$inv['invoice_number']} | Paid: " . format_currency($cashReceived) . ($excessCustomerCredit > 0 ? " (Excess to ledger credit: " . format_currency($excessCustomerCredit) . ")" : '')
+            );
+        }
+
+        if ($ownTx) {
+            db()->commit();
+        }
+
+        return [
+            'invoice_id'        => $invoiceId,
+            'invoice_number'    => (string)$inv['invoice_number'],
+            'customer_id'       => $customerId,
+            'customer_name'     => (string)$inv['shop_name'],
+            'payment_number'    => $paymentNumber,
+            'cash_received'     => $cashReceived,
+            'cash_for_bill'     => $cashForBill,
+            'excess_credit'     => $excessCustomerCredit,
+            'remaining_balance' => $newCreditAmount,
+            'payment_status'    => $newPaymentStatus,
+            'customer_balance'  => $newCustomerBalance,
+            'account_name'      => $account ? (string)$account['account_name'] : null,
+        ];
+    } catch (Exception $e) {
+        if ($ownTx && db()->inTransaction()) {
+            db()->rollBack();
+        }
+        throw $e;
+    }
+}
