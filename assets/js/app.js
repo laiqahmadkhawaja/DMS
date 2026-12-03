@@ -1024,18 +1024,502 @@
         });
     }
 
+    // -------------------------------------------------------------------------
+    // 7. DMS DataTable Engine (Zero-Dependency Sorting, Live Search & Paging)
+    // -------------------------------------------------------------------------
+    const MONTH_MAP = {
+        jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
+        jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11
+    };
+
+    function parseDtDateTs(text) {
+        const s = String(text || '').trim();
+        if (!s) return null;
+        // dd-MMM-YYYY (e.g. 01-Dec-2026)
+        let m = s.match(/^(\d{1,2})[-\/\s]([A-Za-z]{3})[-\/\s](\d{4})$/);
+        if (m && Object.prototype.hasOwnProperty.call(MONTH_MAP, m[2].toLowerCase())) {
+            return Date.UTC(parseInt(m[3], 10), MONTH_MAP[m[2].toLowerCase()], parseInt(m[1], 10));
+        }
+        // dd-mm-YYYY (e.g. 03-12-2026)
+        m = s.match(/^(\d{1,2})-(\d{1,2})-(\d{4})$/);
+        if (m) {
+            return Date.UTC(parseInt(m[3], 10), parseInt(m[2], 10) - 1, parseInt(m[1], 10));
+        }
+        // YYYY-mm-dd
+        m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?$/);
+        if (m) {
+            return Date.UTC(
+                parseInt(m[1], 10),
+                parseInt(m[2], 10) - 1,
+                parseInt(m[3], 10),
+                m[4] ? parseInt(m[4], 10) : 0,
+                m[5] ? parseInt(m[5], 10) : 0,
+                m[6] ? parseInt(m[6], 10) : 0
+            );
+        }
+        return null;
+    }
+
+    function parseDtNumeric(text) {
+        const s = String(text || '').trim();
+        if (!s || s === '-' || s === '—' || s === '–') return 0;
+        if (!/^[-+]?\s*(?:rs\.?|pkr)?\s*-?[\d,]+(?:\.\d+)?(?:\s*(?:bills?|ctns?|items?|pcs?|sheets?))?$/i.test(s)) {
+            return null;
+        }
+        const cleaned = s.replace(/rs\.?|pkr|bills?|ctns?|items?|pcs?|sheets?|,/gi, '').replace(/\s+/g, '');
+        const num = parseFloat(cleaned);
+        return Number.isFinite(num) ? num : null;
+    }
+
+    function detectColumnType(rows, colIdx, th) {
+        const explicit = (th.getAttribute('data-dt-type') || '').toLowerCase();
+        if (explicit === 'date' || explicit === 'number' || explicit === 'text') {
+            return explicit;
+        }
+        let nonEmpty = 0;
+        let dateHits = 0;
+        let numHits = 0;
+
+        for (let i = 0; i < rows.length; i++) {
+            const cell = rows[i].children[colIdx];
+            if (!cell) continue;
+            const sortAttr = cell.getAttribute('data-sort');
+            if (sortAttr !== null && sortAttr !== '') {
+                nonEmpty++;
+                if (/^-?\d+(?:\.\d+)?$/.test(sortAttr.trim())) {
+                    numHits++;
+                    continue;
+                }
+                if (parseDtDateTs(sortAttr) !== null) {
+                    dateHits++;
+                    continue;
+                }
+            }
+            const txt = (cell.textContent || '').trim();
+            if (!txt) continue;
+            nonEmpty++;
+            if (parseDtDateTs(txt) !== null) {
+                dateHits++;
+            } else if (parseDtNumeric(txt) !== null) {
+                numHits++;
+            }
+        }
+
+        if (nonEmpty > 0) {
+            if (dateHits / nonEmpty >= 0.7) return 'date';
+            if (numHits / nonEmpty >= 0.7) return 'number';
+        }
+        return 'text';
+    }
+
+    function getCellSortKey(cell, colType) {
+        if (!cell) return colType === 'number' || colType === 'date' ? 0 : '';
+        const attr = cell.getAttribute('data-sort');
+        if (attr !== null) {
+            if (colType === 'number') {
+                const n = parseFloat(attr);
+                return Number.isFinite(n) ? n : 0;
+            }
+            if (colType === 'date') {
+                const ts = parseDtDateTs(attr);
+                if (ts !== null) return ts;
+                const n = parseFloat(attr);
+                return Number.isFinite(n) ? n : 0;
+            }
+            return attr.trim().toLowerCase();
+        }
+        const txt = (cell.textContent || '').trim();
+        if (colType === 'date') {
+            const ts = parseDtDateTs(txt);
+            return ts !== null ? ts : 0;
+        }
+        if (colType === 'number') {
+            const n = parseDtNumeric(txt);
+            return n !== null ? n : 0;
+        }
+        return txt.toLowerCase();
+    }
+
+    function initSingleDmsDataTable(table, tableIdx) {
+        if (!table || table.dataset.dtInit === '1') return;
+        const thead = table.tHead;
+        const tbody = table.tBodies && table.tBodies[0];
+        if (!thead || !tbody || !thead.rows.length) return;
+
+        table.dataset.dtInit = '1';
+        table.classList.add('dms-datatable');
+
+        const headerRow = thead.rows[thead.rows.length - 1];
+        const ths = Array.from(headerRow.children);
+
+        // Identify actual data rows vs PHP empty-state colspan row
+        const allInitialRows = Array.from(tbody.rows);
+        const dataRows = allInitialRows.filter(tr => {
+            const firstCell = tr.cells[0];
+            return !(tr.cells.length === 1 && firstCell && firstCell.hasAttribute('colspan'));
+        });
+        const emptyRow = allInitialRows.find(tr => {
+            const firstCell = tr.cells[0];
+            return tr.cells.length === 1 && firstCell && firstCell.hasAttribute('colspan');
+        }) || null;
+
+        dataRows.forEach((tr, idx) => {
+            tr.dataset.dtOrigIdx = String(idx);
+            tr.dataset.dtSearch = (tr.textContent || '').replace(/\s+/g, ' ').trim();
+        });
+
+        // Dynamic no-match row for search
+        let noMatchRow = null;
+        if (!emptyRow) {
+            noMatchRow = document.createElement('tr');
+            noMatchRow.className = 'dms-dt-empty-search dms-dt-hidden';
+            const td = document.createElement('td');
+            td.colSpan = ths.length;
+            td.className = 'text-center py-4 text-muted';
+            td.innerHTML = '<i class="bi bi-search me-1"></i> No matching records found.';
+            noMatchRow.appendChild(td);
+            tbody.appendChild(noMatchRow);
+        }
+
+        const defaultPageLength = parseInt(table.getAttribute('data-dt-page-length') || '25', 10) || 25;
+        const allowedLengths = [10, 25, 50, 100, -1];
+        const customKey = table.getAttribute('data-dt-storage-key');
+        const storageKey = customKey
+            ? ('dms_dt_' + customKey)
+            : ('dms_dt_' + (window.location.pathname || 'page') + '_' + (table.id || (tableIdx ?? 0)));
+
+        const loadDtConfig = () => {
+            try {
+                const raw = window.localStorage.getItem(storageKey);
+                if (!raw) return null;
+                const parsed = JSON.parse(raw);
+                return (parsed && typeof parsed === 'object') ? parsed : null;
+            } catch (_) {
+                return null;
+            }
+        };
+
+        const saveDtConfig = () => {
+            try {
+                if (state.sortCol < 0 && state.pageLength === defaultPageLength) {
+                    window.localStorage.removeItem(storageKey);
+                } else {
+                    window.localStorage.setItem(storageKey, JSON.stringify({
+                        sortCol: state.sortCol,
+                        sortDir: state.sortDir,
+                        pageLength: state.pageLength
+                    }));
+                }
+            } catch (_) {}
+        };
+
+        const state = {
+            pageLength: defaultPageLength,
+            currentPage: 1,
+            searchQuery: '',
+            sortCol: -1,
+            sortDir: 'asc'
+        };
+
+        // Determine host container around .table-responsive
+        const responsiveWrap = table.closest('.table-responsive') || table;
+        const parentHost = responsiveWrap.parentNode;
+
+        // Build Top Controls (Show Entries + Reset Sort + Live Search)
+        const controlsBar = document.createElement('div');
+        controlsBar.className = 'dms-dt-controls no-print';
+
+        const lengthWrap = document.createElement('div');
+        lengthWrap.className = 'dms-dt-length-wrap';
+        lengthWrap.innerHTML = '<span>Show</span>';
+        const lengthSelect = document.createElement('select');
+        lengthSelect.className = 'form-select form-select-sm';
+        allowedLengths.forEach(val => {
+            const opt = document.createElement('option');
+            opt.value = String(val);
+            opt.textContent = val === -1 ? 'All' : String(val);
+            if (val === state.pageLength) opt.selected = true;
+            lengthSelect.appendChild(opt);
+        });
+        lengthWrap.appendChild(lengthSelect);
+        const entriesLbl = document.createElement('span');
+        entriesLbl.textContent = 'entries';
+        lengthWrap.appendChild(entriesLbl);
+
+        const searchWrap = document.createElement('div');
+        searchWrap.className = 'dms-dt-search-wrap';
+        const resetSortBtn = document.createElement('button');
+        resetSortBtn.type = 'button';
+        resetSortBtn.className = 'btn btn-sm btn-outline-secondary py-1 px-2 d-none dms-dt-reset-btn';
+        resetSortBtn.title = 'Clear saved sort order';
+        resetSortBtn.innerHTML = '<i class="bi bi-arrow-counterclockwise me-1"></i>Reset Sort';
+        const searchLabel = document.createElement('span');
+        searchLabel.textContent = 'Search:';
+        const searchGroup = document.createElement('div');
+        searchGroup.className = 'input-group input-group-sm';
+        const searchIcon = document.createElement('span');
+        searchIcon.className = 'input-group-text bg-white border-end-0 text-muted';
+        searchIcon.innerHTML = '<i class="bi bi-search"></i>';
+        const searchInput = document.createElement('input');
+        searchInput.type = 'search';
+        searchInput.className = 'form-control form-control-sm border-start-0';
+        searchInput.placeholder = 'Filter table...';
+        searchGroup.appendChild(searchIcon);
+        searchGroup.appendChild(searchInput);
+        searchWrap.appendChild(resetSortBtn);
+        searchWrap.appendChild(searchLabel);
+        searchWrap.appendChild(searchGroup);
+
+        controlsBar.appendChild(lengthWrap);
+        controlsBar.appendChild(searchWrap);
+        parentHost.insertBefore(controlsBar, responsiveWrap);
+
+        // Build Footer (Info + Pagination)
+        const footerBar = document.createElement('div');
+        footerBar.className = 'dms-dt-footer no-print';
+        const infoDiv = document.createElement('div');
+        infoDiv.className = 'dms-dt-info';
+        const navWrap = document.createElement('nav');
+        const ul = document.createElement('ul');
+        ul.className = 'pagination pagination-sm mb-0';
+        navWrap.appendChild(ul);
+        footerBar.appendChild(infoDiv);
+        footerBar.appendChild(navWrap);
+        parentHost.insertBefore(footerBar, responsiveWrap.nextSibling);
+
+        // Configure sortable columns
+        const colMeta = ths.map((th, idx) => {
+            const explicitOrderable = th.getAttribute('data-orderable');
+            const hasCheckbox = !!th.querySelector('input[type="checkbox"]');
+            const txt = (th.textContent || '').trim().toLowerCase();
+            const isActionCol = txt === 'actions' || txt === 'action';
+            const sortable = explicitOrderable !== 'false' && !hasCheckbox && !isActionCol;
+            const type = sortable ? detectColumnType(dataRows, idx, th) : 'text';
+
+            if (sortable) {
+                th.classList.add('dms-dt-sortable');
+                th.setAttribute('title', 'Click to sort (auto-saved)');
+                const icon = document.createElement('i');
+                icon.className = 'bi bi-arrow-down-up dms-dt-sort-icon';
+                th.appendChild(icon);
+
+                th.addEventListener('click', () => {
+                    if (dataRows.length === 0) return;
+                    if (state.sortCol === idx) {
+                        state.sortDir = state.sortDir === 'asc' ? 'desc' : 'asc';
+                    } else {
+                        state.sortCol = idx;
+                        state.sortDir = 'asc';
+                    }
+                    state.currentPage = 1;
+                    saveDtConfig();
+                    render();
+                });
+            }
+            return { th, sortable, type };
+        });
+
+        function buildPageButtons(totalPages) {
+            ul.innerHTML = '';
+            if (totalPages <= 1) return;
+
+            const addBtn = (label, targetPage, disabled, active) => {
+                const li = document.createElement('li');
+                li.className = 'page-item' + (disabled ? ' disabled' : '') + (active ? ' active' : '');
+                const a = document.createElement('a');
+                a.className = 'page-link';
+                a.href = '#';
+                a.textContent = label;
+                a.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    if (disabled || active) return;
+                    state.currentPage = targetPage;
+                    render();
+                });
+                li.appendChild(a);
+                ul.appendChild(li);
+            };
+
+            addBtn('Prev', state.currentPage - 1, state.currentPage <= 1, false);
+
+            // Compact page window
+            const pages = [];
+            for (let p = 1; p <= totalPages; p++) {
+                if (p === 1 || p === totalPages || Math.abs(p - state.currentPage) <= 2) {
+                    pages.push(p);
+                } else if (pages[pages.length - 1] !== '...') {
+                    pages.push('...');
+                }
+            }
+            pages.forEach(p => {
+                if (p === '...') {
+                    addBtn('...', 1, true, false);
+                } else {
+                    addBtn(String(p), p, false, p === state.currentPage);
+                }
+            });
+
+            addBtn('Next', state.currentPage + 1, state.currentPage >= totalPages, false);
+        }
+
+        function render() {
+            // Update header arrows & reset button visibility
+            resetSortBtn.classList.toggle('d-none', state.sortCol < 0);
+            colMeta.forEach((meta, idx) => {
+                if (!meta.sortable) return;
+                meta.th.classList.remove('dms-dt-sort-asc', 'dms-dt-sort-desc');
+                const icon = meta.th.querySelector('.dms-dt-sort-icon');
+                if (idx === state.sortCol) {
+                    meta.th.classList.add(state.sortDir === 'asc' ? 'dms-dt-sort-asc' : 'dms-dt-sort-desc');
+                    if (icon) {
+                        icon.className = state.sortDir === 'asc'
+                            ? 'bi bi-sort-up-alt dms-dt-sort-icon'
+                            : 'bi bi-sort-down dms-dt-sort-icon';
+                    }
+                } else if (icon) {
+                    icon.className = 'bi bi-arrow-down-up dms-dt-sort-icon';
+                }
+            });
+
+            // Sort rows in DOM (or restore original server order when sortCol === -1)
+            const sorted = dataRows.slice();
+            if (state.sortCol >= 0) {
+                const colType = colMeta[state.sortCol].type;
+                const dir = state.sortDir === 'asc' ? 1 : -1;
+                sorted.sort((a, b) => {
+                    const ka = getCellSortKey(a.children[state.sortCol], colType);
+                    const kb = getCellSortKey(b.children[state.sortCol], colType);
+                    let cmp = 0;
+                    if (colType === 'number' || colType === 'date') {
+                        cmp = (ka === kb) ? 0 : (ka < kb ? -1 : 1);
+                    } else {
+                        cmp = String(ka).localeCompare(String(kb), undefined, { numeric: true, sensitivity: 'base' });
+                    }
+                    if (cmp !== 0) return cmp * dir;
+                    return parseInt(a.dataset.dtOrigIdx, 10) - parseInt(b.dataset.dtOrigIdx, 10);
+                });
+            }
+            if (dataRows.length > 0) {
+                const frag = document.createDocumentFragment();
+                sorted.forEach(tr => frag.appendChild(tr));
+                tbody.appendChild(frag);
+                if (noMatchRow) tbody.appendChild(noMatchRow);
+            }
+
+            // Filter rows
+            const q = state.searchQuery.trim();
+            const matched = q
+                ? sorted.filter(tr => window.dmsMatchSearchTokens(tr.dataset.dtSearch || '', q))
+                : sorted;
+
+            const total = dataRows.length;
+            const filteredTotal = matched.length;
+            const len = state.pageLength <= 0 ? (filteredTotal || 1) : state.pageLength;
+            const totalPages = filteredTotal > 0 ? Math.ceil(filteredTotal / len) : 1;
+            if (state.currentPage > totalPages) state.currentPage = totalPages;
+            if (state.currentPage < 1) state.currentPage = 1;
+
+            const startIdx = filteredTotal === 0 ? 0 : (state.currentPage - 1) * len;
+            const endIdx = filteredTotal === 0 ? 0 : Math.min(startIdx + len, filteredTotal);
+            const visibleSet = new Set(matched.slice(startIdx, endIdx));
+
+            dataRows.forEach(tr => {
+                tr.classList.toggle('dms-dt-hidden', !visibleSet.has(tr));
+            });
+
+            if (emptyRow) {
+                emptyRow.classList.toggle('dms-dt-hidden', total > 0);
+            }
+            if (noMatchRow) {
+                noMatchRow.classList.toggle('dms-dt-hidden', !(total > 0 && filteredTotal === 0));
+            }
+
+            if (filteredTotal === 0) {
+                infoDiv.textContent = total > 0
+                    ? `Showing 0 to 0 of 0 entries (filtered from ${total} total entries)`
+                    : 'Showing 0 to 0 of 0 entries';
+            } else {
+                const suffix = (q && filteredTotal !== total) ? ` (filtered from ${total} total entries)` : '';
+                infoDiv.textContent = `Showing ${startIdx + 1} to ${endIdx} of ${filteredTotal} entries${suffix}`;
+            }
+
+            buildPageButtons(totalPages);
+        }
+
+        lengthSelect.addEventListener('change', () => {
+            state.pageLength = parseInt(lengthSelect.value, 10);
+            state.currentPage = 1;
+            saveDtConfig();
+            render();
+        });
+
+        resetSortBtn.addEventListener('click', () => {
+            state.sortCol = -1;
+            state.sortDir = 'asc';
+            state.currentPage = 1;
+            saveDtConfig();
+            render();
+        });
+
+        searchInput.addEventListener('input', () => {
+            state.searchQuery = searchInput.value;
+            state.currentPage = 1;
+            render();
+        });
+
+        // Optional default sort attribute e.g. data-dt-default-sort="1:desc"
+        const defSort = table.getAttribute('data-dt-default-sort');
+        if (defSort && defSort.includes(':')) {
+            const [cStr, dStr] = defSort.split(':');
+            const cIdx = parseInt(cStr, 10);
+            if (!Number.isNaN(cIdx) && colMeta[cIdx] && colMeta[cIdx].sortable) {
+                state.sortCol = cIdx;
+                state.sortDir = dStr === 'desc' ? 'desc' : 'asc';
+            }
+        }
+
+        // Restore saved user configuration from localStorage (overrides default)
+        const savedCfg = loadDtConfig();
+        if (savedCfg) {
+            if (Number.isInteger(savedCfg.pageLength) && allowedLengths.includes(savedCfg.pageLength)) {
+                state.pageLength = savedCfg.pageLength;
+                lengthSelect.value = String(state.pageLength);
+            }
+            if (Number.isInteger(savedCfg.sortCol) && savedCfg.sortCol >= 0 && colMeta[savedCfg.sortCol] && colMeta[savedCfg.sortCol].sortable) {
+                state.sortCol = savedCfg.sortCol;
+                state.sortDir = savedCfg.sortDir === 'desc' ? 'desc' : 'asc';
+            } else if (savedCfg.sortCol === -1) {
+                state.sortCol = -1;
+                state.sortDir = 'asc';
+            }
+        }
+
+        render();
+    }
+
+    function initDmsDataTables() {
+        document.querySelectorAll('table.dms-datatable, table[data-dms-datatable="true"]').forEach((t, idx) => initSingleDmsDataTable(t, idx));
+    }
+
+    window.DMSDataTable = {
+        initAll: initDmsDataTables,
+        initTable: initSingleDmsDataTable
+    };
+
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', () => {
             initSidebarCollapse();
             initSidebarScroll();
             initAllCustomerSelects();
             initDateRangeQuickButtons();
+            initDmsDataTables();
         });
     } else {
         initSidebarCollapse();
         initSidebarScroll();
         initAllCustomerSelects();
         initDateRangeQuickButtons();
+        initDmsDataTables();
     }
     requestAnimationFrame(initSidebarScroll);
 

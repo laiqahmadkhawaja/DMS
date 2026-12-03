@@ -65,18 +65,13 @@ $stats = db_fetch_one($statsSql, $params) ?: [
     'grand_return_val' => 0.0
 ];
 
-// Pagination
-$page = max(1, (int)($_GET['page'] ?? 1));
-$perPage = 25;
-$offset = ($page - 1) * $perPage;
-
+// Fetch Sales Returns for DataTable (all records in filtered period, capped safely at 2000)
 $totalRows = (int)db_fetch_val("
     SELECT COUNT(sr.id)
     FROM sales_returns sr
     JOIN customers c ON sr.customer_id = c.id
     WHERE {$whereClause}
 ", $params);
-$totalPages = ceil($totalRows / $perPage);
 
 $returns = db_fetch_all("
     SELECT 
@@ -101,7 +96,7 @@ $returns = db_fetch_all("
     LEFT JOIN settlements st ON sr.settlement_id = st.id
     WHERE {$whereClause}
     ORDER BY sr.return_date DESC, sr.id DESC
-    LIMIT {$perPage} OFFSET {$offset}
+    LIMIT 2000
 ", $params);
 
 $customers = db_fetch_all("SELECT id, shop_name FROM customers WHERE is_deleted = 0 ORDER BY shop_name ASC");
@@ -213,17 +208,17 @@ require_once INCLUDES_PATH . '/topbar.php';
             </div>
             <div class="card-body p-0">
                 <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0">
+                    <table class="table table-hover align-middle mb-0 dms-datatable">
                         <thead class="table-light text-muted small text-uppercase">
                             <tr>
                                 <th class="ps-3">Return #</th>
-                                <th>Date</th>
+                                <th data-dt-type="date">Date</th>
                                 <th>Customer / Shop</th>
                                 <th>Source</th>
                                 <th class="text-center">Condition</th>
-                                <th class="text-end">Return Value</th>
+                                <th class="text-end" data-dt-type="number">Return Value</th>
                                 <th class="text-center">Status</th>
-                                <th class="text-end pe-3">Actions</th>
+                                <th class="text-end pe-3" data-orderable="false">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -242,7 +237,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 <?= htmlspecialchars($r['return_number']) ?>
                                             </a>
                                         </td>
-                                        <td><?= date('d-M-Y', strtotime($r['return_date'])) ?></td>
+                                        <td data-sort="<?= strtotime($r['return_date']) ?>"><?= date('d-M-Y', strtotime($r['return_date'])) ?></td>
                                         <td class="fw-semibold text-dark"><?= customer_ledger_link($r['customer_id'], (string)$r['customer_name']) ?></td>
                                         <td class="small text-muted">
                                             <?php if ($r['settlement_number']): ?>
@@ -262,7 +257,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 <span class="badge bg-warning-subtle text-warning border border-warning">Expired</span>
                                             <?php endif; ?>
                                         </td>
-                                        <td class="text-end fw-bold text-dark"><?= format_currency((float)$r['total_amount']) ?></td>
+                                        <td class="text-end fw-bold text-dark" data-sort="<?= (float)$r['total_amount'] ?>"><?= format_currency((float)$r['total_amount']) ?></td>
                                         <td class="text-center">
                                             <?php if ((int)($r['stock_settled'] ?? 1) === 0): ?>
                                                 <span class="badge bg-warning text-dark"><i class="bi bi-clock-history me-1"></i>Pending Stock</span>
@@ -292,24 +287,6 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </table>
                 </div>
             </div>
-
-            <!-- Pagination -->
-            <?php if ($totalPages > 1): ?>
-                <div class="card-footer bg-white d-flex justify-content-between align-items-center py-2">
-                    <span class="small text-muted">Showing page <?= $page ?> of <?= $totalPages ?></span>
-                    <nav>
-                        <ul class="pagination pagination-sm mb-0">
-                            <?php for ($i = 1; $i <= $totalPages; $i++): ?>
-                                <li class="page-item <?= $i === $page ? 'active' : '' ?>">
-                                    <a class="page-link" href="?page=<?= $i ?>&start_date=<?= urlencode($startDate) ?>&end_date=<?= urlencode($endDate) ?>&condition_type=<?= urlencode($condition) ?>&q=<?= urlencode($search) ?>">
-                                        <?= $i ?>
-                                    </a>
-                                </li>
-                            <?php endfor; ?>
-                        </ul>
-                    </nav>
-                </div>
-            <?php endif; ?>
         </div>
     </div>
 </div>

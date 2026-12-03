@@ -67,18 +67,13 @@ $stats = db_fetch_one($statsSql, $params) ?: [
     'grand_difference_val' => 0.0
 ];
 
-// Pagination
-$page = max(1, (int)($_GET['page'] ?? 1));
-$perPage = 25;
-$offset = ($page - 1) * $perPage;
-
+// Fetch Settlements for DataTable (all records in filtered period, capped safely at 2000)
 $totalRows = (int)db_fetch_val("
     SELECT COUNT(st.id)
     FROM settlements st
     JOIN salesmen s ON st.salesman_id = s.id
     WHERE {$whereClause}
 ", $params);
-$totalPages = ceil($totalRows / $perPage);
 
 $settlements = db_fetch_all("
     SELECT 
@@ -102,7 +97,7 @@ $settlements = db_fetch_all("
     LEFT JOIN load_sheets ls ON st.load_sheet_id = ls.id
     WHERE {$whereClause}
     ORDER BY st.settlement_date DESC, st.id DESC
-    LIMIT {$perPage} OFFSET {$offset}
+    LIMIT 2000
 ", $params);
 
 $salesmen = db_fetch_all("SELECT id, salesman_name FROM salesmen WHERE is_active = 1 ORDER BY salesman_name ASC");
@@ -216,19 +211,19 @@ require_once INCLUDES_PATH . '/topbar.php';
             </div>
             <div class="card-body p-0">
                 <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0">
+                    <table class="table table-hover align-middle mb-0 dms-datatable">
                         <thead class="table-light text-muted small text-uppercase">
                             <tr>
                                 <th class="ps-3">Settlement #</th>
-                                <th>Date</th>
+                                <th data-dt-type="date">Date</th>
                                 <th>Salesman</th>
-                                <th class="text-end">Total Bills</th>
-                                <th class="text-end text-success">Cash Received</th>
-                                <th class="text-end text-danger">Credit Given</th>
-                                <th class="text-end text-warning">Returns</th>
-                                <th class="text-end">Difference</th>
+                                <th class="text-end" data-dt-type="number">Total Bills</th>
+                                <th class="text-end text-success" data-dt-type="number">Cash Received</th>
+                                <th class="text-end text-danger" data-dt-type="number">Credit Given</th>
+                                <th class="text-end text-warning" data-dt-type="number">Returns</th>
+                                <th class="text-end" data-dt-type="number">Difference</th>
                                 <th class="text-center">Status</th>
-                                <th class="text-end pe-3">Actions</th>
+                                <th class="text-end pe-3" data-orderable="false">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -249,13 +244,13 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 <?= htmlspecialchars($st['settlement_number']) ?>
                                             </a>
                                         </td>
-                                        <td><?= date('d-M-Y', strtotime($st['settlement_date'])) ?></td>
+                                        <td data-sort="<?= strtotime($st['settlement_date']) ?>"><?= date('d-M-Y', strtotime($st['settlement_date'])) ?></td>
                                         <td class="fw-semibold text-dark"><?= htmlspecialchars($st['salesman_name']) ?></td>
-                                        <td class="text-end fw-bold text-dark"><?= format_currency((float)$st['total_invoices_amount']) ?></td>
-                                        <td class="text-end fw-bold text-success"><?= format_currency((float)$st['total_cash_received']) ?></td>
-                                        <td class="text-end fw-bold text-danger"><?= format_currency((float)$st['total_credit_given']) ?></td>
-                                        <td class="text-end fw-bold text-warning"><?= format_currency((float)$st['total_returns_amount']) ?></td>
-                                        <td class="text-end fw-bold <?= abs($diff) > 0.01 ? 'text-danger' : 'text-success' ?>">
+                                        <td class="text-end fw-bold text-dark" data-sort="<?= (float)$st['total_invoices_amount'] ?>"><?= format_currency((float)$st['total_invoices_amount']) ?></td>
+                                        <td class="text-end fw-bold text-success" data-sort="<?= (float)$st['total_cash_received'] ?>"><?= format_currency((float)$st['total_cash_received']) ?></td>
+                                        <td class="text-end fw-bold text-danger" data-sort="<?= (float)$st['total_credit_given'] ?>"><?= format_currency((float)$st['total_credit_given']) ?></td>
+                                        <td class="text-end fw-bold text-warning" data-sort="<?= (float)$st['total_returns_amount'] ?>"><?= format_currency((float)$st['total_returns_amount']) ?></td>
+                                        <td class="text-end fw-bold <?= abs($diff) > 0.01 ? 'text-danger' : 'text-success' ?>" data-sort="<?= $diff ?>">
                                             <?= abs($diff) > 0.01 ? format_currency($diff) : '<i class="bi bi-check-circle-fill text-success"></i> 0.00' ?>
                                         </td>
                                         <td class="text-center">
@@ -284,24 +279,6 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </table>
                 </div>
             </div>
-
-            <!-- Pagination -->
-            <?php if ($totalPages > 1): ?>
-                <div class="card-footer bg-white d-flex justify-content-between align-items-center py-2">
-                    <span class="small text-muted">Showing page <?= $page ?> of <?= $totalPages ?></span>
-                    <nav>
-                        <ul class="pagination pagination-sm mb-0">
-                            <?php for ($i = 1; $i <= $totalPages; $i++): ?>
-                                <li class="page-item <?= $i === $page ? 'active' : '' ?>">
-                                    <a class="page-link" href="?page=<?= $i ?>&start_date=<?= urlencode($startDate) ?>&end_date=<?= urlencode($endDate) ?>&salesman_id=<?= $salesmanId ?>&status=<?= urlencode($status) ?>&q=<?= urlencode($search) ?>">
-                                        <?= $i ?>
-                                    </a>
-                                </li>
-                            <?php endfor; ?>
-                        </ul>
-                    </nav>
-                </div>
-            <?php endif; ?>
         </div>
     </div>
 </div>

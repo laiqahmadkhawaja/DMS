@@ -204,19 +204,19 @@ require_once INCLUDES_PATH . '/topbar.php';
         <span class="small text-muted">Showing orders booked for delivery</span>
     </div>
     <div class="table-responsive">
-        <table class="table table-compact mb-0">
+        <table class="table table-compact mb-0 dms-datatable">
             <thead class="table-fmcg-header">
                 <tr>
                     <th style="width: 120px;">Order #</th>
-                    <th style="width: 90px;">Date</th>
+                    <th style="width: 90px;" data-dt-type="date">Date</th>
                     <th>Customer / Retail Shop</th>
                     <th>Area / Route</th>
                     <th>Booker</th>
-                    <th class="text-center" style="width: 80px;">Items</th>
-                    <th class="text-center" style="width: 90px;">Cartons</th>
-                    <th class="text-end" style="width: 120px;">Net Amount</th>
+                    <th class="text-center" style="width: 80px;" data-dt-type="number">Items</th>
+                    <th class="text-center" style="width: 90px;" data-dt-type="number">Cartons</th>
+                    <th class="text-end" style="width: 120px;" data-dt-type="number">Net Amount</th>
                     <th class="text-center" style="width: 100px;">Status</th>
-                    <th class="text-end" style="width: 130px;">Actions</th>
+                    <th class="text-end" style="width: 130px;" data-orderable="false">Actions</th>
                 </tr>
             </thead>
             <tbody>
@@ -243,16 +243,16 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     <?= e($ord['order_number']) ?>
                                 </a>
                             </td>
-                            <td><?= format_date($ord['order_date']) ?></td>
+                            <td data-sort="<?= strtotime($ord['order_date']) ?>"><?= format_date($ord['order_date']) ?></td>
                             <td>
                                 <div class="fw-semibold text-dark"><?= customer_ledger_link($ord['customer_id'], (string)$ord['shop_name']) ?></div>
                                 <small class="text-muted"><i class="bi bi-telephone me-1"></i><?= e($ord['customer_phone']) ?></small>
                             </td>
                             <td><?= e($ord['area_name']) ?></td>
                             <td><?= e($ord['booker_name']) ?></td>
-                            <td class="text-center"><?= (int)$ord['item_count'] ?></td>
-                            <td class="text-center fw-semibold"><?= format_qty($ord['total_cartons']) ?></td>
-                            <td class="text-end fw-bold text-dark"><?= format_currency($ord['net_amount']) ?></td>
+                            <td class="text-center" data-sort="<?= (int)$ord['item_count'] ?>"><?= (int)$ord['item_count'] ?></td>
+                            <td class="text-center fw-semibold" data-sort="<?= (float)$ord['total_cartons'] ?>"><?= format_qty($ord['total_cartons']) ?></td>
+                            <td class="text-end fw-bold text-dark" data-sort="<?= (float)$ord['net_amount'] ?>"><?= format_currency($ord['net_amount']) ?></td>
                             <td class="text-center">
                                 <span class="badge bg-<?= $badgeClass ?>-subtle text-<?= $badgeClass ?> border">
                                     <?= ucfirst(str_replace('_', ' ', $ord['status'])) ?>

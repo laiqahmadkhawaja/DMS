@@ -182,19 +182,19 @@ require_once INCLUDES_PATH . '/topbar.php';
         <div class="card border-0 shadow-sm">
             <div class="card-body p-0">
                 <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0">
+                    <table class="table table-hover align-middle mb-0 dms-datatable">
                         <thead class="table-light text-nowrap">
                             <tr>
-                                <th style="width: 50px;" class="text-center">#</th>
-                                <th>Date</th>
+                                <th style="width: 50px;" class="text-center" data-dt-type="number">#</th>
+                                <th data-dt-type="date">Date</th>
                                 <th>Receipt #</th>
                                 <th>Customer / Shop</th>
                                 <th>Deposited To</th>
                                 <th>Collector / Salesman</th>
                                 <th class="text-center">Mode</th>
                                 <th>Reference / Cheque</th>
-                                <th class="text-end">Amount Paid</th>
-                                <th class="text-center" style="width: 120px;">Actions</th>
+                                <th class="text-end" data-dt-type="number">Amount Paid</th>
+                                <th class="text-center" style="width: 120px;" data-orderable="false">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -208,8 +208,8 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <?php else: ?>
                                 <?php $sn = 1; foreach ($payments as $row): ?>
                                     <tr>
-                                        <td class="text-center text-muted small"><?= $sn++ ?></td>
-                                        <td class="text-nowrap"><?= format_date($row['payment_date']) ?></td>
+                                        <td class="text-center text-muted small" data-sort="<?= $sn ?>"><?= $sn++ ?></td>
+                                        <td class="text-nowrap" data-sort="<?= strtotime($row['payment_date']) ?>"><?= format_date($row['payment_date']) ?></td>
                                         <td class="fw-bold text-navy text-nowrap"><?= htmlspecialchars($row['payment_number']) ?></td>
                                         <td>
                                             <div class="fw-semibold"><?= customer_ledger_link($row['customer_id'], (string)$row['shop_name']) ?></div>
@@ -229,7 +229,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         <td class="small text-muted">
                                             <?= htmlspecialchars($row['reference_no'] ?: '—') ?>
                                         </td>
-                                        <td class="text-end fw-bold text-success fs-6">
+                                        <td class="text-end fw-bold text-success fs-6" data-sort="<?= (float)$row['amount'] ?>">
                                             <?= format_currency($row['amount']) ?>
                                         </td>
                                         <td class="text-center text-nowrap">

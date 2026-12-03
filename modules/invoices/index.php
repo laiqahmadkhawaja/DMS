@@ -90,18 +90,13 @@ $stats = db_fetch_one($statsSql, $params) ?: [
     'total_returns_val' => 0.0
 ];
 
-// Fetch Paginated Invoices
-$page = max(1, (int)($_GET['page'] ?? 1));
-$perPage = 25;
-$offset = ($page - 1) * $perPage;
-
+// Fetch Invoices for DataTable (all records in filtered period, capped safely at 2000)
 $totalRows = (int)db_fetch_val("
     SELECT COUNT(inv.id)
     FROM sales_invoices inv
     JOIN customers c ON inv.customer_id = c.id
     WHERE {$whereClause}
 ", $params);
-$totalPages = ceil($totalRows / $perPage);
 
 $invoices = db_fetch_all("
     SELECT 
@@ -131,7 +126,7 @@ $invoices = db_fetch_all("
     LEFT JOIN salesmen s ON inv.salesman_id = s.id
     WHERE {$whereClause}
     ORDER BY inv.invoice_number ASC, inv.id ASC
-    LIMIT {$perPage} OFFSET {$offset}
+    LIMIT 2000
 ", $params);
 
 // Dropdown lists
@@ -296,23 +291,23 @@ require_once INCLUDES_PATH . '/topbar.php';
             </div>
             <div class="card-body p-0">
                 <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0">
+                    <table class="table table-hover align-middle mb-0 dms-datatable">
                         <thead class="table-light text-muted small text-uppercase">
                             <tr>
-                                <th style="width: 36px;" class="ps-3 text-center">
+                                <th style="width: 36px;" class="ps-3 text-center" data-orderable="false">
                                     <input type="checkbox" id="selectAllBills" class="form-check-input" onclick="toggleSelectAllBills(this)" title="Select All">
                                 </th>
                                 <th class="ps-2">Bill #</th>
-                                <th>Date</th>
+                                <th data-dt-type="date">Date</th>
                                 <th>Customer / Shop</th>
                                 <th>Route / Area</th>
                                 <th>Booker</th>
                                 <th>Salesman</th>
-                                <th class="text-end">Bill Net</th>
-                                <th class="text-end">Cash</th>
-                                <th class="text-end">Credit</th>
+                                <th class="text-end" data-dt-type="number">Bill Net</th>
+                                <th class="text-end" data-dt-type="number">Cash</th>
+                                <th class="text-end" data-dt-type="number">Credit</th>
                                 <th class="text-center status-col d-none">Status</th>
-                                <th class="text-end pe-3">Actions</th>
+                                <th class="text-end pe-3" data-orderable="false">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -336,23 +331,23 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 <?= htmlspecialchars($inv['invoice_number']) ?>
                                             </a>
                                         </td>
-                                        <td><?= date('d-M-Y', strtotime($inv['invoice_date'])) ?></td>
+                                        <td data-sort="<?= strtotime($inv['invoice_date']) ?>"><?= date('d-M-Y', strtotime($inv['invoice_date'])) ?></td>
                                         <td>
                                             <div class="fw-semibold text-dark"><?= customer_ledger_link($inv['customer_id'], (string)$inv['customer_name']) ?></div>
                                         </td>
                                         <td><span class="badge bg-light text-dark border"><?= htmlspecialchars($inv['area_name']) ?></span></td>
                                         <td class="small text-muted"><?= htmlspecialchars($inv['booker_name']) ?></td>
                                         <td class="small text-muted"><?= htmlspecialchars($inv['salesman_name'] ?: 'Route Delivery') ?></td>
-                                        <td class="text-end fw-bold text-dark">
+                                        <td class="text-end fw-bold text-dark" data-sort="<?= (float)$inv['net_amount'] ?>">
                                             <?= format_currency((float)$inv['net_amount']) ?>
                                         </td>
-                                        <td class="text-end text-success fw-semibold">
+                                        <td class="text-end text-success fw-semibold" data-sort="<?= (float)$inv['paid_amount'] ?>">
                                             <?= (float)$inv['paid_amount'] > 0 ? format_currency((float)$inv['paid_amount']) : '-' ?>
                                         </td>
-                                        <td class="text-end text-danger fw-semibold">
+                                        <td class="text-end text-danger fw-semibold" data-sort="<?= (float)$inv['credit_amount'] ?>">
                                             <?= (float)$inv['credit_amount'] > 0 ? format_currency((float)$inv['credit_amount']) : '-' ?>
                                         </td>
-                                        <td class="text-center status-col d-none">
+                                        <td class="text-center status-col d-none" data-sort="<?= htmlspecialchars($inv['status']) ?>">
                                             <?php if ($inv['status'] === 'settled'): ?>
                                                 <span class="badge bg-success"><i class="bi bi-check2-circle me-1"></i>Settled</span>
                                             <?php elseif ($inv['status'] === 'finalized'): ?>
@@ -404,24 +399,6 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </table>
                 </div>
             </div>
-
-            <!-- Pagination -->
-            <?php if ($totalPages > 1): ?>
-                <div class="card-footer bg-white d-flex justify-content-between align-items-center py-2">
-                    <span class="small text-muted">Showing page <?= $page ?> of <?= $totalPages ?></span>
-                    <nav>
-                        <ul class="pagination pagination-sm mb-0">
-                            <?php for ($i = 1; $i <= $totalPages; $i++): ?>
-                                <li class="page-item <?= $i === $page ? 'active' : '' ?>">
-                                    <a class="page-link" href="?page=<?= $i ?>&start_date=<?= urlencode($startDate) ?>&end_date=<?= urlencode($endDate) ?>&customer_id=<?= $customerId ?>&booker_id=<?= $bookerId ?>&salesman_id=<?= $salesmanId ?>&status=<?= urlencode($status) ?>&rec_status=<?= urlencode($recStatus) ?>&credit_only=<?= $creditOnly ? '1' : '' ?>&q=<?= urlencode($search) ?>">
-                                        <?= $i ?>
-                                    </a>
-                                </li>
-                            <?php endfor; ?>
-                        </ul>
-                    </nav>
-                </div>
-            <?php endif; ?>
         </div>
     </div>
 </div>
@@ -478,7 +455,10 @@ function toggleCreditOnlyFilter() {
 function toggleSelectAllBills(master) {
     var cbs = document.querySelectorAll('.bill-select-cb');
     cbs.forEach(function(cb) {
-        cb.checked = master.checked;
+        var row = cb.closest('tr');
+        if (!row || !row.classList.contains('dms-dt-hidden')) {
+            cb.checked = master.checked;
+        }
     });
     updateSelectedCount();
 }

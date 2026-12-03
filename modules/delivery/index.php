@@ -71,18 +71,13 @@ $stats = db_fetch_one($statsSql, $params) ?: [
     'total_run_value' => 0.0
 ];
 
-// Fetch Paginated Runs
-$page = max(1, (int)($_GET['page'] ?? 1));
-$perPage = 25;
-$offset = ($page - 1) * $perPage;
-
+// Fetch Credit Sheets for DataTable (all records in filtered period, capped safely at 2000)
 $totalRows = (int)db_fetch_val("
     SELECT COUNT(dr.id)
     FROM delivery_runs dr
     JOIN salesmen s ON dr.salesman_id = s.id
     WHERE {$whereClause}
 ", $params);
-$totalPages = ceil($totalRows / $perPage);
 
 $runs = db_fetch_all("
     SELECT 
@@ -106,7 +101,7 @@ $runs = db_fetch_all("
     LEFT JOIN areas a ON dr.area_id = a.id
     WHERE {$whereClause}
     ORDER BY dr.run_number ASC, dr.id ASC
-    LIMIT {$perPage} OFFSET {$offset}
+    LIMIT 2000
 ", $params);
 
 $salesmen = db_fetch_all("SELECT id, salesman_name FROM salesmen WHERE is_active = 1 ORDER BY salesman_name ASC");
@@ -219,17 +214,17 @@ require_once INCLUDES_PATH . '/topbar.php';
             </div>
             <div class="card-body p-0">
                 <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0">
+                    <table class="table table-hover align-middle mb-0 dms-datatable">
                         <thead class="table-light text-muted small text-uppercase">
                             <tr>
                                 <th class="ps-3">Sheet #</th>
-                                <th>Date</th>
+                                <th data-dt-type="date">Date</th>
                                 <th>Salesman</th>
                                 <th>Source / Type</th>
-                                <th class="text-center">Total Bills</th>
-                                <th class="text-end">Credit Value</th>
+                                <th class="text-center" data-dt-type="number">Total Bills</th>
+                                <th class="text-end" data-dt-type="number">Credit Value</th>
                                 <th class="text-center">Status</th>
-                                <th class="text-end pe-3">Actions</th>
+                                <th class="text-end pe-3" data-orderable="false">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -248,7 +243,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 <?= htmlspecialchars($r['run_number']) ?>
                                             </a>
                                         </td>
-                                        <td><?= date('d-M-Y', strtotime($r['run_date'])) ?></td>
+                                        <td data-sort="<?= strtotime($r['run_date']) ?>"><?= date('d-M-Y', strtotime($r['run_date'])) ?></td>
                                         <td class="fw-semibold text-dark"><?= htmlspecialchars($r['salesman_name']) ?></td>
                                         <td>
                                             <?php if ($r['run_type'] === 'manual'): ?>
@@ -264,10 +259,10 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 <span class="text-muted small">Direct Run</span>
                                             <?php endif; ?>
                                         </td>
-                                        <td class="text-center">
+                                        <td class="text-center" data-sort="<?= (int)$r['total_bills'] ?>">
                                             <span class="badge bg-secondary rounded-pill px-2"><?= (int)$r['total_bills'] ?> bills</span>
                                         </td>
-                                        <td class="text-end fw-bold text-dark"><?= format_currency((float)$r['total_amount']) ?></td>
+                                        <td class="text-end fw-bold text-dark" data-sort="<?= (float)$r['total_amount'] ?>"><?= format_currency((float)$r['total_amount']) ?></td>
                                         <td class="text-center">
                                             <?php $rowSettled = !empty($r['is_settled']) || $r['status'] === 'completed'; ?>
                                             <?php if ($rowSettled): ?>

@@ -85,18 +85,13 @@ $stats = db_fetch_one($statsSql, $params) ?: [
     'total_dispatched_val' => 0.00
 ];
 
-// Fetch Paginated Load Sheets
-$page = max(1, (int)($_GET['page'] ?? 1));
-$perPage = 25;
-$offset = ($page - 1) * $perPage;
-
+// Fetch Load Sheets for DataTable (all records in filtered period, capped safely at 2000)
 $totalRows = (int)db_fetch_val("
     SELECT COUNT(ls.id)
     FROM load_sheets ls
     LEFT JOIN salesmen s ON ls.salesman_id = s.id
     WHERE {$whereClause}
 ", $params);
-$totalPages = ceil($totalRows / $perPage);
 
 $sheets = db_fetch_all("
     SELECT 
@@ -126,7 +121,7 @@ $sheets = db_fetch_all("
     LEFT JOIN users u ON ls.created_by = u.id
     WHERE {$whereClause}
     ORDER BY ls.load_number ASC, ls.id ASC
-    LIMIT {$perPage} OFFSET {$offset}
+    LIMIT 2000
 ", $params);
 
 // Bookers and Salesmen for filter dropdowns
@@ -267,19 +262,19 @@ require_once INCLUDES_PATH . '/topbar.php';
             </div>
             <div class="card-body p-0">
                 <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0">
+                    <table class="table table-hover align-middle mb-0 dms-datatable">
                         <thead class="table-light text-muted small text-uppercase">
                             <tr>
                                 <th class="ps-3">Sheet #</th>
-                                <th>Load Date</th>
-                                <th>Delivery Date</th>
+                                <th data-dt-type="date">Load Date</th>
+                                <th data-dt-type="date">Delivery Date</th>
                                 <th>Booker</th>
                                 <th>Salesman</th>
                                 <th>Warehouse</th>
-                                <th class="text-center">Orders</th>
-                                <th class="text-end">Total Amount</th>
+                                <th class="text-center" data-dt-type="number">Orders</th>
+                                <th class="text-end" data-dt-type="number">Total Amount</th>
                                 <th class="text-center">Status</th>
-                                <th class="text-end pe-3">Actions</th>
+                                <th class="text-end pe-3" data-orderable="false">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -298,17 +293,17 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 <?= htmlspecialchars($ls['load_number']) ?>
                                             </a>
                                         </td>
-                                        <td><?= date('d-M-Y', strtotime($ls['load_date'])) ?></td>
-                                        <td><?= date('d-M-Y', strtotime($ls['delivery_date'])) ?></td>
+                                        <td data-sort="<?= strtotime($ls['load_date']) ?>"><?= date('d-M-Y', strtotime($ls['load_date'])) ?></td>
+                                        <td data-sort="<?= strtotime($ls['delivery_date']) ?>"><?= date('d-M-Y', strtotime($ls['delivery_date'])) ?></td>
                                         <td class="fw-semibold text-dark"><?= htmlspecialchars($ls['booker_names'] ?: '-') ?></td>
                                         <td class="fw-semibold"><?= htmlspecialchars($ls['salesman_name']) ?></td>
                                         <td class="small text-muted"><?= htmlspecialchars($ls['warehouse_name']) ?></td>
-                                        <td class="text-center">
+                                        <td class="text-center" data-sort="<?= (int)$ls['total_orders'] ?>">
                                             <span class="badge bg-secondary rounded-pill px-2">
                                                 <?= (int)$ls['total_orders'] ?> bills
                                             </span>
                                         </td>
-                                        <td class="text-end fw-bold text-dark">
+                                        <td class="text-end fw-bold text-dark" data-sort="<?= (float)$ls['total_amount'] ?>">
                                             <?= format_currency((float)$ls['total_amount']) ?>
                                         </td>
                                         <td class="text-center">
@@ -351,24 +346,6 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </table>
                 </div>
             </div>
-
-            <!-- Pagination -->
-            <?php if ($totalPages > 1): ?>
-                <div class="card-footer bg-white d-flex justify-content-between align-items-center py-2">
-                    <span class="small text-muted">Showing page <?= $page ?> of <?= $totalPages ?></span>
-                    <nav>
-                        <ul class="pagination pagination-sm mb-0">
-                            <?php for ($i = 1; $i <= $totalPages; $i++): ?>
-                                <li class="page-item <?= $i === $page ? 'active' : '' ?>">
-                                    <a class="page-link" href="?page=<?= $i ?>&start_date=<?= urlencode($startDate) ?>&end_date=<?= urlencode($endDate) ?>&booker_id=<?= $bookerId ?>&salesman_id=<?= $salesmanId ?>&status=<?= urlencode($status) ?>&q=<?= urlencode($search) ?>">
-                                        <?= $i ?>
-                                    </a>
-                                </li>
-                            <?php endfor; ?>
-                        </ul>
-                    </nav>
-                </div>
-            <?php endif; ?>
         </div>
     </div>
 </div>
