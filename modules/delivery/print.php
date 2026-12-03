@@ -45,6 +45,8 @@ $isSettled = is_delivery_run_settled($run, $settlement);
 $fillFigures = isset($_GET['filled']) ? ($_GET['filled'] == '1') : $isSettled;
 
 $bills = fetch_delivery_run_bills($id, $run, $settlement ?: null);
+$bookerNames = extract_delivery_run_booker_names($bills);
+$bookersList = implode(', ', $bookerNames);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -122,6 +124,9 @@ $bills = fetch_delivery_run_bills($id, $run, $settlement ?: null);
                 Field Sheet: <?= htmlspecialchars($run['run_number']) ?>
             </span>
             <span class="badge bg-secondary"><?= htmlspecialchars($run['salesman_name']) ?></span>
+            <?php if ($bookersList !== ''): ?>
+                <span class="badge bg-info text-dark">Booker: <?= htmlspecialchars($bookersList) ?></span>
+            <?php endif; ?>
             <span class="badge bg-light text-dark"><?= count($bills) ?> Customer Bills</span>
         </div>
 

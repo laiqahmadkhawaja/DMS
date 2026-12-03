@@ -251,6 +251,29 @@ function recalculate_supplier_balance(int $supplierId): float {
 }
 
 /**
+ * Return an account's effective opening balance without double-counting an
+ * already-posted 'opening' journal voucher linked to the same account.
+ */
+function get_effective_account_opening_balance(int $accountId, float $rawOpeningBalance): float {
+    if (abs($rawOpeningBalance) < 0.001) {
+        return 0.0;
+    }
+
+    $hasOpeningJE = (bool)db_fetch_val("
+        SELECT 1
+        FROM journal_entry_lines jel
+        JOIN journal_entries je ON je.id = jel.journal_entry_id
+        WHERE jel.account_id = ?
+          AND je.reference_type = 'opening'
+          AND je.reference_id = ?
+          AND je.is_posted = 1
+        LIMIT 1
+    ", [$accountId, $accountId]);
+
+    return $hasOpeningJE ? 0.0 : $rawOpeningBalance;
+}
+
+/**
  * Re-audit and sync Account Current Balance from opening balance and all posted journal lines
  */
 function recalculate_account_balance(int $accountId): float {
@@ -258,7 +281,7 @@ function recalculate_account_balance(int $accountId): float {
     if (!$acc) return 0.0;
     
     $accType = $acc['account_type'];
-    $opening = (float)$acc['opening_balance'];
+    $opening = get_effective_account_opening_balance($accountId, (float)$acc['opening_balance']);
     
     $sums = db_fetch_one("
         SELECT 
@@ -353,7 +376,7 @@ function get_account_ledger(int $accountId, string $fromDate, string $toDate): a
 
     $priorDebit = (float)($prior['prior_debit'] ?? 0);
     $priorCredit = (float)($prior['prior_credit'] ?? 0);
-    $initialOpening = (float)($account['opening_balance'] ?? 0);
+    $initialOpening = get_effective_account_opening_balance($accountId, (float)($account['opening_balance'] ?? 0));
 
     if ($isDebitNormal) {
         $openingBalance = $initialOpening + ($priorDebit - $priorCredit);

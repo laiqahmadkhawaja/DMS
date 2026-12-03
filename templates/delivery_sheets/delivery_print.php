@@ -18,6 +18,9 @@ if (!defined('DMS_RUNNING')) {
 
 $fillFigures = !empty($fillFigures);
 $isSettled = !empty($run['status']) && $run['status'] === 'completed';
+$bookerNames = function_exists('extract_delivery_run_booker_names') ? extract_delivery_run_booker_names($bills) : [];
+$bookersList = implode(', ', $bookerNames);
+$hasMultipleBookers = count($bookerNames) > 1;
 ?>
 
 <div class="delivery-recovery-sheet">
@@ -29,6 +32,9 @@ $isSettled = !empty($run['status']) && $run['status'] === 'completed';
             </h4>
             <div class="fw-semibold text-dark" style="font-size: 10px;">
                 <?= CLIENT_NAME ?> &bull; Salesman: <strong><?= htmlspecialchars($run['salesman_name']) ?></strong> (<?= htmlspecialchars($run['salesman_phone'] ?: 'N/A') ?>)
+                <?php if ($bookersList !== ''): ?>
+                    &bull; Booker: <strong><?= htmlspecialchars($bookersList) ?></strong>
+                <?php endif; ?>
                 <?php if ($run['run_type'] === 'manual'): ?>
                     &bull; <span style="background-color: #000; color: #fff; padding: 1px 4px; border-radius: 2px;">Manual Recovery Sheet</span>
                     <?php if (!empty($run['run_area_name'])): ?>
@@ -98,6 +104,9 @@ $isSettled = !empty($run['status']) && $run['status'] === 'completed';
                         <?= htmlspecialchars($b['shop_name']) ?>
                         <?php if (!empty($b['area_name'])): ?>
                             <span style="font-size: 8.5px; color: #444;">(<?= htmlspecialchars($b['area_name']) ?>)</span>
+                        <?php endif; ?>
+                        <?php if ($hasMultipleBookers && !empty($b['booker_name']) && $b['booker_name'] !== '-'): ?>
+                            <span style="font-size: 8px; color: #555;">[<?= htmlspecialchars($b['booker_name']) ?>]</span>
                         <?php endif; ?>
                     </td>
                     <td class="text-center fw-bold" style="border: 1px solid #000; padding: 0px 2px; font-size: 9.5px;"><?= htmlspecialchars($b['invoice_number']) ?></td>

@@ -44,6 +44,9 @@ if (!$run) {
 $settlement = resolve_delivery_run_settlement($id);
 
 $bills = fetch_delivery_run_bills($id, $run, $settlement ?: null);
+$bookerNames = extract_delivery_run_booker_names($bills);
+$bookersList = implode(', ', $bookerNames);
+$hasMultipleBookers = count($bookerNames) > 1;
 
 $isSettled = is_delivery_run_settled($run, $settlement);
 $viewMode = $_GET['mode'] ?? ($isSettled ? 'filled' : 'blank');
@@ -118,7 +121,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <i class="bi bi-receipt me-1"></i>Settlement: <?= htmlspecialchars($settlement['settlement_number']) ?>
                         </a>
                     <?php endif; ?>
-                    <span class="text-muted small">Salesman: <?= htmlspecialchars($run['salesman_name']) ?> | Date: <?= date('d-M-Y', strtotime($run['run_date'])) ?></span>
+                    <span class="text-muted small">Salesman: <?= htmlspecialchars($run['salesman_name']) ?><?= $bookersList !== '' ? ' | Booker: ' . htmlspecialchars($bookersList) : '' ?> | Date: <?= date('d-M-Y', strtotime($run['run_date'])) ?></span>
                 </div>
             </div>
             <div class="d-flex gap-2">
@@ -154,7 +157,10 @@ require_once INCLUDES_PATH . '/topbar.php';
                             DAILY SALE RECIVED + CREDIT
                         </h4>
                         <div class="small text-muted">
-                            Salesman: <strong><?= htmlspecialchars($run['salesman_name']) ?></strong> 
+                            Salesman: <strong><?= htmlspecialchars($run['salesman_name']) ?></strong>
+                            <?php if ($bookersList !== ''): ?>
+                                | Booker: <strong><?= htmlspecialchars($bookersList) ?></strong>
+                            <?php endif; ?>
                             <?php if ($run['run_type'] === 'manual'): ?>
                                 <span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1">Manual Recovery Sheet</span>
                                 <?php if (!empty($run['run_area_name'])): ?>

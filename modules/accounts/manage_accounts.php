@@ -58,7 +58,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             try {
                 db()->beginTransaction();
 
-                // Insert into accounts
+                // Keep accounts.opening_balance = 0.00 because initial funding (if > 0)
+                // is posted immediately below via a balanced 'opening' journal entry.
                 $stmt = db()->prepare("
                     INSERT INTO accounts (
                         account_code, account_name, account_type, sub_type,
@@ -67,13 +68,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ) VALUES (
                         ?, ?, 'asset', ?,
                         ?, ?, ?,
-                        ?, 0.00, 0, ?, ?, NOW(), NOW()
+                        0.00, 0.00, 0, ?, ?, NOW(), NOW()
                     )
                 ");
                 $stmt->execute([
                     $accountCode, $accountName, $subType,
                     $bankName, $accountNo, $branchCode,
-                    $openingBal, $isActive, $notes
+                    $isActive, $notes
                 ]);
                 $newAccountId = (int)db()->lastInsertId();
 

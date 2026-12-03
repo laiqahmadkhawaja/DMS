@@ -27,6 +27,7 @@ $bookerId   = isset($_GET['booker_id']) ? (int)$_GET['booker_id'] : 0;
 $salesmanId = isset($_GET['salesman_id']) ? (int)$_GET['salesman_id'] : 0;
 $status     = sanitize_input($_GET['status'] ?? '');
 $recStatus  = sanitize_input($_GET['rec_status'] ?? '');
+$creditOnly = !empty($_GET['credit_only']) && (string)$_GET['credit_only'] === '1';
 $search     = sanitize_input($_GET['q'] ?? '');
 
 $where = ["inv.invoice_date BETWEEN ? AND ?"];
@@ -53,6 +54,9 @@ if (!empty($status)) {
 if (!empty($recStatus)) {
     $where[] = "inv.reconciliation_status = ?";
     $params[] = $recStatus;
+}
+if ($creditOnly) {
+    $where[] = "inv.credit_amount > 0";
 }
 if (!empty($search)) {
     $where[] = "(inv.invoice_number LIKE ? OR c.shop_name LIKE ?)";
@@ -199,9 +203,14 @@ require_once INCLUDES_PATH . '/topbar.php';
                 </div>
             </div>
             <div class="col-sm-6 col-xl-3">
-                <div class="card border-0 shadow-sm h-100 border-start border-danger border-4">
+                <div class="card border-0 shadow-sm h-100 border-start border-danger border-4 <?= $creditOnly ? 'bg-danger-subtle' : '' ?>" role="button" onclick="toggleCreditOnlyFilter()" title="Click to toggle Credit Bills Only">
                     <div class="card-body">
-                        <div class="text-muted small text-uppercase fw-bold">Credit Given & Returns</div>
+                        <div class="d-flex justify-content-between align-items-center">
+                            <div class="text-muted small text-uppercase fw-bold">Credit Given & Returns</div>
+                            <span class="badge <?= $creditOnly ? 'bg-danger' : 'bg-danger-subtle text-danger border border-danger-subtle' ?>">
+                                <?= $creditOnly ? 'Filtered' : 'Click to Filter' ?>
+                            </span>
+                        </div>
                         <div class="fs-5 fw-bold text-danger mt-1">Cr: <?= format_currency((float)$stats['total_credit_given']) ?></div>
                         <div class="small text-muted mt-1">Ret: <?= format_currency((float)$stats['total_returns_val']) ?></div>
                     </div>
@@ -212,7 +221,8 @@ require_once INCLUDES_PATH . '/topbar.php';
         <!-- Filter Card -->
         <div class="card border-0 shadow-sm mb-4">
             <div class="card-body">
-                <form method="GET" action="index.php" class="row g-2 align-items-end">
+                <form method="GET" action="index.php" id="invoiceFilterForm" class="row g-2 align-items-end">
+                    <input type="hidden" name="credit_only" id="creditOnlyInput" value="<?= $creditOnly ? '1' : '' ?>">
                     <div class="col-md-2">
                         <label class="form-label small fw-bold">From Date</label>
                         <input type="date" name="start_date" class="form-control form-control-sm" value="<?= htmlspecialchars($startDate) ?>">
@@ -267,10 +277,22 @@ require_once INCLUDES_PATH . '/topbar.php';
 
         <!-- Invoices Table -->
         <div class="card border-0 shadow-sm">
-            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+            <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <span class="fw-bold text-navy">
                     <i class="bi bi-receipt-cutoff me-1"></i> Sales Bills (<?= number_format($totalRows) ?>)
+                    <?php if ($creditOnly): ?>
+                        <span class="badge bg-danger ms-2">Credit Bills Only</span>
+                    <?php endif; ?>
                 </span>
+                <div class="d-flex align-items-center gap-2">
+                    <button type="button" id="btnToggleStatusCol" onclick="toggleStatusColumn()" class="btn btn-sm btn-outline-secondary">
+                        <i class="bi bi-eye me-1"></i> Show Status
+                    </button>
+                    <button type="button" onclick="toggleCreditOnlyFilter()" class="btn btn-sm <?= $creditOnly ? 'btn-danger fw-bold' : 'btn-outline-danger' ?>">
+                        <i class="bi <?= $creditOnly ? 'bi-x-circle' : 'bi-funnel' ?> me-1"></i>
+                        <?= $creditOnly ? 'Credit Bills Only (Clear)' : 'Credit Bills Only' ?>
+                    </button>
+                </div>
             </div>
             <div class="card-body p-0">
                 <div class="table-responsive">
@@ -289,7 +311,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <th class="text-end">Bill Net</th>
                                 <th class="text-end">Cash</th>
                                 <th class="text-end">Credit</th>
-                                <th class="text-center">Status</th>
+                                <th class="text-center status-col d-none">Status</th>
                                 <th class="text-end pe-3">Actions</th>
                             </tr>
                         </thead>
@@ -330,7 +352,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         <td class="text-end text-danger fw-semibold">
                                             <?= (float)$inv['credit_amount'] > 0 ? format_currency((float)$inv['credit_amount']) : '-' ?>
                                         </td>
-                                        <td class="text-center">
+                                        <td class="text-center status-col d-none">
                                             <?php if ($inv['status'] === 'settled'): ?>
                                                 <span class="badge bg-success"><i class="bi bi-check2-circle me-1"></i>Settled</span>
                                             <?php elseif ($inv['status'] === 'finalized'): ?>
@@ -391,7 +413,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <ul class="pagination pagination-sm mb-0">
                             <?php for ($i = 1; $i <= $totalPages; $i++): ?>
                                 <li class="page-item <?= $i === $page ? 'active' : '' ?>">
-                                    <a class="page-link" href="?page=<?= $i ?>&start_date=<?= urlencode($startDate) ?>&end_date=<?= urlencode($endDate) ?>&customer_id=<?= $customerId ?>&booker_id=<?= $bookerId ?>&salesman_id=<?= $salesmanId ?>&status=<?= urlencode($status) ?>&q=<?= urlencode($search) ?>">
+                                    <a class="page-link" href="?page=<?= $i ?>&start_date=<?= urlencode($startDate) ?>&end_date=<?= urlencode($endDate) ?>&customer_id=<?= $customerId ?>&booker_id=<?= $bookerId ?>&salesman_id=<?= $salesmanId ?>&status=<?= urlencode($status) ?>&rec_status=<?= urlencode($recStatus) ?>&credit_only=<?= $creditOnly ? '1' : '' ?>&q=<?= urlencode($search) ?>">
                                         <?= $i ?>
                                     </a>
                                 </li>
@@ -411,6 +433,47 @@ document.addEventListener('keydown', function(e) {
         window.location.href = 'create.php';
     }
 });
+
+function applyStatusColumnVisibility(show) {
+    document.querySelectorAll('.status-col').forEach(function(el) {
+        el.classList.toggle('d-none', !show);
+    });
+    var btn = document.getElementById('btnToggleStatusCol');
+    if (btn) {
+        btn.className = show ? 'btn btn-sm btn-secondary fw-bold' : 'btn btn-sm btn-outline-secondary';
+        btn.innerHTML = show
+            ? '<i class="bi bi-eye-slash me-1"></i> Status: Shown'
+            : '<i class="bi bi-eye me-1"></i> Show Status';
+    }
+}
+
+function toggleStatusColumn() {
+    var currentlyShown = false;
+    try {
+        currentlyShown = localStorage.getItem('dms_invoices_show_status') === '1';
+    } catch (_) {}
+    var next = !currentlyShown;
+    try {
+        localStorage.setItem('dms_invoices_show_status', next ? '1' : '0');
+    } catch (_) {}
+    applyStatusColumnVisibility(next);
+}
+
+(function() {
+    var show = false;
+    try {
+        show = localStorage.getItem('dms_invoices_show_status') === '1';
+    } catch (_) {}
+    applyStatusColumnVisibility(show);
+})();
+
+function toggleCreditOnlyFilter() {
+    var form = document.getElementById('invoiceFilterForm');
+    var input = document.getElementById('creditOnlyInput');
+    if (!form || !input) return;
+    input.value = (input.value === '1') ? '' : '1';
+    form.submit();
+}
 
 function toggleSelectAllBills(master) {
     var cbs = document.querySelectorAll('.bill-select-cb');

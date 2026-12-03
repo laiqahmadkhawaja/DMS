@@ -17,11 +17,10 @@ $activeMenu = "reports";
 
 $asOfDate = clean_input($_GET['as_of_date'] ?? date('Y-m-d'));
 
-// Fetch all active accounts
+// Fetch all accounts (include inactive accounts too if they still carry a non-zero ledger balance)
 $accounts = db_fetch_all("
-    SELECT id, account_code, account_name, account_type, sub_type, opening_balance
+    SELECT id, account_code, account_name, account_type, sub_type, opening_balance, is_active
     FROM accounts
-    WHERE is_active = 1
     ORDER BY account_code ASC
 ");
 
@@ -45,7 +44,7 @@ foreach ($accounts as $acc) {
 
     $d = (float)$sums['total_debit'];
     $c = (float)$sums['total_credit'];
-    $initial = (float)$acc['opening_balance'];
+    $initial = get_effective_account_opening_balance($accId, (float)$acc['opening_balance']);
 
     // Net balance
     if ($isDebitNormal) {
@@ -71,22 +70,28 @@ foreach ($accounts as $acc) {
         }
     }
 
-    if (abs($debitBal) > 0.001 || abs($creditBal) > 0.001) {
+    $debitRounded  = round($debitBal, 2);
+    $creditRounded = round($creditBal, 2);
+
+    if (abs($debitRounded) > 0.001 || abs($creditRounded) > 0.001) {
         $trialRows[] = [
             'code'        => $acc['account_code'],
             'name'        => $acc['account_name'],
             'type'        => $acc['account_type'],
             'sub_type'    => $acc['sub_type'],
-            'debit'       => round($debitBal, 2),
-            'credit'      => round($creditBal, 2)
+            'is_active'   => (int)$acc['is_active'],
+            'debit'       => $debitRounded,
+            'credit'      => $creditRounded
         ];
 
-        $totalDebit += $debitBal;
-        $totalCredit += $creditBal;
+        $totalDebit += $debitRounded;
+        $totalCredit += $creditRounded;
     }
 }
 
-$imbalance = abs($totalDebit - $totalCredit);
+$totalDebit  = round($totalDebit, 2);
+$totalCredit = round($totalCredit, 2);
+$imbalance   = round(abs($totalDebit - $totalCredit), 2);
 
 require_once __DIR__ . '/../../includes/header.php';
 require_once __DIR__ . '/../../includes/sidebar.php';
@@ -182,7 +187,12 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <?php foreach ($trialRows as $row): ?>
                                 <tr>
                                     <td class="fw-bold text-navy"><?= htmlspecialchars($row['code']) ?></td>
-                                    <td class="fw-semibold"><?= htmlspecialchars($row['name']) ?></td>
+                                    <td class="fw-semibold">
+                                        <?= htmlspecialchars($row['name']) ?>
+                                        <?php if (empty($row['is_active'])): ?>
+                                            <span class="badge bg-secondary-subtle text-secondary border ms-1 small">Inactive</span>
+                                        <?php endif; ?>
+                                    </td>
                                     <td>
                                         <span class="badge bg-light text-dark border text-uppercase small">
                                             <?= htmlspecialchars($row['type']) ?>
@@ -205,9 +215,17 @@ require_once INCLUDES_PATH . '/topbar.php';
                             </tr>
                             <tr>
                                 <td colspan="3" class="text-end text-muted small">Difference / Status:</td>
-                                <td colspan="2" class="text-center text-success small">
-                                    <i class="bi bi-check-circle me-1"></i> ZERO IMBALANCE (DOUBLE-ENTRY VERIFIED)
-                                </td>
+                                <?php if ($imbalance < 0.01): ?>
+                                    <td colspan="2" class="text-center text-success small">
+                                        <i class="bi bi-check-circle me-1"></i> ZERO IMBALANCE (DOUBLE-ENTRY VERIFIED)
+                                    </td>
+                                <?php else: ?>
+                                    <td colspan="2" class="text-center text-danger small">
+                                        <i class="bi bi-exclamation-triangle-fill me-1"></i>
+                                        IMBALANCE: <?= format_currency($imbalance) ?>
+                                        (<?= $totalDebit > $totalCredit ? 'Debits exceed Credits' : 'Credits exceed Debits' ?>)
+                                    </td>
+                                <?php endif; ?>
                             </tr>
                         </tfoot>
                     </table>

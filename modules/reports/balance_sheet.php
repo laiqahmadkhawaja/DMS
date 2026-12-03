@@ -32,7 +32,7 @@ function get_account_cumulative_balance(int $accountId, string $asOf): float {
     $c = (float)$row['c'];
 
     $acc = db_fetch_one("SELECT account_type, opening_balance FROM accounts WHERE id = ?", [$accountId]);
-    $initial = (float)($acc['opening_balance'] ?? 0);
+    $initial = get_effective_account_opening_balance($accountId, (float)($acc['opening_balance'] ?? 0));
     $type = $acc['account_type'] ?? 'asset';
 
     if (in_array($type, ['asset', 'expense'], true)) {
@@ -227,8 +227,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <!-- Balancing Check -->
                             <tr class="table-light">
                                 <td colspan="2" class="text-end small text-muted">Accounting Equation Verification:</td>
-                                <td class="text-center text-success small fw-bold">
-                                    <i class="bi bi-check-circle me-1"></i> <?= $diff < 0.01 ? 'PERFECTLY BALANCED' : 'IMBALANCE ' . format_currency($diff) ?>
+                                <td class="text-center <?= $diff < 0.01 ? 'text-success' : 'text-danger' ?> small fw-bold">
+                                    <i class="bi <?= $diff < 0.01 ? 'bi-check-circle' : 'bi-exclamation-triangle-fill' ?> me-1"></i>
+                                    <?= $diff < 0.01 ? 'PERFECTLY BALANCED' : 'IMBALANCE ' . format_currency($diff) ?>
                                 </td>
                             </tr>
 

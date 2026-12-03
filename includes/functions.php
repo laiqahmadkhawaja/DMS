@@ -871,9 +871,10 @@ function fetch_delivery_run_bills(int $runId, array $run, ?array $settlement = n
             COALESCE(c_inv.phone, c_direct.phone) as customer_phone,
             COALESCE(c_inv.address, c_direct.address) as customer_address,
             COALESCE(a_inv.area_name, a_direct.area_name, a_run.area_name, '-') as area_name,
-            COALESCE(b_inv.booker_name, b_direct.booker_name, '-') as booker_name
+            COALESCE(b_inv.booker_name, b_ord.booker_name, b_cust_inv.booker_name, b_direct.booker_name, '-') as booker_name
         FROM delivery_run_bills drb
         LEFT JOIN sales_invoices inv ON drb.invoice_id = inv.id
+        LEFT JOIN orders ord_inv ON inv.order_id = ord_inv.id
         LEFT JOIN settlement_items si ON (si.invoice_id = inv.id AND si.settlement_id = ?)
         LEFT JOIN customers c_inv ON inv.customer_id = c_inv.id
         LEFT JOIN customers c_direct ON drb.customer_id = c_direct.id
@@ -882,6 +883,8 @@ function fetch_delivery_run_bills(int $runId, array $run, ?array $settlement = n
         LEFT JOIN delivery_runs dr ON drb.delivery_run_id = dr.id
         LEFT JOIN areas a_run ON dr.area_id = a_run.id
         LEFT JOIN bookers b_inv ON inv.booker_id = b_inv.id
+        LEFT JOIN bookers b_ord ON ord_inv.booker_id = b_ord.id
+        LEFT JOIN bookers b_cust_inv ON c_inv.booker_id = b_cust_inv.id
         LEFT JOIN bookers b_direct ON c_direct.booker_id = b_direct.id
         WHERE drb.delivery_run_id = ?
         ORDER BY COALESCE(inv.invoice_number, drb.bill_number) ASC, drb.stop_sequence ASC, drb.id ASC
@@ -953,4 +956,21 @@ function fetch_delivery_run_bills(int $runId, array $run, ?array $settlement = n
     unset($b);
 
     return $bills;
+}
+
+/**
+ * Extract unique, non-empty booker names from resolved delivery run bills.
+ *
+ * @param array $bills
+ * @return string[]
+ */
+function extract_delivery_run_booker_names(array $bills): array {
+    $names = [];
+    foreach ($bills as $b) {
+        $name = trim((string)($b['booker_name'] ?? ''));
+        if ($name !== '' && $name !== '-') {
+            $names[$name] = true;
+        }
+    }
+    return array_keys($names);
 }
