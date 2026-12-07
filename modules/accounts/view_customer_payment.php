@@ -179,6 +179,12 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <div class="col-5 text-end border-start">
                                 <div class="small text-muted text-uppercase fw-semibold">Amount Received:</div>
                                 <div class="h3 fw-bold text-success mb-1"><?= format_currency($payment['amount']) ?></div>
+                                <?php if ((float)($payment['discount_amount'] ?? 0) > 0.009): ?>
+                                    <div class="small fw-semibold text-info mb-1">
+                                        Discount Allowed: <?= format_currency($payment['discount_amount']) ?>
+                                        &bull; Total Settled: <?= format_currency((float)$payment['amount'] + (float)$payment['discount_amount']) ?>
+                                    </div>
+                                <?php endif; ?>
                                 <div class="small text-muted">
                                     Current Remaining Balance: <strong><?= format_currency($payment['customer_current_balance']) ?></strong>
                                 </div>

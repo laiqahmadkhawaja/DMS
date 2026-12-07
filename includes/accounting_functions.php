@@ -454,10 +454,97 @@ function get_account_ledger(int $accountId, string $fromDate, string $toDate): a
 }
 
 /**
+ * Check whether an invoice has been settled (via route settlement, direct settlement, or status).
+ *
+ * @param array $invoice Invoice row with at least status/reconciliation_status/id
+ * @param int|null $settledItemCount Optional precomputed count from settlement_items
+ * @return bool
+ */
+function is_invoice_settled(array $invoice, ?int $settledItemCount = null): bool {
+    if (($invoice['status'] ?? '') === 'settled' || ($invoice['reconciliation_status'] ?? '') === 'settled') {
+        return true;
+    }
+    if ($settledItemCount !== null) {
+        return $settledItemCount > 0;
+    }
+    if (!empty($invoice['id'])) {
+        return (bool)db_fetch_val("SELECT id FROM settlement_items WHERE invoice_id = ? LIMIT 1", [(int)$invoice['id']]);
+    }
+    return false;
+}
+
+/**
+ * Build balanced double-entry journal lines for a customer payment receipt with optional discount.
+ *
+ * @param int    $customerId
+ * @param string $customerLabel
+ * @param float  $cashAmount
+ * @param float  $discountAmount
+ * @param int    $depositAccountId
+ * @param string $paymentMode
+ * @param string $invoiceNumber Optional invoice number for narration context
+ * @return array
+ */
+function build_customer_receipt_journal_lines(
+    int $customerId,
+    string $customerLabel,
+    float $cashAmount,
+    float $discountAmount,
+    int $depositAccountId,
+    string $paymentMode = 'cash',
+    string $invoiceNumber = ''
+): array {
+    $cashAmount     = round($cashAmount, 2);
+    $discountAmount = round($discountAmount, 2);
+    $billSuffix     = $invoiceNumber !== '' ? " on Bill #{$invoiceNumber}" : '';
+    $lines          = [];
+
+    if ($cashAmount > 0) {
+        $lines[] = [
+            'account_id'  => $depositAccountId,
+            'debit'       => $cashAmount,
+            'credit'      => 0.00,
+            'description' => "Received from {$customerLabel} via {$paymentMode}{$billSuffix}",
+            'party_type'  => null,
+            'party_id'    => null
+        ];
+        $lines[] = [
+            'account_id'  => ACC_RECEIVABLES,
+            'debit'       => 0.00,
+            'credit'      => $cashAmount,
+            'description' => "Credit recovery for {$customerLabel}{$billSuffix}",
+            'party_type'  => 'customer',
+            'party_id'    => $customerId
+        ];
+    }
+
+    if ($discountAmount > 0) {
+        $lines[] = [
+            'account_id'  => ACC_DISCOUNTS,
+            'debit'       => $discountAmount,
+            'credit'      => 0.00,
+            'description' => "Settlement discount allowed to {$customerLabel}{$billSuffix}",
+            'party_type'  => null,
+            'party_id'    => null
+        ];
+        $lines[] = [
+            'account_id'  => ACC_RECEIVABLES,
+            'debit'       => 0.00,
+            'credit'      => $discountAmount,
+            'description' => "Settlement discount credited to {$customerLabel}{$billSuffix}",
+            'party_type'  => 'customer',
+            'party_id'    => $customerId
+        ];
+    }
+
+    return $lines;
+}
+
+/**
  * Directly settle an unsettled or partially settled sales invoice.
  * Handles both unposted Load Sheet bills (realizing Sales + Receivable GL) and
- * already-posted Direct/Credit-Sheet bills, applying any excess cash collected
- * as credit in the customer ledger.
+ * already-posted Direct/Credit-Sheet bills, applying any excess cash or discount
+ * to the customer's overall ledger balance.
  *
  * @throws Exception on validation or database error
  */
@@ -468,9 +555,11 @@ function settle_invoice_directly(
     int $depositAccountId,
     string $paymentMode = 'cash',
     string $remarks = '',
-    int $userId = 0
+    int $userId = 0,
+    float $discountAmount = 0.00
 ): array {
-    $cashReceived = round($cashReceived, 2);
+    $cashReceived   = round($cashReceived, 2);
+    $discountAmount = round($discountAmount, 2);
     if ($invoiceId <= 0) {
         throw new Exception('Invalid invoice selected.');
     }
@@ -479,6 +568,9 @@ function settle_invoice_directly(
     }
     if ($cashReceived < 0) {
         throw new Exception('Received amount cannot be negative.');
+    }
+    if ($discountAmount < 0) {
+        throw new Exception('Discount amount cannot be negative.');
     }
     $allowedModes = ['cash', 'bank_transfer', 'online', 'cheque'];
     if (!in_array($paymentMode, $allowedModes, true)) {
@@ -509,7 +601,8 @@ function settle_invoice_directly(
         $netAmount        = round((float)$inv['net_amount'], 2);
         $currentPaid      = round((float)$inv['paid_amount'], 2);
         $returnAmount     = round((float)$inv['return_amount'], 2);
-        $remainingBalance = max(0.00, round($netAmount - $currentPaid - $returnAmount, 2));
+        $currentDiscount  = round((float)($inv['settlement_discount'] ?? 0), 2);
+        $remainingBalance = max(0.00, round($netAmount - $currentPaid - $returnAmount - $currentDiscount, 2));
 
         if ($remainingBalance <= 0.009) {
             throw new Exception("Invoice #{$inv['invoice_number']} is already fully settled.");
@@ -520,13 +613,14 @@ function settle_invoice_directly(
             [$invoiceId]
         );
         $wasSettledEarlier = ($inv['status'] === 'settled' || $inv['reconciliation_status'] === 'settled' || $hasSettlementItem || $currentPaid > 0.009);
+        $totalSettledInput = round($cashReceived + $discountAmount, 2);
 
-        if ($wasSettledEarlier && $cashReceived <= 0) {
-            throw new Exception('Please enter an amount greater than 0 to settle the remaining balance.');
+        if ($wasSettledEarlier && $totalSettledInput <= 0) {
+            throw new Exception('Please enter an amount or discount greater than 0 to settle the remaining balance.');
         }
 
         $account = null;
-        if ($cashReceived > 0) {
+        if ($totalSettledInput > 0) {
             $account = db_fetch_one("SELECT * FROM accounts WHERE id = ? AND is_active = 1", [$depositAccountId]);
             if (!$account) {
                 throw new Exception('Selected cash/bank deposit account was not found or is inactive.');
@@ -574,16 +668,23 @@ function settle_invoice_directly(
             ]);
         }
 
-        $cashForBill         = min($cashReceived, $remainingBalance);
-        $excessCustomerCredit = max(0.00, round($cashReceived - $cashForBill, 2));
-        $paymentNumber       = null;
+        $cashForBill          = min($cashReceived, $remainingBalance);
+        $remAfterCash         = max(0.00, round($remainingBalance - $cashForBill, 2));
+        $discountForBill      = min($discountAmount, $remAfterCash);
+        $excessCash           = max(0.00, round($cashReceived - $cashForBill, 2));
+        $excessDiscount       = max(0.00, round($discountAmount - $discountForBill, 2));
+        $excessCustomerCredit = round($excessCash + $excessDiscount, 2);
+        $paymentNumber        = null;
 
-        if ($cashReceived > 0) {
+        if ($totalSettledInput > 0) {
             $paymentNumber = generate_document_number(PREFIX_PAYMENT, 'customer_payments', 'payment_number');
 
             $note = "Direct Settlement on Bill #{$inv['invoice_number']}";
+            if ($discountAmount > 0) {
+                $note .= " (Cash: " . format_currency($cashReceived) . ", Discount: " . format_currency($discountAmount) . ")";
+            }
             if ($excessCustomerCredit > 0) {
-                $note .= " (Bill: " . format_currency($cashForBill) . " + Excess Saved to Customer Credit: " . format_currency($excessCustomerCredit) . ")";
+                $note .= " (Excess Applied to Customer Ledger: " . format_currency($excessCustomerCredit) . ")";
             }
             if ($remarks !== '') {
                 $note .= " | {$remarks}";
@@ -592,59 +693,55 @@ function settle_invoice_directly(
             $stmtCp = db()->prepare("
                 INSERT INTO customer_payments (
                     payment_number, payment_date, customer_id, salesman_id,
-                    amount, payment_mode, account_id, reference_no,
+                    amount, discount_amount, payment_mode, account_id, reference_no,
                     remarks, created_by, created_at
                 ) VALUES (
                     ?, ?, ?, ?,
-                    ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?,
                     ?, ?, NOW()
                 )
             ");
             $stmtCp->execute([
                 $paymentNumber, $settleDate, $customerId, $inv['salesman_id'],
-                $cashReceived, $paymentMode, $depositAccountId, $inv['invoice_number'],
+                $cashReceived, $discountAmount, $paymentMode, $depositAccountId, $inv['invoice_number'],
                 $note, $userId > 0 ? $userId : null
             ]);
             $paymentId = (int)db()->lastInsertId();
+
+            $jvNarration = "Direct Settlement Bill #{$inv['invoice_number']}: {$customerLabel}"
+                . ($discountAmount > 0 ? " (Disc: " . format_currency($discountAmount) . ")" : '')
+                . ($remarks !== '' ? " | {$remarks}" : '');
 
             post_journal_entry([
                 'entry_date'     => $settleDate,
                 'reference_type' => 'cash_receipt',
                 'reference_id'   => $paymentId,
-                'narration'      => "Direct Settlement Bill #{$inv['invoice_number']}: {$customerLabel}" . ($remarks !== '' ? " | {$remarks}" : ''),
+                'narration'      => $jvNarration,
                 'created_by'     => $userId
-            ], [
-                [
-                    'account_id'  => $depositAccountId,
-                    'debit'       => $cashReceived,
-                    'credit'      => 0.00,
-                    'description' => "Payment received for Bill #{$inv['invoice_number']} from {$customerLabel}" . ($excessCustomerCredit > 0 ? " (includes " . format_currency($excessCustomerCredit) . " excess customer credit)" : ''),
-                    'party_type'  => null,
-                    'party_id'    => null
-                ],
-                [
-                    'account_id'  => ACC_RECEIVABLES,
-                    'debit'       => 0.00,
-                    'credit'      => $cashReceived,
-                    'description' => "Credit recovery for {$customerLabel} on Bill #{$inv['invoice_number']}" . ($excessCustomerCredit > 0 ? " (includes " . format_currency($excessCustomerCredit) . " ledger credit)" : ''),
-                    'party_type'  => 'customer',
-                    'party_id'    => $customerId
-                ]
-            ]);
+            ], build_customer_receipt_journal_lines(
+                $customerId,
+                $customerLabel,
+                $cashReceived,
+                $discountAmount,
+                $depositAccountId,
+                $paymentMode,
+                (string)$inv['invoice_number']
+            ));
         }
 
         // Update sales_invoices amounts and status
-        $newPaidAmount    = round($currentPaid + $cashForBill, 2);
-        $newCreditAmount  = max(0.00, round($netAmount - $newPaidAmount - $returnAmount, 2));
-        $settledCovered   = round($newPaidAmount + $returnAmount, 2);
-        $newPaymentStatus = ($newCreditAmount <= 0.009) ? 'paid' : ($settledCovered > 0 ? 'partial' : 'unpaid');
+        $newPaidAmount     = round($currentPaid + $cashForBill, 2);
+        $newDiscountAmount = round($currentDiscount + $discountForBill, 2);
+        $newCreditAmount   = max(0.00, round($netAmount - $newPaidAmount - $returnAmount - $newDiscountAmount, 2));
+        $settledCovered    = round($newPaidAmount + $returnAmount + $newDiscountAmount, 2);
+        $newPaymentStatus  = ($newCreditAmount <= 0.009) ? 'paid' : ($settledCovered > 0 ? 'partial' : 'unpaid');
 
         db()->prepare("
             UPDATE sales_invoices
-            SET paid_amount = ?, credit_amount = ?, status = 'settled',
+            SET paid_amount = ?, settlement_discount = ?, credit_amount = ?, status = 'settled',
                 reconciliation_status = 'settled', payment_status = ?, updated_at = NOW()
             WHERE id = ?
-        ")->execute([$newPaidAmount, $newCreditAmount, $newPaymentStatus, $invoiceId]);
+        ")->execute([$newPaidAmount, $newDiscountAmount, $newCreditAmount, $newPaymentStatus, $invoiceId]);
 
         $newCustomerBalance = recalculate_customer_balance($customerId);
 
@@ -680,7 +777,9 @@ function settle_invoice_directly(
                 'direct_settle_invoice',
                 'sales_invoices',
                 (string)$invoiceId,
-                "Direct settled Bill #{$inv['invoice_number']} | Paid: " . format_currency($cashReceived) . ($excessCustomerCredit > 0 ? " (Excess to ledger credit: " . format_currency($excessCustomerCredit) . ")" : '')
+                "Direct settled Bill #{$inv['invoice_number']} | Paid: " . format_currency($cashReceived)
+                    . ($discountAmount > 0 ? " | Discount: " . format_currency($discountAmount) : '')
+                    . ($excessCustomerCredit > 0 ? " (Excess to ledger credit: " . format_currency($excessCustomerCredit) . ")" : '')
             );
         }
 
@@ -695,12 +794,226 @@ function settle_invoice_directly(
             'customer_name'     => (string)$inv['shop_name'],
             'payment_number'    => $paymentNumber,
             'cash_received'     => $cashReceived,
+            'discount_amount'   => $discountAmount,
             'cash_for_bill'     => $cashForBill,
+            'discount_for_bill' => $discountForBill,
             'excess_credit'     => $excessCustomerCredit,
             'remaining_balance' => $newCreditAmount,
             'payment_status'    => $newPaymentStatus,
             'customer_balance'  => $newCustomerBalance,
             'account_name'      => $account ? (string)$account['account_name'] : null,
+        ];
+    } catch (Exception $e) {
+        if ($ownTx && db()->inTransaction()) {
+            db()->rollBack();
+        }
+        throw $e;
+    }
+}
+
+/**
+ * Safely delete a sales return voucher, reversing its warehouse stock movements,
+ * stock balances, general ledger journal entry, customer balance, linked invoice
+ * return/credit totals, load sheet returned quantities, and delivery run totals.
+ *
+ * Refuses deletion if the return belongs to a finalized or reconciled Route Settlement.
+ *
+ * @throws Exception on validation or database error
+ */
+function delete_sales_return_safely(int $returnId, int $userId = 0): array {
+    if ($returnId <= 0) {
+        throw new Exception('Invalid return voucher ID.');
+    }
+
+    $ownTx = !db()->inTransaction();
+    if ($ownTx) {
+        db()->beginTransaction();
+    }
+
+    try {
+        $ret = db_fetch_one("
+            SELECT sr.*, c.shop_name as customer_name
+            FROM sales_returns sr
+            JOIN customers c ON sr.customer_id = c.id
+            WHERE sr.id = ?
+            FOR UPDATE
+        ", [$returnId]);
+
+        if (!$ret) {
+            throw new Exception('Return voucher not found.');
+        }
+
+        if (!empty($ret['settlement_id'])) {
+            $st = db_fetch_one(
+                "SELECT id, settlement_number, status FROM settlements WHERE id = ?",
+                [(int)$ret['settlement_id']]
+            );
+            if ($st && in_array($st['status'], ['finalized', 'reconciled'], true)) {
+                throw new Exception("Return #{$ret['return_number']} is linked to finalized Route Settlement #{$st['settlement_number']} and cannot be deleted directly.");
+            }
+        }
+
+        $customerId = (int)$ret['customer_id'];
+        $invoiceId  = !empty($ret['invoice_id']) ? (int)$ret['invoice_id'] : 0;
+        $oldTotal   = round((float)$ret['total_amount'], 2);
+
+        $existingItems = db_fetch_all("SELECT * FROM sales_return_items WHERE sales_return_id = ?", [$returnId]);
+
+        // 1. Collect affected (product_id, warehouse_id) pairs and reverse stock movements
+        $affectedStock = [];
+        $movPairs = db_fetch_all("
+            SELECT DISTINCT product_id, warehouse_id
+            FROM stock_movements
+            WHERE reference_type = 'sales_return' AND reference_id = ?
+        ", [$returnId]);
+        foreach ($movPairs as $mp) {
+            $affectedStock[(int)$mp['product_id'] . ':' . (int)$mp['warehouse_id']] = [
+                'product_id'   => (int)$mp['product_id'],
+                'warehouse_id' => (int)$mp['warehouse_id']
+            ];
+        }
+        foreach ($existingItems as $ei) {
+            $key = (int)$ei['product_id'] . ':1';
+            if (!isset($affectedStock[$key])) {
+                $affectedStock[$key] = ['product_id' => (int)$ei['product_id'], 'warehouse_id' => 1];
+            }
+        }
+
+        db_execute("DELETE FROM stock_movements WHERE reference_type = 'sales_return' AND reference_id = ?", [$returnId]);
+
+        if (function_exists('recalculate_stock_balance')) {
+            foreach ($affectedStock as $stPair) {
+                recalculate_stock_balance($stPair['product_id'], $stPair['warehouse_id']);
+                db_execute("
+                    UPDATE stock_balances
+                    SET total_value = total_qty * avg_unit_cost, last_updated_at = NOW()
+                    WHERE product_id = ? AND warehouse_id = ?
+                ", [$stPair['product_id'], $stPair['warehouse_id']]);
+            }
+        }
+
+        // 2. Delete linked GL Journal Entry and recalculate account & customer balances
+        $affectedJeAccounts = [ACC_RETURNS => true, ACC_RECEIVABLES => true];
+        $retNumPattern = "%#{$ret['return_number']}%";
+        $oldJE = db_fetch_one("
+            SELECT id FROM journal_entries
+            WHERE reference_id = ?
+              AND (
+                  reference_type = 'sales_return'
+                  OR (
+                      (reference_type = '' OR reference_type IS NULL)
+                      AND (
+                          narration LIKE ?
+                          OR EXISTS (
+                              SELECT 1 FROM journal_entry_lines jel
+                              WHERE jel.journal_entry_id = journal_entries.id AND jel.description LIKE ?
+                          )
+                      )
+                  )
+              )
+            LIMIT 1
+        ", [$returnId, $retNumPattern, $retNumPattern]);
+
+        if ($oldJE) {
+            $oldAccs = db_fetch_all("SELECT DISTINCT account_id FROM journal_entry_lines WHERE journal_entry_id = ?", [$oldJE['id']]);
+            foreach ($oldAccs as $oa) {
+                $affectedJeAccounts[(int)$oa['account_id']] = true;
+            }
+            db_execute("DELETE FROM journal_entry_lines WHERE journal_entry_id = ?", [$oldJE['id']]);
+            db_execute("DELETE FROM journal_entries WHERE id = ?", [$oldJE['id']]);
+        }
+
+        foreach (array_keys($affectedJeAccounts) as $accId) {
+            recalculate_account_balance((int)$accId);
+        }
+        $newCustBal = recalculate_customer_balance($customerId);
+
+        // 3. Delete return items and return header before recalculating invoice sums
+        db_execute("DELETE FROM sales_return_items WHERE sales_return_id = ?", [$returnId]);
+        db_execute("DELETE FROM sales_returns WHERE id = ?", [$returnId]);
+
+        // 4. Recalculate linked Sales Invoice, Load Sheet, and Delivery Run Bills
+        if ($invoiceId > 0) {
+            $invFin = db_fetch_one("
+                SELECT net_amount, paid_amount, COALESCE(settlement_discount, 0) as settlement_discount
+                FROM sales_invoices
+                WHERE id = ?
+            ", [$invoiceId]);
+
+            if ($invFin) {
+                $sumReturns = round((float)db_fetch_val("
+                    SELECT COALESCE(SUM(total_amount), 0)
+                    FROM sales_returns
+                    WHERE invoice_id = ? AND status = 'processed'
+                ", [$invoiceId]), 2);
+
+                $invNet  = round((float)$invFin['net_amount'], 2);
+                $invPaid = round((float)$invFin['paid_amount'], 2);
+                $invDisc = round((float)$invFin['settlement_discount'], 2);
+                $newCreditAmt = max(0.0, round($invNet - $invPaid - $invDisc - $sumReturns, 2));
+                $covered      = round($invPaid + $invDisc + $sumReturns, 2);
+                $newPayStatus = ($newCreditAmt <= 0.009) ? 'paid' : ($covered > 0 ? 'partial' : 'unpaid');
+
+                db_execute("
+                    UPDATE sales_invoices
+                    SET return_amount = ?, credit_amount = ?, payment_status = ?, updated_at = NOW()
+                    WHERE id = ?
+                ", [$sumReturns, $newCreditAmt, $newPayStatus, $invoiceId]);
+            }
+
+            $linkedLsId = (int)db_fetch_val("
+                SELECT COALESCE(inv.load_sheet_id, lso.load_sheet_id)
+                FROM sales_invoices inv
+                LEFT JOIN load_sheet_orders lso ON inv.order_id = lso.order_id
+                WHERE inv.id = ?
+                LIMIT 1
+            ", [$invoiceId]);
+
+            if ($linkedLsId > 0) {
+                foreach ($existingItems as $oi) {
+                    $pInfo = db_fetch_one("SELECT carton_qty, pack_qty FROM products WHERE id = ?", [$oi['product_id']]);
+                    $pPerC = max(1.0, (float)($pInfo['carton_qty'] ?? 1));
+                    $pcPerP = max(1.0, (float)($pInfo['pack_qty'] ?? 1));
+                    $pcsPerCtnTotal = $pPerC * $pcPerP;
+                    $oldCtnEquiv = (float)$oi['carton_qty'] + ((float)$oi['pack_qty'] / $pPerC) + ((float)$oi['pcs_qty'] / $pcsPerCtnTotal);
+
+                    db_execute("
+                        UPDATE load_sheet_items
+                        SET returned_qty = GREATEST(0, returned_qty - ?)
+                        WHERE load_sheet_id = ? AND product_id = ?
+                    ", [$oldCtnEquiv, $linkedLsId, $oi['product_id']]);
+                }
+            }
+
+            if ($oldTotal > 0 && ($ret['status'] ?? '') === 'processed') {
+                db_execute("
+                    UPDATE delivery_run_bills
+                    SET return_value = GREATEST(0, return_value - ?)
+                    WHERE invoice_id = ?
+                ", [$oldTotal, $invoiceId]);
+            }
+        }
+
+        if (function_exists('log_audit')) {
+            log_audit(
+                'delete_return',
+                'sales_returns',
+                (string)$returnId,
+                "Deleted sales return #{$ret['return_number']} ({$ret['customer_name']}, Amount: " . format_currency($oldTotal) . ") and reversed stock/ledger/invoice balances."
+            );
+        }
+
+        if ($ownTx) {
+            db()->commit();
+        }
+
+        return [
+            'return_id'        => $returnId,
+            'return_number'    => (string)$ret['return_number'],
+            'customer_id'      => $customerId,
+            'customer_name'    => (string)$ret['customer_name'],
+            'reversed_amount'  => $oldTotal,
+            'customer_balance' => $newCustBal,
         ];
     } catch (Exception $e) {
         if ($ownTx && db()->inTransaction()) {

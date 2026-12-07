@@ -90,6 +90,11 @@ require_once INCLUDES_PATH . '/topbar.php';
             <i class="bi bi-printer me-1"></i> Print Order (F10)
         </a>
 
+        <?php if ($order['status'] === 'draft' && (has_permission('orders_cancel') || has_permission('orders_edit') || has_permission('orders_create') || has_role('admin'))): ?>
+            <a href="javascript:void(0)" onclick="dmsConfirm('Are you sure you want to permanently delete draft order <?= e(addslashes($order['order_number'])) ?>?', function(){ window.location.href='<?= APP_URL ?>/modules/orders/action.php?id=<?= $order['id'] ?>&action=delete'; })" class="btn btn-sm btn-outline-danger">
+                <i class="bi bi-trash me-1"></i> Delete Draft
+            </a>
+        <?php endif; ?>
         <?php if (in_array($order['status'], ['draft', 'confirmed']) && has_permission('orders_cancel')): ?>
             <a href="javascript:void(0)" onclick="dmsConfirm('Are you sure you want to cancel this order?', function(){ window.location.href='<?= APP_URL ?>/modules/orders/action.php?id=<?= $order['id'] ?>&action=cancel'; })" class="btn btn-sm btn-outline-danger">
                 <i class="bi bi-x-circle me-1"></i> Cancel

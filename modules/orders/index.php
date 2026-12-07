@@ -216,7 +216,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <th class="text-center" style="width: 90px;" data-dt-type="number">Cartons</th>
                     <th class="text-end" style="width: 120px;" data-dt-type="number">Net Amount</th>
                     <th class="text-center" style="width: 100px;">Status</th>
-                    <th class="text-end" style="width: 130px;" data-orderable="false">Actions</th>
+                    <th class="text-end" style="width: 170px;" data-orderable="false">Actions</th>
                 </tr>
             </thead>
             <tbody>
@@ -258,7 +258,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     <?= ucfirst(str_replace('_', ' ', $ord['status'])) ?>
                                 </span>
                             </td>
-                            <td class="text-end">
+                            <td class="text-end text-nowrap">
                                 <a href="<?= APP_URL ?>/modules/orders/view.php?id=<?= $ord['id'] ?>" class="btn btn-xs btn-outline-info py-0 px-2" title="View Order">
                                     <i class="bi bi-eye"></i>
                                 </a>
@@ -273,6 +273,11 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <?php if (in_array($ord['status'], ['draft', 'confirmed'])): ?>
                                     <a href="<?= APP_URL ?>/modules/orders/edit.php?id=<?= $ord['id'] ?>" class="btn btn-xs btn-outline-secondary py-0 px-2" title="Edit Order">
                                         <i class="bi bi-pencil"></i>
+                                    </a>
+                                <?php endif; ?>
+                                <?php if ($ord['status'] === 'draft' && (has_permission('orders_cancel') || has_permission('orders_edit') || has_permission('orders_create') || has_role('admin'))): ?>
+                                    <a href="javascript:void(0)" onclick="dmsConfirm('Are you sure you want to permanently delete draft order <?= e(addslashes($ord['order_number'])) ?>?', function(){ window.location.href='<?= APP_URL ?>/modules/orders/action.php?id=<?= $ord['id'] ?>&action=delete'; })" class="btn btn-xs btn-outline-danger py-0 px-2" title="Delete Draft Order">
+                                        <i class="bi bi-trash"></i>
                                     </a>
                                 <?php endif; ?>
                             </td>

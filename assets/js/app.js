@@ -211,6 +211,82 @@
         return window.confirm(message);
     };
 
+    // 3.06 Live Balance & Discount Preview for Customer Payment Receipts
+    window.dmsInitCustomerReceiptPreview = function (opts) {
+        opts = opts || {};
+        const custSel   = document.getElementById(opts.customerSelectId || 'customerSelect');
+        const amtInput  = document.getElementById(opts.amountInputId || 'amountInput');
+        const discInput = document.getElementById(opts.discountInputId || 'discountInput');
+        const infoBox   = document.getElementById(opts.infoBoxId || 'receiptBalancePreview');
+        const btnFull   = document.getElementById(opts.btnFillFullId || 'btnReceiptFillFull');
+        const btnDisc   = document.getElementById(opts.btnFillDiscId || 'btnReceiptFillDisc');
+        if (!custSel || !amtInput || !discInput || !infoBox) return;
+
+        const origCustId  = parseInt(opts.origCustomerId || 0, 10);
+        const origSettled = parseFloat(opts.origSettled || 0) || 0;
+
+        function getEffectiveBalance() {
+            const opt = custSel.options[custSel.selectedIndex];
+            if (!opt || !opt.value) return null;
+            let bal = parseFloat(opt.getAttribute('data-balance') || 0) || 0;
+            if (origCustId > 0 && parseInt(opt.value, 10) === origCustId) {
+                bal += origSettled;
+            }
+            return Math.round(bal * 100) / 100;
+        }
+
+        function fmt(v) {
+            return 'Rs. ' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
+
+        function render() {
+            const bal = getEffectiveBalance();
+            const cash = parseFloat(amtInput.value) || 0;
+            const disc = parseFloat(discInput.value) || 0;
+            const total = Math.round((cash + disc) * 100) / 100;
+
+            if (bal === null) {
+                infoBox.innerHTML = '<span class="text-muted">Select a customer to view current balance &amp; discount calculation.</span>';
+                return;
+            }
+            const newBal = Math.round((bal - total) * 100) / 100;
+            const newBalCls = newBal > 0.009 ? 'text-danger' : 'text-success';
+            const discPart = disc > 0 ? ` + Disc <strong class="text-info">${fmt(disc)}</strong>` : '';
+            infoBox.innerHTML =
+                `Customer Balance: <strong>${fmt(bal)}</strong>` +
+                ` | Cash: <strong class="text-success">${fmt(cash)}</strong>${discPart}` +
+                ` = Total Credit: <strong>${fmt(total)}</strong>` +
+                ` &rarr; New Balance: <strong class="${newBalCls}">${fmt(newBal)}</strong>`;
+        }
+
+        if (btnFull) {
+            btnFull.addEventListener('click', function () {
+                const bal = getEffectiveBalance();
+                if (bal !== null && bal > 0) {
+                    amtInput.value = bal.toFixed(2);
+                    discInput.value = '0.00';
+                    render();
+                }
+            });
+        }
+        if (btnDisc) {
+            btnDisc.addEventListener('click', function () {
+                const bal = getEffectiveBalance();
+                if (bal !== null) {
+                    const cash = parseFloat(amtInput.value) || 0;
+                    const diff = Math.max(0, Math.round((bal - cash) * 100) / 100);
+                    discInput.value = diff.toFixed(2);
+                    render();
+                }
+            });
+        }
+
+        custSel.addEventListener('change', render);
+        amtInput.addEventListener('input', render);
+        discInput.addEventListener('input', render);
+        render();
+    };
+
     // 3.1 Universal Multi-Token Smart Search Matcher
     // Matches search terms in any order, case-insensitive, ignoring punctuation/parentheses/brackets/dashes,
     // and normalizing unit spacing (e.g. '9mm' <-> '9 mm', '2kg' <-> '2 kg', '10gm' <-> '10 gm').

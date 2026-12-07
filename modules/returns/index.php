@@ -89,7 +89,8 @@ $returns = db_fetch_all("
         sr.reason,
         sr.status,
         sr.stock_settled,
-        sr.created_at
+        sr.created_at,
+        st.status as settlement_status
     FROM sales_returns sr
     JOIN customers c ON sr.customer_id = c.id
     LEFT JOIN sales_invoices inv ON sr.invoice_id = inv.id
@@ -265,7 +266,11 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 <span class="badge bg-success-subtle text-success border border-success"><i class="bi bi-check2"></i> Restocked</span>
                                             <?php endif; ?>
                                         </td>
-                                        <td class="text-end pe-3">
+                                        <td class="text-end pe-3 text-nowrap">
+                                            <?php
+                                                $isReturnSettLocked = !empty($r['settlement_id']) && in_array($r['settlement_status'] ?? '', ['finalized', 'reconciled'], true);
+                                                $canDeleteReturn = !$isReturnSettLocked && (has_permission('returns_edit') || has_permission('returns_create') || has_permission('returns_process') || has_role('admin'));
+                                            ?>
                                             <?php if ((int)($r['stock_settled'] ?? 1) === 0): ?>
                                                 <a href="create.php?settlement_id=<?= $r['settlement_id'] ?>&invoice_id=<?= $r['invoice_id'] ?>&customer_id=<?= $r['customer_id'] ?>&amount=<?= $r['total_amount'] ?>" class="btn btn-sm btn-primary me-1" title="Settle Stock">
                                                     <i class="bi bi-box-seam me-1"></i> Settle
@@ -275,9 +280,17 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 <i class="bi bi-eye"></i>
                                             </a>
                                             <?php if (has_permission('returns_edit') || has_permission('returns_create')): ?>
-                                                <a href="edit.php?id=<?= $r['id'] ?>" class="btn btn-sm btn-outline-warning text-dark" title="Edit Return Voucher">
+                                                <a href="edit.php?id=<?= $r['id'] ?>" class="btn btn-sm btn-outline-warning text-dark me-1" title="Edit Return Voucher">
                                                     <i class="bi bi-pencil-square"></i>
                                                 </a>
+                                            <?php endif; ?>
+                                            <?php if ($canDeleteReturn): ?>
+                                                <button type="button"
+                                                    class="btn btn-sm btn-outline-danger"
+                                                    title="Delete Return &amp; Reverse Stock/Balances"
+                                                    onclick="confirmDeleteReturn(<?= (int)$r['id'] ?>, <?= json_encode((string)$r['return_number']) ?>, <?= json_encode(format_currency((float)$r['total_amount'])) ?>)">
+                                                    <i class="bi bi-trash"></i>
+                                                </button>
                                             <?php endif; ?>
                                         </td>
                                     </tr>
@@ -290,6 +303,20 @@ require_once INCLUDES_PATH . '/topbar.php';
         </div>
     </div>
 </div>
+
+<form method="POST" action="delete.php" id="deleteReturnForm" class="d-none">
+    <input type="hidden" name="id" id="deleteReturnId" value="">
+</form>
+
+<script>
+function confirmDeleteReturn(id, returnNo, amountTxt) {
+    var msg = 'Are you sure you want to permanently delete return ' + returnNo + ' (' + amountTxt + ')?\n\nThis will reverse its warehouse stock, customer ledger balance, GL entry, and linked invoice totals.';
+    dmsConfirm(msg, function() {
+        document.getElementById('deleteReturnId').value = id;
+        document.getElementById('deleteReturnForm').submit();
+    });
+}
+</script>
 
 <?php
 require_once INCLUDES_PATH . '/footer.php';

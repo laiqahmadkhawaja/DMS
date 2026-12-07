@@ -42,6 +42,7 @@ $summary = db_fetch_one("
     SELECT 
         COUNT(cp.id) as total_receipts,
         COALESCE(SUM(cp.amount), 0) as total_amount,
+        COALESCE(SUM(cp.discount_amount), 0) as total_discount,
         COALESCE(SUM(CASE WHEN cp.payment_mode = 'cash' THEN cp.amount ELSE 0 END), 0) as cash_total,
         COALESCE(SUM(CASE WHEN cp.payment_mode IN ('bank_transfer', 'online') THEN cp.amount ELSE 0 END), 0) as bank_total,
         COALESCE(SUM(CASE WHEN cp.payment_mode = 'cheque' THEN cp.amount ELSE 0 END), 0) as cheque_total
@@ -231,6 +232,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         </td>
                                         <td class="text-end fw-bold text-success fs-6" data-sort="<?= (float)$row['amount'] ?>">
                                             <?= format_currency($row['amount']) ?>
+                                            <?php if ((float)($row['discount_amount'] ?? 0) > 0.009): ?>
+                                                <div class="small text-info fw-semibold" style="font-size: 11px;">+ Disc: <?= format_currency($row['discount_amount']) ?></div>
+                                            <?php endif; ?>
                                         </td>
                                         <td class="text-center text-nowrap">
                                             <a href="view_customer_payment.php?id=<?= $row['id'] ?>" class="btn btn-sm btn-outline-info py-0 px-1 me-1" title="View Receipt">
@@ -251,7 +255,12 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <tfoot class="table-light fw-bold">
                                 <tr>
                                     <td colspan="8" class="text-end">Total Period Recovery:</td>
-                                    <td class="text-end text-success fs-6"><?= format_currency($summary['total_amount'] ?? 0) ?></td>
+                                    <td class="text-end text-success fs-6">
+                                        <?= format_currency($summary['total_amount'] ?? 0) ?>
+                                        <?php if ((float)($summary['total_discount'] ?? 0) > 0.009): ?>
+                                            <div class="small text-info" style="font-size: 11px;">+ Disc: <?= format_currency($summary['total_discount']) ?></div>
+                                        <?php endif; ?>
+                                    </td>
                                     <td></td>
                                 </tr>
                             </tfoot>

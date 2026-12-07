@@ -26,9 +26,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $salesmanId  = !empty($_POST['salesman_id']) ? (int)$_POST['salesman_id'] : null;
     $accountId   = (int)($_POST['account_id'] ?? ACC_CASH_MAIN);
     $paymentMode = clean_input($_POST['payment_mode'] ?? 'cash');
-    $amount      = round((float)($_POST['amount'] ?? 0), 2);
-    $referenceNo = clean_input($_POST['reference_no'] ?? '');
-    $remarks     = clean_input($_POST['remarks'] ?? '');
+    $amount         = round((float)($_POST['amount'] ?? 0), 2);
+    $discountAmount = round((float)($_POST['discount_amount'] ?? 0), 2);
+    $referenceNo    = clean_input($_POST['reference_no'] ?? '');
+    $remarks        = clean_input($_POST['remarks'] ?? '');
 
     // Validation
     if (empty($paymentDate) || !strtotime($paymentDate)) {
@@ -40,8 +41,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($accountId <= 0) {
         $errors[] = "Please select an account where funds are deposited.";
     }
-    if ($amount <= 0) {
-        $errors[] = "Payment amount must be greater than zero.";
+    if ($amount < 0 || $discountAmount < 0) {
+        $errors[] = "Payment and discount amounts cannot be negative.";
+    }
+    $totalSettled = round($amount + $discountAmount, 2);
+    if ($totalSettled <= 0) {
+        $errors[] = "Total of Payment Amount and Discount Allowed must be greater than zero.";
     }
 
     if (empty($errors)) {
@@ -60,59 +65,53 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt = db()->prepare("
                 INSERT INTO customer_payments (
                     payment_number, payment_date, customer_id, salesman_id,
-                    amount, payment_mode, account_id, reference_no,
+                    amount, discount_amount, payment_mode, account_id, reference_no,
                     remarks, created_by, created_at
                 ) VALUES (
                     ?, ?, ?, ?,
-                    ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?,
                     ?, ?, NOW()
                 )
             ");
             $stmt->execute([
                 $paymentNumber, $paymentDate, $customerId, $salesmanId,
-                $amount, $paymentMode, $accountId, $referenceNo,
+                $amount, $discountAmount, $paymentMode, $accountId, $referenceNo,
                 $remarks, current_user_id()
             ]);
             $paymentId = (int)db()->lastInsertId();
 
-            // 2. Atomically decrease customer accounts receivable balance
-            update_customer_balance($customerId, $amount, 'decrease');
-
-            // 3. Post Balanced General Ledger Journal Entry
-            // Debit: Cash / Bank Account (Increases Asset)
-            // Credit: Accounts Receivable 1020 (Decreases Receivables Asset)
+            // 2. Post Balanced General Ledger Journal Entry
             $customerLabel = $customer['shop_name'] . ($customer['owner_name'] ? " - {$customer['owner_name']}" : "");
             $journalHeader = [
                 'entry_date'     => $paymentDate,
                 'reference_type' => 'cash_receipt',
                 'reference_id'   => $paymentId,
-                'narration'      => "Customer Payment: {$customerLabel} ({$customer['customer_code']})" . ($remarks ? " | {$remarks}" : "")
+                'narration'      => "Customer Payment: {$customerLabel} ({$customer['customer_code']})"
+                    . ($discountAmount > 0 ? " [Disc: " . format_currency($discountAmount) . "]" : "")
+                    . ($remarks ? " | {$remarks}" : "")
             ];
 
-            $journalLines = [
-                [
-                    'account_id'  => $accountId,
-                    'debit'       => $amount,
-                    'credit'      => 0.00,
-                    'description' => "Received from {$customerLabel} via {$paymentMode}",
-                    'party_type'  => null,
-                    'party_id'    => null
-                ],
-                [
-                    'account_id'  => ACC_RECEIVABLES,
-                    'debit'       => 0.00,
-                    'credit'      => $amount,
-                    'description' => "Credit recovery for {$customerLabel}",
-                    'party_type'  => 'customer',
-                    'party_id'    => $customerId
-                ]
-            ];
+            $journalLines = build_customer_receipt_journal_lines(
+                $customerId,
+                $customerLabel,
+                $amount,
+                $discountAmount,
+                $accountId,
+                $paymentMode
+            );
 
             post_journal_entry($journalHeader, $journalLines);
 
+            // 3. Recalculate customer accounts receivable balance from ledger
+            recalculate_customer_balance($customerId);
+
             db()->commit();
 
-            set_flash('success', "Payment receipt {$paymentNumber} for " . format_currency($amount) . " successfully recorded.");
+            $flashMsg = "Payment receipt {$paymentNumber} recorded: " . format_currency($amount);
+            if ($discountAmount > 0) {
+                $flashMsg .= " + Discount: " . format_currency($discountAmount) . " (Total Settled: " . format_currency($totalSettled) . ")";
+            }
+            set_flash('success', $flashMsg . ".");
             header('Location: view_customer_payment.php?id=' . $paymentId);
             exit;
 
@@ -217,17 +216,30 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 </div>
                             </div>
 
-                            <div class="row g-3 mb-3">
-                                <div class="col-md-6">
-                                    <label class="form-label fw-semibold">Amount Received (Rs.) <span class="text-danger">*</span></label>
+                            <div class="row g-3 mb-2">
+                                <div class="col-md-4">
+                                    <div class="d-flex justify-content-between align-items-center mb-1">
+                                        <label class="form-label fw-semibold mb-0">Amount Received (Rs.) <span class="text-danger">*</span></label>
+                                        <button type="button" id="btnReceiptFillFull" class="btn btn-link btn-sm p-0 text-decoration-none">Full Bal</button>
+                                    </div>
                                     <div class="input-group">
                                         <span class="input-group-text bg-light fw-bold text-navy">Rs.</span>
-                                        <input type="number" step="0.01" min="0.01" name="amount" id="amountInput" class="form-control form-control-lg fw-bold text-success" value="<?= htmlspecialchars($_POST['amount'] ?? '') ?>" placeholder="0.00" required>
+                                        <input type="number" step="0.01" min="0" name="amount" id="amountInput" class="form-control form-control-lg fw-bold text-success" value="<?= htmlspecialchars($_POST['amount'] ?? '') ?>" placeholder="0.00" required>
                                     </div>
                                 </div>
-                                <div class="col-md-6">
+                                <div class="col-md-4">
+                                    <div class="d-flex justify-content-between align-items-center mb-1">
+                                        <label class="form-label fw-semibold mb-0">Discount Allowed (Rs.)</label>
+                                        <button type="button" id="btnReceiptFillDisc" class="btn btn-link btn-sm p-0 text-decoration-none text-info">Rest as Disc</button>
+                                    </div>
+                                    <div class="input-group">
+                                        <span class="input-group-text bg-light fw-bold text-info">Rs.</span>
+                                        <input type="number" step="0.01" min="0" name="discount_amount" id="discountInput" class="form-control form-control-lg fw-bold text-info" value="<?= htmlspecialchars($_POST['discount_amount'] ?? '0.00') ?>" placeholder="0.00">
+                                    </div>
+                                </div>
+                                <div class="col-md-4">
                                     <label class="form-label fw-semibold">Payment Mode <span class="text-danger">*</span></label>
-                                    <select name="payment_mode" class="form-select" required>
+                                    <select name="payment_mode" class="form-select form-select-lg" required>
                                         <option value="cash" <?= (isset($_POST['payment_mode']) && $_POST['payment_mode'] === 'cash') ? 'selected' : '' ?>>Cash (Drawer Collection)</option>
                                         <option value="bank_transfer" <?= (isset($_POST['payment_mode']) && $_POST['payment_mode'] === 'bank_transfer') ? 'selected' : '' ?>>Bank Transfer (Direct Deposit / IBFT)</option>
                                         <option value="cheque" <?= (isset($_POST['payment_mode']) && $_POST['payment_mode'] === 'cheque') ? 'selected' : '' ?>>Party Cheque</option>
@@ -235,6 +247,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     </select>
                                 </div>
                             </div>
+                            <div id="receiptBalancePreview" class="p-2 mb-3 rounded bg-light border small"></div>
 
                             <div class="row g-3 mb-3">
                                 <div class="col-md-6">
@@ -316,6 +329,11 @@ require_once INCLUDES_PATH . '/topbar.php';
 </div>
 
 <script>
+document.addEventListener('DOMContentLoaded', function() {
+    if (typeof window.dmsInitCustomerReceiptPreview === 'function') {
+        window.dmsInitCustomerReceiptPreview();
+    }
+});
 document.addEventListener('keydown', function(e) {
     if (e.key === 'Escape') {
         window.location.href = 'customer_payments.php';

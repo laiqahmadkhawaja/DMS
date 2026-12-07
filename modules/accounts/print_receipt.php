@@ -206,8 +206,9 @@ if (!$payment) {
                         <tr>
                             <td style="background-color: #f8f9fa; font-weight: bold; border: 1px solid #000;">PAYMENT MODE</td>
                             <td style="border: 1px solid #000; text-transform: uppercase; font-weight: bold;">
-                                <?= htmlspecialchars($payment['payment_method']) ?>
-                                <?= !empty($payment['reference_number']) ? ' (Ref: ' . htmlspecialchars($payment['reference_number']) . ')' : '' ?>
+                                <?= htmlspecialchars(str_replace('_', ' ', (string)($payment['payment_mode'] ?? $payment['payment_method'] ?? 'cash'))) ?>
+                                <?php $refNo = $payment['reference_no'] ?? $payment['reference_number'] ?? ''; ?>
+                                <?= !empty($refNo) ? ' (Ref: ' . htmlspecialchars($refNo) . ')' : '' ?>
                             </td>
                             <td style="background-color: #f8f9fa; font-weight: bold; border: 1px solid #000;">BOOKER / ROUTE</td>
                             <td style="border: 1px solid #000;">
@@ -218,6 +219,12 @@ if (!$payment) {
                             <td style="background-color: #f8f9fa; font-weight: bold; border: 1px solid #000;">AMOUNT RECEIVED</td>
                             <td colspan="3" style="border: 1px solid #000; font-size: 16px; font-weight: bold; color: #000; background-color: #f8fafc;">
                                 Rs. <?= number_format((float)$payment['amount'], 2) ?>
+                                <?php if ((float)($payment['discount_amount'] ?? 0) > 0.009): ?>
+                                    <span style="font-size: 13px; margin-left: 12px;">
+                                        | Discount Allowed: Rs. <?= number_format((float)$payment['discount_amount'], 2) ?>
+                                        | Total Settled: Rs. <?= number_format((float)$payment['amount'] + (float)$payment['discount_amount'], 2) ?>
+                                    </span>
+                                <?php endif; ?>
                             </td>
                         </tr>
                         <?php if (!empty($payment['remarks'])): ?>

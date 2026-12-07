@@ -116,9 +116,11 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <i class="bi bi-arrow-left me-1"></i> Back to Bills
                 </a>
                 <?php if ($invoice['status'] !== 'cancelled'): ?>
+                    <?php if (!is_invoice_settled($invoice)): ?>
                     <a href="edit.php?id=<?= $invoice['id'] ?>" class="btn btn-outline-warning btn-sm shadow-sm">
                         <i class="bi bi-pencil me-1"></i> Edit Bill
                     </a>
+                    <?php endif; ?>
                     <?php if (!empty($pendingReturnRow)): ?>
                         <a href="../returns/create.php?settlement_id=<?= (int)($pendingReturnRow['settlement_id'] ?? 0) ?>&invoice_id=<?= $invoice['id'] ?>&customer_id=<?= $invoice['customer_id'] ?>&amount=<?= (float)$pendingReturnRow['total_amount'] ?>"
                            class="btn btn-warning text-dark btn-sm shadow-sm fw-bold">
@@ -321,6 +323,12 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <span><i class="bi bi-arrow-return-left text-warning me-1"></i> Goods Returned:</span>
                                 <span class="fw-bold text-warning"><?= format_currency((float)$invoice['return_amount']) ?></span>
                             </div>
+                            <?php if ((float)($invoice['settlement_discount'] ?? 0) > 0.009): ?>
+                            <div class="d-flex justify-content-between small mt-1">
+                                <span><i class="bi bi-tag text-info me-1"></i> Settlement Discount:</span>
+                                <span class="fw-bold text-info"><?= format_currency((float)$invoice['settlement_discount']) ?></span>
+                            </div>
+                            <?php endif; ?>
                         </div>
 
                         <!-- Customer Ledger Info -->

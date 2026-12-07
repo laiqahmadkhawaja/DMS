@@ -64,6 +64,15 @@ $journalEntry = db_fetch_one("
     WHERE reference_type = 'sales_return' AND reference_id = ?
 ", [$id]);
 
+$isSettlementLocked = false;
+if (!empty($ret['settlement_id'])) {
+    $stStatus = db_fetch_val("SELECT status FROM settlements WHERE id = ?", [(int)$ret['settlement_id']]);
+    if (in_array($stStatus, ['finalized', 'reconciled'], true)) {
+        $isSettlementLocked = true;
+    }
+}
+$canDeleteReturn = !$isSettlementLocked && (has_permission('returns_edit') || has_permission('returns_create') || has_permission('returns_process') || has_role('admin'));
+
 $pageTitle = 'Return Voucher ' . $ret['return_number'];
 $activeMenu = 'returns';
 $breadcrumbs = [
@@ -107,6 +116,13 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <a href="edit.php?id=<?= $ret['id'] ?>" class="btn btn-warning btn-sm text-dark fw-bold shadow-sm">
                         <i class="bi bi-pencil-square me-1"></i> Edit Return
                     </a>
+                <?php endif; ?>
+                <?php if ($canDeleteReturn): ?>
+                    <button type="button"
+                        class="btn btn-outline-danger btn-sm shadow-sm fw-bold"
+                        onclick="dmsConfirm(<?= json_encode('Are you sure you want to permanently delete return ' . $ret['return_number'] . ' (' . format_currency((float)$ret['total_amount']) . ')? This will reverse stock, customer ledger, GL entry, and linked invoice balances.') ?>, function(){ document.getElementById('deleteReturnViewForm').submit(); })">
+                        <i class="bi bi-trash me-1"></i> Delete Return
+                    </button>
                 <?php endif; ?>
                 <a href="print.php?id=<?= $ret['id'] ?>" class="btn btn-primary btn-sm shadow-sm">
                     <i class="bi bi-printer me-1"></i> Print Credit Voucher
@@ -232,6 +248,10 @@ require_once INCLUDES_PATH . '/topbar.php';
 
     </div>
 </div>
+
+<form method="POST" action="delete.php" id="deleteReturnViewForm" class="d-none">
+    <input type="hidden" name="id" value="<?= (int)$ret['id'] ?>">
+</form>
 
 <?php
 require_once INCLUDES_PATH . '/footer.php';

@@ -39,6 +39,11 @@ if (($invoice['status'] ?? '') === 'cancelled') {
     redirect(APP_URL . '/modules/invoices/view.php?id=' . $id);
 }
 
+if (is_invoice_settled($invoice)) {
+    set_flash('danger', 'Settled invoices cannot be edited.');
+    redirect(APP_URL . '/modules/invoices/view.php?id=' . $id);
+}
+
 $items = db_fetch_all("
     SELECT sii.*, p.product_name, p.product_code, p.carton_qty as ctn_ratio, p.pack_qty as pack_ratio,
            p.carton_rate, p.piece_rate, p.retail_carton_rate, p.retail_piece_rate, p.retail_rate, p.wholesale_rate,
