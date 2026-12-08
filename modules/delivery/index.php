@@ -22,6 +22,7 @@ $breadcrumbs = [
 // Filters
 $startDate  = !empty($_GET['start_date']) ? sanitize_input($_GET['start_date']) : date('Y-m-d');
 $endDate    = !empty($_GET['end_date']) ? sanitize_input($_GET['end_date']) : date('Y-m-d');
+$bookerId   = isset($_GET['booker_id']) ? (int)$_GET['booker_id'] : 0;
 $salesmanId = isset($_GET['salesman_id']) ? (int)$_GET['salesman_id'] : 0;
 $status     = sanitize_input($_GET['status'] ?? '');
 $search     = sanitize_input($_GET['q'] ?? '');
@@ -30,6 +31,28 @@ $where = ["dr.run_date BETWEEN ? AND ?"];
 $params = [$startDate, $endDate];
 
 $settledExpr = delivery_run_settled_sql_expr('dr');
+
+if ($bookerId > 0) {
+    $where[] = "(EXISTS (
+        SELECT 1
+        FROM delivery_run_bills drb
+        LEFT JOIN sales_invoices inv ON drb.invoice_id = inv.id
+        LEFT JOIN orders ord_inv ON inv.order_id = ord_inv.id
+        LEFT JOIN customers c_inv ON inv.customer_id = c_inv.id
+        LEFT JOIN customers c_direct ON drb.customer_id = c_direct.id
+        WHERE drb.delivery_run_id = dr.id
+          AND COALESCE(inv.booker_id, ord_inv.booker_id, c_inv.booker_id, c_direct.booker_id) = ?
+    ) OR (
+        dr.load_sheet_id IS NOT NULL AND EXISTS (
+            SELECT 1
+            FROM load_sheet_orders lso
+            JOIN orders o ON lso.order_id = o.id
+            WHERE lso.load_sheet_id = dr.load_sheet_id AND o.booker_id = ?
+        )
+    ))";
+    $params[] = $bookerId;
+    $params[] = $bookerId;
+}
 
 if ($salesmanId > 0) {
     $where[] = "dr.salesman_id = ?";
@@ -94,7 +117,26 @@ $runs = db_fetch_all("
         dr.status,
         dr.route_notes,
         dr.created_at,
-        CASE WHEN {$settledExpr} THEN 1 ELSE 0 END as is_settled
+        CASE WHEN {$settledExpr} THEN 1 ELSE 0 END as is_settled,
+        COALESCE(
+            NULLIF((
+                SELECT GROUP_CONCAT(DISTINCT b.booker_name ORDER BY b.booker_name SEPARATOR ', ')
+                FROM delivery_run_bills drb
+                LEFT JOIN sales_invoices inv ON drb.invoice_id = inv.id
+                LEFT JOIN orders ord_inv ON inv.order_id = ord_inv.id
+                LEFT JOIN customers c_inv ON inv.customer_id = c_inv.id
+                LEFT JOIN customers c_direct ON drb.customer_id = c_direct.id
+                JOIN bookers b ON b.id = COALESCE(inv.booker_id, ord_inv.booker_id, c_inv.booker_id, c_direct.booker_id)
+                WHERE drb.delivery_run_id = dr.id
+            ), ''),
+            (
+                SELECT GROUP_CONCAT(DISTINCT b2.booker_name ORDER BY b2.booker_name SEPARATOR ', ')
+                FROM load_sheet_orders lso
+                JOIN orders o2 ON lso.order_id = o2.id
+                JOIN bookers b2 ON o2.booker_id = b2.id
+                WHERE lso.load_sheet_id = dr.load_sheet_id
+            )
+        ) as booker_names
     FROM delivery_runs dr
     JOIN salesmen s ON dr.salesman_id = s.id
     LEFT JOIN load_sheets ls ON dr.load_sheet_id = ls.id
@@ -104,6 +146,7 @@ $runs = db_fetch_all("
     LIMIT 2000
 ", $params);
 
+$bookers  = db_fetch_all("SELECT id, booker_name FROM bookers WHERE is_deleted = 0 AND is_active = 1 ORDER BY booker_name ASC");
 $salesmen = db_fetch_all("SELECT id, salesman_name FROM salesmen WHERE is_active = 1 ORDER BY salesman_name ASC");
 
 require_once INCLUDES_PATH . '/header.php';
@@ -174,13 +217,24 @@ require_once INCLUDES_PATH . '/topbar.php';
         <div class="card border-0 shadow-sm mb-4">
             <div class="card-body">
                 <form method="GET" action="index.php" class="row g-2 align-items-end">
-                    <div class="col-md-3">
+                    <div class="col-md-2">
                         <label class="form-label small fw-bold">From Date</label>
                         <input type="date" name="start_date" class="form-control form-control-sm" value="<?= htmlspecialchars($startDate) ?>">
                     </div>
-                    <div class="col-md-3">
+                    <div class="col-md-2">
                         <label class="form-label small fw-bold">To Date</label>
                         <input type="date" name="end_date" class="form-control form-control-sm" value="<?= htmlspecialchars($endDate) ?>">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-bold">Booker</label>
+                        <select name="booker_id" class="form-select form-select-sm">
+                            <option value="">-- All Bookers --</option>
+                            <?php foreach ($bookers as $bk): ?>
+                                <option value="<?= $bk['id'] ?>" <?= $bookerId === (int)$bk['id'] ? 'selected' : '' ?>>
+                                    <?= htmlspecialchars($bk['booker_name']) ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
                     </div>
                     <div class="col-md-3">
                         <label class="form-label small fw-bold">Salesman</label>
@@ -193,7 +247,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <?php endforeach; ?>
                         </select>
                     </div>
-                    <div class="col-md-3 d-flex gap-2">
+                    <div class="col-md-2 d-flex gap-2">
                         <button type="submit" class="btn btn-sm btn-primary flex-grow-1">
                             <i class="bi bi-filter"></i> Filter
                         </button>
@@ -219,6 +273,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <tr>
                                 <th class="ps-3">Sheet #</th>
                                 <th data-dt-type="date">Date</th>
+                                <th>Booker</th>
                                 <th>Salesman</th>
                                 <th>Source / Type</th>
                                 <th class="text-center" data-dt-type="number">Total Bills</th>
@@ -230,7 +285,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <tbody>
                             <?php if (empty($runs)): ?>
                                 <tr>
-                                    <td colspan="8" class="text-center py-5 text-muted">
+                                    <td colspan="9" class="text-center py-5 text-muted">
                                         <i class="bi bi-inbox fs-2 d-block mb-2 text-secondary"></i>
                                         No credit sheets found for the selected criteria.
                                     </td>
@@ -244,6 +299,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                             </a>
                                         </td>
                                         <td data-sort="<?= strtotime($r['run_date']) ?>"><?= date('d-M-Y', strtotime($r['run_date'])) ?></td>
+                                        <td class="fw-semibold text-dark"><?= htmlspecialchars($r['booker_names'] ?: '-') ?></td>
                                         <td class="fw-semibold text-dark"><?= htmlspecialchars($r['salesman_name']) ?></td>
                                         <td>
                                             <?php if ($r['run_type'] === 'manual'): ?>

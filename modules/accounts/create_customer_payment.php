@@ -24,7 +24,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $paymentDate = clean_input($_POST['payment_date'] ?? date('Y-m-d'));
     $customerId  = (int)($_POST['customer_id'] ?? 0);
     $salesmanId  = !empty($_POST['salesman_id']) ? (int)$_POST['salesman_id'] : null;
-    $accountId   = (int)($_POST['account_id'] ?? ACC_CASH_MAIN);
+    $accountId   = (int)($_POST['account_id'] ?? 0);
+    if ($accountId <= 0) {
+        $accountId = resolve_default_cash_account_id();
+    }
     $paymentMode = clean_input($_POST['payment_mode'] ?? 'cash');
     $amount         = round((float)($_POST['amount'] ?? 0), 2);
     $discountAmount = round((float)($_POST['discount_amount'] ?? 0), 2);

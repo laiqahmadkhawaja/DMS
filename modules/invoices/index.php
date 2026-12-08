@@ -29,7 +29,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['action'] ?? '') ==
 
     $invId          = (int)($_POST['invoice_id'] ?? 0);
     $settleDate     = sanitize_input($_POST['settle_date'] ?? date('Y-m-d'));
-    $depositAccId   = (int)($_POST['deposit_account_id'] ?? ACC_CASH_MAIN);
+    $depositAccId   = (int)($_POST['deposit_account_id'] ?? 0);
+    if ($depositAccId <= 0) {
+        $depositAccId = resolve_default_cash_account_id();
+    }
     $paymentMode    = sanitize_input($_POST['payment_mode'] ?? 'cash');
     $amountReceived = (float)($_POST['amount_received'] ?? 0);
     $discountAmount = (float)($_POST['discount_amount'] ?? 0);
@@ -660,8 +663,9 @@ function batchPrintSelected() {
                         <div class="col-12">
                             <label class="form-label small fw-bold">Deposit Into Account <span class="text-danger">*</span></label>
                             <select name="deposit_account_id" id="dsDepositAccount" class="form-select form-select-sm" required>
+                                <?php $defaultCashId = resolve_default_cash_account_id(); ?>
                                 <?php foreach ($liquidAccounts as $acc): ?>
-                                    <option value="<?= (int)$acc['id'] ?>" <?= ((int)$acc['id'] === ACC_CASH_MAIN) ? 'selected' : '' ?>>
+                                    <option value="<?= (int)$acc['id'] ?>" <?= ((int)$acc['id'] === $defaultCashId) ? 'selected' : '' ?>>
                                         <?= htmlspecialchars($acc['account_code'] . ' - ' . $acc['account_name']) ?>
                                     </option>
                                 <?php endforeach; ?>

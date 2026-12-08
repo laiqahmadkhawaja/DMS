@@ -56,7 +56,7 @@ try {
     $has4020 = (int)$db->query("SELECT COUNT(*) FROM accounts WHERE id = 4020 OR account_code = '4020'")->fetchColumn();
     if ($has4020 === 0) {
         $db->exec("
-            INSERT INTO accounts (id, account_code, account_name, account_type, sub_type, description, is_active, created_at)
+            INSERT INTO accounts (id, account_code, account_name, account_type, sub_type, notes, is_active, created_at)
             VALUES (4020, '4020', 'Sales Discounts Allowed', 'revenue', 'sales_discount', 'Contra-revenue account tracking customer discounts given', 1, NOW())
         ");
         echo " - Created Account 4020 (Sales Discounts Allowed)." . PHP_EOL;

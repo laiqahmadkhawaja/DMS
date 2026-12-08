@@ -315,6 +315,60 @@ function get_account_by_id(int $id): ?array {
 }
 
 /**
+ * Resolve a valid active Cash account ID, preferring ACC_CASH_MAIN (1001)
+ * when present, otherwise falling back to the first active cash/bank/wallet account.
+ */
+function resolve_default_cash_account_id(): int {
+    $preferred = (int)ACC_CASH_MAIN;
+    $exists = (int)db_fetch_val("SELECT id FROM accounts WHERE id = ? AND is_active = 1 LIMIT 1", [$preferred]);
+    if ($exists > 0) {
+        return $exists;
+    }
+
+    $cashId = (int)db_fetch_val("
+        SELECT id FROM accounts
+        WHERE is_active = 1 AND sub_type = 'cash'
+        ORDER BY is_system DESC, account_code ASC, id ASC
+        LIMIT 1
+    ");
+    if ($cashId > 0) {
+        return $cashId;
+    }
+
+    $liquidId = (int)db_fetch_val("
+        SELECT id FROM accounts
+        WHERE is_active = 1 AND sub_type IN ('bank', 'wallet')
+        ORDER BY account_code ASC, id ASC
+        LIMIT 1
+    ");
+    return $liquidId > 0 ? $liquidId : $preferred;
+}
+
+/**
+ * Resolve a valid active Bank/Cash account ID, preferring ACC_BANK_MAIN (1010)
+ * when present, otherwise falling back to the first active bank/cash/wallet account.
+ */
+function resolve_default_bank_account_id(): int {
+    $preferred = (int)ACC_BANK_MAIN;
+    $exists = (int)db_fetch_val("SELECT id FROM accounts WHERE id = ? AND is_active = 1 LIMIT 1", [$preferred]);
+    if ($exists > 0) {
+        return $exists;
+    }
+
+    $bankId = (int)db_fetch_val("
+        SELECT id FROM accounts
+        WHERE is_active = 1 AND sub_type = 'bank'
+        ORDER BY is_system DESC, account_code ASC, id ASC
+        LIMIT 1
+    ");
+    if ($bankId > 0) {
+        return $bankId;
+    }
+
+    return resolve_default_cash_account_id();
+}
+
+/**
  * Get account details by code
  */
 function get_account_by_code(string $code): ?array {

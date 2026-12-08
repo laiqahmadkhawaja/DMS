@@ -31,9 +31,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $salesmanId  = !empty($_POST['salesman_id']) ? (int)$_POST['salesman_id'] : null;
     $areaId      = (int)($_POST['area_id'] ?? 0);
     $paymentType = sanitize_input($_POST['payment_type'] ?? 'credit'); // 'cash' or 'credit'
-    $depositAccountId = (int)($_POST['deposit_account_id'] ?? 1001);
+    $depositAccountId = (int)($_POST['deposit_account_id'] ?? 0);
     if ($depositAccountId <= 0) {
-        $depositAccountId = 1001;
+        $depositAccountId = resolve_default_cash_account_id();
     }
     $remarks     = sanitize_input($_POST['remarks'] ?? '');
     $itemsData   = $_POST['items'] ?? [];

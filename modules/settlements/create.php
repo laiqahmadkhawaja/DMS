@@ -270,9 +270,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             // 3. Insert cash_submissions (Office Cash Drawer Handover)
-            $cashDepositAcc = (int)($_POST['cash_account_id'] ?? ACC_CASH_MAIN);
+            $cashDepositAcc = (int)($_POST['cash_account_id'] ?? 0);
             if ($cashDepositAcc <= 0) {
-                $cashDepositAcc = ACC_CASH_MAIN;
+                $cashDepositAcc = resolve_default_cash_account_id();
             }
 
             if ($totalCash > 0) {
@@ -496,6 +496,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     WHERE sub_type IN ('cash', 'bank', 'wallet') AND is_active = 1 
                                     ORDER BY CASE sub_type WHEN 'cash' THEN 1 WHEN 'bank' THEN 2 WHEN 'wallet' THEN 3 END, account_code ASC
                                 ");
+                                $defaultCashId = resolve_default_cash_account_id();
                                 $sGrp = ['cash' => [], 'bank' => [], 'wallet' => []];
                                 foreach ($settleLiquidAccounts as $sla) {
                                     $sGrp[$sla['sub_type']][] = $sla;
@@ -505,7 +506,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <?php if (!empty($sGrp['cash'])): ?>
                                     <optgroup label="💵 Cash in Hand / Drawers">
                                         <?php foreach ($sGrp['cash'] as $sla): ?>
-                                            <option value="<?= $sla['id'] ?>" <?= ($sla['id'] == ACC_CASH_MAIN) ? 'selected' : '' ?>>
+                                            <option value="<?= $sla['id'] ?>" <?= ((int)$sla['id'] === $defaultCashId) ? 'selected' : '' ?>>
                                                 <?= htmlspecialchars($sla['account_code']) ?> - <?= htmlspecialchars($sla['account_name']) ?> [Bal: <?= format_currency($sla['current_balance']) ?>]
                                             </option>
                                         <?php endforeach; ?>

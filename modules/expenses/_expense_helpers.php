@@ -35,7 +35,10 @@ function get_expense_payment_accounts(): array {
 function parse_and_validate_expense_request(array $post, bool $isPartnerEnabled, array $activePartners): array {
     $expenseDate = clean_input($post['expense_date'] ?? date('Y-m-d'));
     $categoryId  = (int)($post['expense_category_id'] ?? 0);
-    $paidFromAcc = (int)($post['paid_from_account_id'] ?? ACC_CASH_MAIN);
+    $paidFromAcc = (int)($post['paid_from_account_id'] ?? 0);
+    if ($paidFromAcc <= 0) {
+        $paidFromAcc = resolve_default_cash_account_id();
+    }
     $paymentMode = clean_input($post['payment_mode'] ?? 'cash');
     $amount      = round((float)($post['amount'] ?? 0), 2);
     $payeeName   = clean_input($post['payee_name'] ?? '');

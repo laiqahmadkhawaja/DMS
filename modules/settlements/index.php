@@ -22,12 +22,46 @@ $breadcrumbs = [
 // Filters
 $startDate  = !empty($_GET['start_date']) ? sanitize_input($_GET['start_date']) : date('Y-m-d');
 $endDate    = !empty($_GET['end_date']) ? sanitize_input($_GET['end_date']) : date('Y-m-d');
+$bookerId   = isset($_GET['booker_id']) ? (int)$_GET['booker_id'] : 0;
 $salesmanId = isset($_GET['salesman_id']) ? (int)$_GET['salesman_id'] : 0;
 $status     = sanitize_input($_GET['status'] ?? '');
 $search     = sanitize_input($_GET['q'] ?? '');
 
 $where = ["st.settlement_date BETWEEN ? AND ?"];
 $params = [$startDate, $endDate];
+
+if ($bookerId > 0) {
+    $where[] = "(EXISTS (
+        SELECT 1
+        FROM settlement_items si
+        JOIN sales_invoices inv ON si.invoice_id = inv.id
+        LEFT JOIN orders ord_inv ON inv.order_id = ord_inv.id
+        LEFT JOIN customers c_inv ON inv.customer_id = c_inv.id
+        WHERE si.settlement_id = st.id
+          AND COALESCE(inv.booker_id, ord_inv.booker_id, c_inv.booker_id) = ?
+    ) OR (
+        st.delivery_run_id IS NOT NULL AND EXISTS (
+            SELECT 1
+            FROM delivery_run_bills drb
+            LEFT JOIN sales_invoices inv2 ON drb.invoice_id = inv2.id
+            LEFT JOIN orders ord2 ON inv2.order_id = ord2.id
+            LEFT JOIN customers c_inv2 ON inv2.customer_id = c_inv2.id
+            LEFT JOIN customers c_dir2 ON drb.customer_id = c_dir2.id
+            WHERE drb.delivery_run_id = st.delivery_run_id
+              AND COALESCE(inv2.booker_id, ord2.booker_id, c_inv2.booker_id, c_dir2.booker_id) = ?
+        )
+    ) OR (
+        st.load_sheet_id IS NOT NULL AND EXISTS (
+            SELECT 1
+            FROM load_sheet_orders lso
+            JOIN orders o ON lso.order_id = o.id
+            WHERE lso.load_sheet_id = st.load_sheet_id AND o.booker_id = ?
+        )
+    ))";
+    $params[] = $bookerId;
+    $params[] = $bookerId;
+    $params[] = $bookerId;
+}
 
 if ($salesmanId > 0) {
     $where[] = "st.salesman_id = ?";
@@ -90,7 +124,35 @@ $settlements = db_fetch_all("
         st.total_returns_amount,
         st.difference_amount,
         st.status,
-        st.created_at
+        st.created_at,
+        COALESCE(
+            NULLIF((
+                SELECT GROUP_CONCAT(DISTINCT b.booker_name ORDER BY b.booker_name SEPARATOR ', ')
+                FROM settlement_items si
+                JOIN sales_invoices inv ON si.invoice_id = inv.id
+                LEFT JOIN orders ord_inv ON inv.order_id = ord_inv.id
+                LEFT JOIN customers c_inv ON inv.customer_id = c_inv.id
+                JOIN bookers b ON b.id = COALESCE(inv.booker_id, ord_inv.booker_id, c_inv.booker_id)
+                WHERE si.settlement_id = st.id
+            ), ''),
+            NULLIF((
+                SELECT GROUP_CONCAT(DISTINCT b2.booker_name ORDER BY b2.booker_name SEPARATOR ', ')
+                FROM delivery_run_bills drb
+                LEFT JOIN sales_invoices inv2 ON drb.invoice_id = inv2.id
+                LEFT JOIN orders ord2 ON inv2.order_id = ord2.id
+                LEFT JOIN customers c_inv2 ON inv2.customer_id = c_inv2.id
+                LEFT JOIN customers c_dir2 ON drb.customer_id = c_dir2.id
+                JOIN bookers b2 ON b2.id = COALESCE(inv2.booker_id, ord2.booker_id, c_inv2.booker_id, c_dir2.booker_id)
+                WHERE drb.delivery_run_id = st.delivery_run_id
+            ), ''),
+            (
+                SELECT GROUP_CONCAT(DISTINCT b3.booker_name ORDER BY b3.booker_name SEPARATOR ', ')
+                FROM load_sheet_orders lso
+                JOIN orders o3 ON lso.order_id = o3.id
+                JOIN bookers b3 ON o3.booker_id = b3.id
+                WHERE lso.load_sheet_id = st.load_sheet_id
+            )
+        ) as booker_names
     FROM settlements st
     JOIN salesmen s ON st.salesman_id = s.id
     LEFT JOIN delivery_runs dr ON st.delivery_run_id = dr.id
@@ -100,6 +162,7 @@ $settlements = db_fetch_all("
     LIMIT 2000
 ", $params);
 
+$bookers  = db_fetch_all("SELECT id, booker_name FROM bookers WHERE is_deleted = 0 AND is_active = 1 ORDER BY booker_name ASC");
 $salesmen = db_fetch_all("SELECT id, salesman_name FROM salesmen WHERE is_active = 1 ORDER BY salesman_name ASC");
 
 require_once INCLUDES_PATH . '/header.php';
@@ -171,13 +234,24 @@ require_once INCLUDES_PATH . '/topbar.php';
         <div class="card border-0 shadow-sm mb-4">
             <div class="card-body">
                 <form method="GET" action="index.php" class="row g-2 align-items-end">
-                    <div class="col-md-3">
+                    <div class="col-md-2">
                         <label class="form-label small fw-bold">From Date</label>
                         <input type="date" name="start_date" class="form-control form-control-sm" value="<?= htmlspecialchars($startDate) ?>">
                     </div>
-                    <div class="col-md-3">
+                    <div class="col-md-2">
                         <label class="form-label small fw-bold">To Date</label>
                         <input type="date" name="end_date" class="form-control form-control-sm" value="<?= htmlspecialchars($endDate) ?>">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-bold">Order Booker</label>
+                        <select name="booker_id" class="form-select form-select-sm">
+                            <option value="">-- All Bookers --</option>
+                            <?php foreach ($bookers as $bk): ?>
+                                <option value="<?= $bk['id'] ?>" <?= $bookerId === (int)$bk['id'] ? 'selected' : '' ?>>
+                                    <?= htmlspecialchars($bk['booker_name']) ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
                     </div>
                     <div class="col-md-3">
                         <label class="form-label small fw-bold">Salesman</label>
@@ -190,7 +264,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <?php endforeach; ?>
                         </select>
                     </div>
-                    <div class="col-md-3 d-flex gap-2">
+                    <div class="col-md-2 d-flex gap-2">
                         <button type="submit" class="btn btn-sm btn-primary flex-grow-1">
                             <i class="bi bi-filter"></i> Filter
                         </button>
@@ -216,6 +290,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <tr>
                                 <th class="ps-3">Settlement #</th>
                                 <th data-dt-type="date">Date</th>
+                                <th>Order Booker</th>
                                 <th>Salesman</th>
                                 <th class="text-end" data-dt-type="number">Total Bills</th>
                                 <th class="text-end text-success" data-dt-type="number">Cash Received</th>
@@ -229,7 +304,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <tbody>
                             <?php if (empty($settlements)): ?>
                                 <tr>
-                                    <td colspan="10" class="text-center py-5 text-muted">
+                                    <td colspan="11" class="text-center py-5 text-muted">
                                         <i class="bi bi-inbox fs-2 d-block mb-2 text-secondary"></i>
                                         No settlement records found for this period.
                                     </td>
@@ -245,6 +320,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                             </a>
                                         </td>
                                         <td data-sort="<?= strtotime($st['settlement_date']) ?>"><?= date('d-M-Y', strtotime($st['settlement_date'])) ?></td>
+                                        <td class="fw-semibold text-dark"><?= htmlspecialchars($st['booker_names'] ?: '-') ?></td>
                                         <td class="fw-semibold text-dark"><?= htmlspecialchars($st['salesman_name']) ?></td>
                                         <td class="text-end fw-bold text-dark" data-sort="<?= (float)$st['total_invoices_amount'] ?>"><?= format_currency((float)$st['total_invoices_amount']) ?></td>
                                         <td class="text-end fw-bold text-success" data-sort="<?= (float)$st['total_cash_received'] ?>"><?= format_currency((float)$st['total_cash_received']) ?></td>
