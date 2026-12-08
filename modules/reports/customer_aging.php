@@ -74,6 +74,31 @@ foreach ($customerInvoicesMap as $cid => $invs) {
     }
 }
 
+// Fetch non-invoice customer receivable debits (e.g. manual_journal, opening JVs) so they age by entry_date
+$nonInvoiceDebitsRaw = db_fetch_all("
+    SELECT
+        jel.party_id as customer_id,
+        je.entry_date,
+        jel.debit
+    FROM journal_entry_lines jel
+    JOIN journal_entries je ON je.id = jel.journal_entry_id
+    WHERE jel.party_type = 'customer'
+      AND jel.party_id IS NOT NULL
+      AND jel.debit > 0.01
+      AND je.is_posted = 1
+      AND je.reference_type NOT IN ('sales_invoice', 'invoice', 'settlement')
+    ORDER BY je.entry_date DESC, je.id DESC
+");
+
+$customerNonInvDebitsMap = [];
+foreach ($nonInvoiceDebitsRaw as $nd) {
+    $cid = (int)$nd['customer_id'];
+    $customerNonInvDebitsMap[$cid][] = [
+        'entry_date' => $nd['entry_date'],
+        'debit'      => (float)$nd['debit']
+    ];
+}
+
 $params = [];
 $where = "c.is_deleted = 0";
 
@@ -174,6 +199,7 @@ foreach ($customersRaw as $c) {
             $amt = (float)($inv['supplier_credits'][$supplierFilter] ?? 0.0);
         } else {
             $amt = (float)$inv['total_outstanding'];
+            $amt = min($amt, max(0.0, $bal - $allocated));
         }
 
         if ($amt <= 0.01) continue;
@@ -190,10 +216,28 @@ foreach ($customersRaw as $c) {
         $allocated += $amt;
     }
 
-    // Any remaining balance not covered by recent invoices is older opening credit (60+ days)
-    $remainder = $bal - $allocated;
-    if ($remainder > 0) {
-        $cPlus += $remainder;
+    // Allocate any remaining balance (e.g. Manual Journal / Opening JV) by its entry_date before defaulting to 60+ days
+    $remainder = round($bal - $allocated, 2);
+    if ($remainder > 0.01) {
+        $nonInvDebits = $customerNonInvDebitsMap[$cid] ?? [];
+        foreach ($nonInvDebits as $nd) {
+            if ($remainder <= 0.01) break;
+            $take = min($remainder, (float)$nd['debit']);
+            $days = max(0, (int)floor(($todayTs - strtotime($nd['entry_date'])) / 86400));
+            if ($days <= 15) {
+                $c15 += $take;
+            } elseif ($days <= 30) {
+                $c30 += $take;
+            } elseif ($days <= 60) {
+                $c60 += $take;
+            } else {
+                $cPlus += $take;
+            }
+            $remainder = round($remainder - $take, 2);
+        }
+        if ($remainder > 0.01) {
+            $cPlus += $remainder;
+        }
     }
 
     $c['b_15']   = max(0, $c15);
@@ -335,7 +379,7 @@ require_once INCLUDES_PATH . '/topbar.php';
         </div>
 
         <!-- Metric Cards -->
-        <div class="row g-3 mb-4">
+        <div class="row g-3 mb-4 aging-kpi-row">
             <div class="col-md-3 col-sm-6">
                 <div class="card border-0 shadow-sm bg-white p-3 h-100 border-start border-4 border-warning">
                     <div class="text-muted small fw-semibold text-uppercase">
@@ -389,22 +433,22 @@ require_once INCLUDES_PATH . '/topbar.php';
                 </div>
 
                 <div class="table-responsive">
-                    <table class="table table-bordered align-middle text-nowrap mb-0">
+                    <table class="table table-bordered align-middle text-nowrap mb-0 aging-table">
                         <thead class="table-secondary border-dark text-dark fw-bold">
                             <tr>
-                                <th style="width: 45px;" class="text-center">Sr.</th>
+                                <th style="width: 36px;" class="text-center">Sr.</th>
                                 <th>Booker / Shop Name</th>
                                 <th>Address / Route</th>
                                 <?php if ($supplierFilter === 0): ?>
                                     <?php foreach ($suppliers as $s): ?>
-                                        <th class="text-end bg-light text-dark" style="width: 105px;"><?= htmlspecialchars($s['supplier_name']) ?> Udhar</th>
+                                        <th class="text-end bg-light text-dark num-col" style="width: 105px;"><?= htmlspecialchars($s['supplier_name']) ?> Udhar</th>
                                     <?php endforeach; ?>
                                 <?php endif; ?>
-                                <th class="text-end">0 - 15 Days</th>
-                                <th class="text-end">16 - 30 Days</th>
-                                <th class="text-end">31 - 60 Days</th>
-                                <th class="text-end">60+ Days</th>
-                                <th class="text-end" style="background-color: #e5b800; color: #000; width: 140px;">Total Udhar</th>
+                                <th class="text-end num-col">0 - 15 Days</th>
+                                <th class="text-end num-col">16 - 30 Days</th>
+                                <th class="text-end num-col">31 - 60 Days</th>
+                                <th class="text-end num-col">60+ Days</th>
+                                <th class="text-end num-col" style="background-color: #e5b800; color: #000; width: 130px;">Total Udhar</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -427,24 +471,24 @@ require_once INCLUDES_PATH . '/topbar.php';
                                             <?php foreach ($suppliers as $s): 
                                                 $sBal = $row['supplier_balances'][(int)$s['id']] ?? 0.0;
                                             ?>
-                                                <td class="text-end fw-semibold small">
+                                                <td class="text-end fw-semibold small num-col">
                                                     <?= $sBal > 0 ? number_format($sBal, 0) : '—' ?>
                                                 </td>
                                             <?php endforeach; ?>
                                         <?php endif; ?>
-                                        <td class="text-end text-muted small">
+                                        <td class="text-end text-muted small num-col">
                                             <?= $row['b_15'] > 0 ? number_format($row['b_15'], 0) : '—' ?>
                                         </td>
-                                        <td class="text-end text-muted small">
+                                        <td class="text-end text-muted small num-col">
                                             <?= $row['b_30'] > 0 ? number_format($row['b_30'], 0) : '—' ?>
                                         </td>
-                                        <td class="text-end text-muted small">
+                                        <td class="text-end text-muted small num-col">
                                             <?= $row['b_60'] > 0 ? number_format($row['b_60'], 0) : '—' ?>
                                         </td>
-                                        <td class="text-end text-danger fw-semibold small">
+                                        <td class="text-end text-danger fw-semibold small num-col">
                                             <?= $row['b_plus'] > 0 ? number_format($row['b_plus'], 0) : '—' ?>
                                         </td>
-                                        <td class="text-end fw-bold text-navy fs-6" style="background-color: #fff9e6;">
+                                        <td class="text-end fw-bold text-navy fs-6 num-col" style="background-color: #fff9e6;">
                                             <?= number_format($row['display_balance'], 0) ?>
                                         </td>
                                     </tr>
@@ -456,14 +500,14 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <td colspan="3" class="text-center text-uppercase fs-6">Total Parties Credit:</td>
                                 <?php if ($supplierFilter === 0): ?>
                                     <?php foreach ($suppliers as $s): ?>
-                                        <td class="text-end"><?= number_format($grandTotals['suppliers'][(int)$s['id']] ?? 0.0, 0) ?></td>
+                                        <td class="text-end num-col"><?= number_format($grandTotals['suppliers'][(int)$s['id']] ?? 0.0, 0) ?></td>
                                     <?php endforeach; ?>
                                 <?php endif; ?>
-                                <td class="text-end"><?= number_format($grandTotals['current_15'], 0) ?></td>
-                                <td class="text-end"><?= number_format($grandTotals['days_16_30'], 0) ?></td>
-                                <td class="text-end"><?= number_format($grandTotals['days_31_60'], 0) ?></td>
-                                <td class="text-end text-danger"><?= number_format($grandTotals['days_60_plus'], 0) ?></td>
-                                <td class="text-end fs-5" style="background-color: #e5b800; color: #000;">
+                                <td class="text-end num-col"><?= number_format($grandTotals['current_15'], 0) ?></td>
+                                <td class="text-end num-col"><?= number_format($grandTotals['days_16_30'], 0) ?></td>
+                                <td class="text-end num-col"><?= number_format($grandTotals['days_31_60'], 0) ?></td>
+                                <td class="text-end text-danger num-col"><?= number_format($grandTotals['days_60_plus'], 0) ?></td>
+                                <td class="text-end fs-5 num-col" style="background-color: #e5b800; color: #000;">
                                     <?= number_format($grandTotals['total_balance'], 0) ?>
                                 </td>
                             </tr>
@@ -492,11 +536,41 @@ require_once INCLUDES_PATH . '/topbar.php';
 
 <style>
 @media print {
+    /* Let the user freely switch between Portrait and Landscape in the browser Print dialog */
+    @page {
+        size: auto;
+        margin: 5mm !important;
+    }
     body { background-color: #fff !important; }
     .no-print, .dms-sidebar, .dms-topbar { display: none !important; }
     .content-wrapper { margin-left: 0 !important; padding: 0 !important; width: 100% !important; }
     .card { border: none !important; box-shadow: none !important; }
     .print-container { width: 100% !important; max-width: 100% !important; padding: 0 !important; }
+    .aging-kpi-row { display: flex !important; flex-wrap: nowrap !important; margin-bottom: 8px !important; }
+    .aging-kpi-row > div { flex: 1 1 0 !important; width: auto !important; max-width: 25% !important; padding: 0 4px !important; }
+    .aging-kpi-row .card { padding: 6px 8px !important; border: 1px solid #ddd !important; }
+    .table-responsive { overflow: visible !important; width: 100% !important; }
+    .aging-table {
+        width: 100% !important;
+        table-layout: auto !important;
+        font-size: 9px !important;
+    }
+    .aging-table th,
+    .aging-table td {
+        white-space: normal !important;
+        word-break: break-word;
+        padding: 2px 3px !important;
+        font-size: 9px !important;
+    }
+    .aging-table th.num-col,
+    .aging-table td.num-col {
+        white-space: nowrap !important;
+        width: 1% !important;
+    }
+    .aging-table .fs-5,
+    .aging-table .fs-6 {
+        font-size: 10px !important;
+    }
 }
 </style>
 

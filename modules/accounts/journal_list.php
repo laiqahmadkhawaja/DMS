@@ -222,6 +222,11 @@ require_once INCLUDES_PATH . '/topbar.php';
                                             <a href="journal_view.php?id=<?= $row['id'] ?>" class="btn btn-sm btn-outline-primary" title="View Voucher">
                                                 <i class="bi bi-eye"></i>
                                             </a>
+                                            <?php if (is_manual_journal_editable($row)): ?>
+                                                <a href="journal_edit.php?id=<?= $row['id'] ?>" class="btn btn-sm btn-outline-warning" title="Edit Manual JV">
+                                                    <i class="bi bi-pencil-square"></i>
+                                                </a>
+                                            <?php endif; ?>
                                         </td>
                                     </tr>
                                 <?php endforeach; ?>

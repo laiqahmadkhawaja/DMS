@@ -33,47 +33,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $errors[] = "Voucher narration / explanation is required.";
     }
 
-    $validLines = [];
-    $sumDebit = 0.0;
-    $sumCredit = 0.0;
-
-    foreach ($accounts as $idx => $accId) {
-        $accId = (int)$accId;
-        $d = round((float)($debits[$idx] ?? 0), 2);
-        $c = round((float)($credits[$idx] ?? 0), 2);
-        $desc = clean_input($descs[$idx] ?? '');
-        $partyRaw = clean_input($parties[$idx] ?? '');
-
-        if ($accId > 0 && ($d > 0 || $c > 0)) {
-            $partyType = null;
-            $partyId = null;
-
-            if ($partyRaw) {
-                $parts = explode(':', $partyRaw);
-                if (count($parts) === 2) {
-                    $partyType = $parts[0];
-                    $partyId = (int)$parts[1];
-                }
-            }
-
-            $validLines[] = [
-                'account_id'  => $accId,
-                'debit'       => $d,
-                'credit'      => $c,
-                'description' => $desc ?: $narration,
-                'party_type'  => $partyType,
-                'party_id'    => $partyId
-            ];
-
-            $sumDebit += $d;
-            $sumCredit += $c;
-        }
-    }
-
-    if (count($validLines) < 2) {
-        $errors[] = "A journal entry must contain at least two valid lines with debit/credit entries.";
-    } elseif (abs($sumDebit - $sumCredit) > 0.01) {
-        $errors[] = "Unbalanced voucher: Total Debits (" . format_currency($sumDebit) . ") does not equal Total Credits (" . format_currency($sumCredit) . "). Difference: " . format_currency(abs($sumDebit - $sumCredit));
+    $parsed = parse_manual_journal_post_lines($accounts, $debits, $credits, $descs, $parties, $narration);
+    $validLines = $parsed['validLines'];
+    if (!empty($parsed['errors'])) {
+        $errors = array_merge($errors, $parsed['errors']);
     }
 
     if (empty($errors)) {
@@ -88,6 +51,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ];
 
             $journalId = post_journal_entry($header, $validLines);
+            sync_journal_parties_and_accounts($validLines);
 
             db()->commit();
 

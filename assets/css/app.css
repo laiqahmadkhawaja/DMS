@@ -1583,7 +1583,7 @@ table.dms-datatable tbody tr.dms-dt-hidden {
         display: none !important;
     }
 
-    .dms-wrapper, .dms-main, .dms-content, .dms-main-content, .content-wrapper {
+    .dms-wrapper, .dms-main, .dms-content, .dms-main-content, .content-wrapper, .table-responsive {
         display: block !important;
         width: 100% !important;
         height: auto !important;

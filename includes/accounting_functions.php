@@ -1076,3 +1076,362 @@ function delete_sales_return_safely(int $returnId, int $userId = 0): array {
         throw $e;
     }
 }
+
+/**
+ * Determine whether a journal entry header represents an editable pure manual JV.
+ *
+ * System-generated JVs and manual_journal entries tied to an external reference_id
+ * (e.g. stock adjustments) remain read-only so subledgers and stock never desync.
+ */
+function is_manual_journal_editable(?array $entry): bool {
+    return $entry !== null
+        && ($entry['reference_type'] ?? '') === 'manual_journal'
+        && empty($entry['reference_id']);
+}
+
+/**
+ * Recalculate GL account and party subledger balances across all given journal lines.
+ *
+ * @param array $lines
+ * @param array $extraAccountIds
+ * @param array $extraCustomerIds
+ * @param array $extraSupplierIds
+ * @param array $extraPartnerIds
+ * @return void
+ */
+function sync_journal_parties_and_accounts(
+    array $lines,
+    array $extraAccountIds = [],
+    array $extraCustomerIds = [],
+    array $extraSupplierIds = [],
+    array $extraPartnerIds = []
+): void {
+    $accountIds = [];
+    $customerIds = [];
+    $supplierIds = [];
+    $partnerIds = [];
+
+    $collectId = static function (array &$bucket, $rawId): void {
+        $id = (int)$rawId;
+        if ($id > 0) {
+            $bucket[$id] = $id;
+        }
+    };
+
+    foreach ($extraAccountIds as $aid) {
+        $collectId($accountIds, $aid);
+    }
+    foreach ($extraCustomerIds as $cid) {
+        $collectId($customerIds, $cid);
+    }
+    foreach ($extraSupplierIds as $sid) {
+        $collectId($supplierIds, $sid);
+    }
+    foreach ($extraPartnerIds as $pid) {
+        $collectId($partnerIds, $pid);
+    }
+
+    foreach ($lines as $line) {
+        $collectId($accountIds, $line['account_id'] ?? 0);
+        $partyType = $line['party_type'] ?? null;
+        $partyId = (int)($line['party_id'] ?? 0);
+        if ($partyId <= 0 || !$partyType) {
+            continue;
+        }
+        if ($partyType === 'customer') {
+            $customerIds[$partyId] = $partyId;
+        } elseif ($partyType === 'supplier') {
+            $supplierIds[$partyId] = $partyId;
+        } elseif ($partyType === 'partner') {
+            $partnerIds[$partyId] = $partyId;
+        }
+    }
+
+    foreach ($accountIds as $aid) {
+        recalculate_account_balance($aid);
+    }
+    foreach ($customerIds as $cid) {
+        recalculate_customer_balance($cid);
+    }
+    foreach ($supplierIds as $sid) {
+        recalculate_supplier_balance($sid);
+    }
+    if (!empty($partnerIds) && function_exists('recalculate_partner_balance')) {
+        foreach ($partnerIds as $pid) {
+            recalculate_partner_balance($pid);
+        }
+    }
+}
+
+/**
+ * Parse and validate submitted manual JV line arrays from create/edit forms.
+ *
+ * @return array{validLines: array, totalDebit: float, totalCredit: float, errors: array}
+ */
+function parse_manual_journal_post_lines(
+    array $accounts,
+    array $debits,
+    array $credits,
+    array $descs,
+    array $parties,
+    string $fallbackNarration
+): array {
+    $validLines = [];
+    $errors = [];
+    $sumDebit = 0.0;
+    $sumCredit = 0.0;
+    $allowedPartyTypes = ['customer', 'supplier', 'salesman', 'partner'];
+
+    foreach ($accounts as $idx => $accIdRaw) {
+        $accId = (int)$accIdRaw;
+        $d = round((float)($debits[$idx] ?? 0), 2);
+        $c = round((float)($credits[$idx] ?? 0), 2);
+        $desc = trim((string)($descs[$idx] ?? ''));
+        $partyRaw = trim((string)($parties[$idx] ?? ''));
+
+        if ($accId <= 0 && $d <= 0 && $c <= 0) {
+            continue;
+        }
+        if ($accId <= 0) {
+            $errors[] = "Line " . ($idx + 1) . ": Please select an account for the entered amount.";
+            continue;
+        }
+        if ($d < 0 || $c < 0) {
+            $errors[] = "Line " . ($idx + 1) . ": Debit and Credit amounts cannot be negative.";
+            continue;
+        }
+        if ($d > 0 && $c > 0) {
+            $errors[] = "Line " . ($idx + 1) . ": Enter either Debit or Credit on a single line, not both.";
+            continue;
+        }
+        if ($d <= 0 && $c <= 0) {
+            continue;
+        }
+
+        $partyType = null;
+        $partyId = null;
+        if ($partyRaw !== '') {
+            $parts = explode(':', $partyRaw, 2);
+            if (count($parts) === 2 && in_array($parts[0], $allowedPartyTypes, true) && (int)$parts[1] > 0) {
+                $partyType = $parts[0];
+                $partyId = (int)$parts[1];
+            } else {
+                $errors[] = "Line " . ($idx + 1) . ": Invalid party reference.";
+                continue;
+            }
+        }
+
+        $validLines[] = [
+            'account_id'  => $accId,
+            'debit'       => $d,
+            'credit'      => $c,
+            'description' => $desc !== '' ? $desc : $fallbackNarration,
+            'party_type'  => $partyType,
+            'party_id'    => $partyId,
+        ];
+
+        $sumDebit += $d;
+        $sumCredit += $c;
+    }
+
+    if (count($validLines) < 2) {
+        $errors[] = "A journal entry must contain at least two valid lines with debit/credit entries.";
+    } elseif ($sumDebit <= 0 || abs($sumDebit - $sumCredit) > 0.009) {
+        $errors[] = "Unbalanced voucher: Total Debits (" . format_currency($sumDebit) . ") does not equal Total Credits (" . format_currency($sumCredit) . "). Difference: " . format_currency(abs($sumDebit - $sumCredit));
+    }
+
+    return [
+        'validLines'  => $validLines,
+        'totalDebit'  => round($sumDebit, 2),
+        'totalCredit' => round($sumCredit, 2),
+        'errors'      => $errors,
+    ];
+}
+
+/**
+ * Update a pure manual Journal Voucher atomically and recalculate all old + new
+ * GL account and customer/supplier/partner balances so double-entry integrity never breaks.
+ *
+ * @param int $journalId
+ * @param array $header ['entry_date' => string, 'narration' => string]
+ * @param array $lines
+ * @return array
+ * @throws Exception
+ */
+function update_manual_journal_entry(int $journalId, array $header, array $lines): array {
+    $entryDate = trim((string)($header['entry_date'] ?? ''));
+    $narration = trim((string)($header['narration'] ?? ''));
+
+    $dt = DateTime::createFromFormat('Y-m-d', $entryDate);
+    if (!$dt || $dt->format('Y-m-d') !== $entryDate) {
+        throw new InvalidArgumentException("Valid voucher date (YYYY-MM-DD) is required.");
+    }
+    if ($narration === '') {
+        throw new InvalidArgumentException("Voucher narration / explanation is required.");
+    }
+    if (count($lines) < 2) {
+        throw new InvalidArgumentException("Journal entry must have at least two line items.");
+    }
+
+    $totalDebit = 0.0;
+    $totalCredit = 0.0;
+    $normalizedLines = [];
+    $allowedPartyTypes = ['customer', 'supplier', 'salesman', 'partner'];
+
+    foreach ($lines as $idx => $line) {
+        $accId = (int)($line['account_id'] ?? 0);
+        $debit = round((float)($line['debit'] ?? 0), 2);
+        $credit = round((float)($line['credit'] ?? 0), 2);
+        $desc = trim((string)($line['description'] ?? ''));
+        $partyType = $line['party_type'] ?? null;
+        $partyId = !empty($line['party_id']) ? (int)$line['party_id'] : null;
+
+        if ($accId <= 0) {
+            throw new InvalidArgumentException("Line " . ($idx + 1) . ": Account is required.");
+        }
+        if ($debit < 0 || $credit < 0) {
+            throw new InvalidArgumentException("Line " . ($idx + 1) . ": Debit and Credit amounts must be non-negative.");
+        }
+        if ($debit > 0 && $credit > 0) {
+            throw new InvalidArgumentException("Line " . ($idx + 1) . ": A line cannot have both Debit and Credit amounts.");
+        }
+        if ($debit <= 0 && $credit <= 0) {
+            throw new InvalidArgumentException("Line " . ($idx + 1) . ": Line must have either a positive Debit or Credit amount.");
+        }
+        if ($partyType !== null && $partyType !== '' && !in_array($partyType, $allowedPartyTypes, true)) {
+            throw new InvalidArgumentException("Line " . ($idx + 1) . ": Unsupported party type.");
+        }
+        if (empty($partyType) || !$partyId) {
+            $partyType = null;
+            $partyId = null;
+        }
+
+        $accExists = (bool)db_fetch_val("SELECT id FROM accounts WHERE id = ?", [$accId]);
+        if (!$accExists) {
+            throw new InvalidArgumentException("Line " . ($idx + 1) . ": Selected account does not exist.");
+        }
+
+        $normalizedLines[] = [
+            'account_id'  => $accId,
+            'debit'       => $debit,
+            'credit'      => $credit,
+            'description' => $desc !== '' ? $desc : $narration,
+            'party_type'  => $partyType,
+            'party_id'    => $partyId,
+        ];
+
+        $totalDebit += $debit;
+        $totalCredit += $credit;
+    }
+
+    $totalDebit = round($totalDebit, 2);
+    $totalCredit = round($totalCredit, 2);
+    if ($totalDebit <= 0 || abs($totalDebit - $totalCredit) > 0.009) {
+        throw new Exception("Unbalanced Journal Entry: Total Debit (" . format_currency($totalDebit) . ") does not equal Total Credit (" . format_currency($totalCredit) . ").");
+    }
+
+    $ownTx = !db()->inTransaction();
+    if ($ownTx) {
+        db()->beginTransaction();
+    }
+
+    try {
+        $existingStmt = db()->prepare("SELECT * FROM journal_entries WHERE id = ? FOR UPDATE");
+        $existingStmt->execute([$journalId]);
+        $existing = $existingStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+
+        if (!$existing) {
+            throw new Exception("Journal Voucher not found.");
+        }
+        if (!is_manual_journal_editable($existing)) {
+            throw new Exception("Only standalone Manual Journal Vouchers (without external system references) can be edited directly.");
+        }
+
+        $oldLines = db_fetch_all("
+            SELECT account_id, party_type, party_id
+            FROM journal_entry_lines
+            WHERE journal_entry_id = ?
+        ", [$journalId]);
+
+        $extraAccountIds = [];
+        $extraCustomerIds = [];
+        $extraSupplierIds = [];
+        $extraPartnerIds = [];
+        foreach ($oldLines as $ol) {
+            $extraAccountIds[] = (int)$ol['account_id'];
+            $pId = (int)($ol['party_id'] ?? 0);
+            if ($pId > 0) {
+                if (($ol['party_type'] ?? '') === 'customer') {
+                    $extraCustomerIds[] = $pId;
+                } elseif (($ol['party_type'] ?? '') === 'supplier') {
+                    $extraSupplierIds[] = $pId;
+                } elseif (($ol['party_type'] ?? '') === 'partner') {
+                    $extraPartnerIds[] = $pId;
+                }
+            }
+        }
+
+        db()->prepare("
+            UPDATE journal_entries
+            SET entry_date = ?, total_debit = ?, total_credit = ?, narration = ?
+            WHERE id = ?
+        ")->execute([$entryDate, $totalDebit, $totalCredit, $narration, $journalId]);
+
+        db()->prepare("DELETE FROM journal_entry_lines WHERE journal_entry_id = ?")
+            ->execute([$journalId]);
+
+        $stmtLine = db()->prepare("
+            INSERT INTO journal_entry_lines (
+                journal_entry_id, account_id, debit, credit, description, party_type, party_id, created_at
+            ) VALUES (
+                ?, ?, ?, ?, ?, ?, ?, NOW()
+            )
+        ");
+
+        foreach ($normalizedLines as $nl) {
+            $stmtLine->execute([
+                $journalId,
+                $nl['account_id'],
+                $nl['debit'],
+                $nl['credit'],
+                $nl['description'],
+                $nl['party_type'],
+                $nl['party_id'],
+            ]);
+        }
+
+        sync_journal_parties_and_accounts(
+            $normalizedLines,
+            $extraAccountIds,
+            $extraCustomerIds,
+            $extraSupplierIds,
+            $extraPartnerIds
+        );
+
+        if (function_exists('log_audit')) {
+            log_audit(
+                'update_manual_journal',
+                'journal_entries',
+                (string)$journalId,
+                "Updated manual JV #{$existing['entry_number']} (Date: {$entryDate}, Amount: " . format_currency($totalDebit) . ") and resynced affected GL & party balances."
+            );
+        }
+
+        if ($ownTx) {
+            db()->commit();
+        }
+
+        return [
+            'journal_id'   => $journalId,
+            'entry_number' => (string)$existing['entry_number'],
+            'entry_date'   => $entryDate,
+            'total_debit'  => $totalDebit,
+            'total_credit' => $totalCredit,
+        ];
+    } catch (Exception $e) {
+        if ($ownTx && db()->inTransaction()) {
+            db()->rollBack();
+        }
+        throw $e;
+    }
+}

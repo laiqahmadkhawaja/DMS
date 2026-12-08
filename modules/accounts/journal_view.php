@@ -82,6 +82,11 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <span class="badge bg-success-subtle text-success border border-success-subtle">BALANCED & POSTED</span>
             </div>
             <div class="d-flex gap-2">
+                <?php if (is_manual_journal_editable($entry)): ?>
+                    <a href="journal_edit.php?id=<?= $entry['id'] ?>" class="btn btn-warning btn-sm">
+                        <i class="bi bi-pencil-square me-1"></i> Edit JV
+                    </a>
+                <?php endif; ?>
                 <a href="journal_create.php" class="btn btn-outline-primary btn-sm">
                     <i class="bi bi-plus-circle me-1"></i> New JV
                 </a>
