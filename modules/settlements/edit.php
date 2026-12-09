@@ -12,7 +12,7 @@ require_once INCLUDES_PATH . '/inventory_functions.php';
 require_once INCLUDES_PATH . '/accounting_functions.php';
 
 require_login();
-require_permission('settlements_create');
+require_permission('settlements_edit');
 
 $id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 if ($id <= 0) {

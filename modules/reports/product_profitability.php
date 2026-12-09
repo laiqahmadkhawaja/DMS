@@ -12,7 +12,7 @@ require_once INCLUDES_PATH . '/permission.php';
 require_once INCLUDES_PATH . '/inventory_functions.php';
 
 require_login();
-require_permission('reports_daily');
+require_permission('reports_product_profitability');
 
 $pageTitle = "Product Profitability & Top 5 / 10 Ranking";
 $activeMenu = "rpt_profitability";

@@ -10,7 +10,11 @@ require_once INCLUDES_PATH . '/auth.php';
 require_once INCLUDES_PATH . '/permission.php';
 
 require_login();
-require_permission('reports_daily');
+require_any_permission([
+    'reports_daily', 'reports_daily_closing', 'reports_company_sales',
+    'reports_product_profitability', 'reports_booker_sales', 'reports_salesman_delivery',
+    'reports_product_sales', 'reports_stock_valuation', 'reports_financial'
+]);
 
 $pageTitle = "Reports & Analytics Center";
 $activeMenu = "reports";

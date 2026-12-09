@@ -97,41 +97,53 @@ require_once INCLUDES_PATH . '/topbar.php';
         <small class="text-muted">Master product list with carton packing, purchase/wholesale rates, and real-time stock</small>
     </div>
     <div class="d-flex gap-2">
+        <?php if (has_permission('products_import')): ?>
         <a href="<?= APP_URL ?>/modules/products/import.php" class="btn btn-sm btn-outline-success">
             <i class="bi bi-file-earmark-excel me-1"></i> Import / Export Excel
         </a>
-        <?php if (has_permission('masters_manage') || has_permission('products_edit')): ?>
+        <?php endif; ?>
+        <?php if (has_permission('products_bulk_prices')): ?>
         <a href="<?= APP_URL ?>/modules/products/bulk_prices.php" class="btn btn-sm btn-outline-success">
             <i class="bi bi-currency-dollar me-1"></i> Bulk Price Setting
         </a>
+        <?php endif; ?>
+        <?php if (has_any_permission(['products_bulk_prices', 'masters_brands', 'masters_categories'])): ?>
         <div class="btn-group">
             <button type="button" class="btn btn-sm btn-outline-primary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
                 <i class="bi bi-pencil-square me-1"></i> Bulk Updaters
             </button>
             <ul class="dropdown-menu dropdown-menu-end shadow-sm">
+                <?php if (has_permission('products_bulk_prices')): ?>
                 <li>
                     <a class="dropdown-item" href="<?= APP_URL ?>/modules/products/bulk_prices.php">
                         <i class="bi bi-currency-dollar text-success me-2"></i> Bulk Price &amp; Rates Setting
                     </a>
                 </li>
                 <li><hr class="dropdown-divider"></li>
+                <?php endif; ?>
+                <?php if (has_permission('masters_brands')): ?>
                 <li>
                     <a class="dropdown-item" href="<?= APP_URL ?>/modules/brands/bulk_update.php">
                         <i class="bi bi-bookmark-star-fill text-warning me-2"></i> Bulk Brand Updater
                     </a>
                 </li>
+                <?php endif; ?>
+                <?php if (has_permission('masters_categories')): ?>
                 <li>
                     <a class="dropdown-item" href="<?= APP_URL ?>/modules/categories/bulk_update.php">
                         <i class="bi bi-tags-fill text-info me-2"></i> Bulk Category Updater
                     </a>
                 </li>
+                <?php endif; ?>
             </ul>
         </div>
         <?php endif; ?>
-        <?php if (has_permission('masters_manage')): ?>
+        <?php if (has_permission('masters_categories')): ?>
         <a href="<?= APP_URL ?>/modules/categories/index.php" class="btn btn-sm btn-outline-secondary">
             <i class="bi bi-tags me-1"></i> Manage Categories
         </a>
+        <?php endif; ?>
+        <?php if (has_permission('masters_brands')): ?>
         <a href="<?= APP_URL ?>/modules/brands/index.php" class="btn btn-sm btn-outline-secondary">
             <i class="bi bi-bookmark-star me-1"></i> Manage Brands
         </a>

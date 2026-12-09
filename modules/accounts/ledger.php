@@ -10,7 +10,7 @@ require_once INCLUDES_PATH . '/auth.php';
 require_once INCLUDES_PATH . '/permission.php';
 
 require_login();
-require_permission('accounts_view');
+require_permission('accounts_ledger');
 
 $pageTitle = "General Ledger Statement";
 $activeMenu = "general_ledger";

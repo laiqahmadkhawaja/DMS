@@ -10,7 +10,7 @@ require_once INCLUDES_PATH . '/auth.php';
 require_once INCLUDES_PATH . '/permission.php';
 
 require_login();
-require_permission('reports_daily');
+require_permission('reports_salesman_delivery');
 
 $pageTitle = "Salesman Delivery Register";
 $activeMenu = "rpt_daily";

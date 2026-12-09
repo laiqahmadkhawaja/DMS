@@ -22,7 +22,7 @@ $breadcrumbs = [
 
 // Handle Direct Settle Modal Submission (POST)
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['action'] ?? '') === 'direct_settle_invoice') {
-    if (!has_permission('invoices_create') && !has_permission('settlements_create') && !has_permission('customer_payments')) {
+    if (!has_any_permission(['invoices_direct_recovery', 'invoices_create', 'settlements_create', 'payments_manage'])) {
         set_flash('danger', 'Access denied. You do not have permission to settle invoices.');
         redirect('index.php');
     }
@@ -436,7 +436,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 $invDiscAmt       = round((float)($inv['settlement_discount'] ?? 0), 2);
                                                 $invRemBal        = max(0.00, round($invNetAmt - $invPaidAmt - $invReturnAmt - $invDiscAmt, 2));
                                                 $wasSettledBefore = ($inv['status'] === 'settled' || $inv['reconciliation_status'] === 'settled' || (int)($inv['settled_item_cnt'] ?? 0) > 0 || $invPaidAmt > 0.009 || $invDiscAmt > 0.009);
-                                                $canDirectSettle  = (has_permission('invoices_create') || has_permission('settlements_create') || has_permission('customer_payments'));
+                                                $canDirectSettle  = has_any_permission(['invoices_direct_recovery', 'invoices_create', 'settlements_create', 'payments_manage']);
                                             ?>
                                             <div class="btn-group btn-group-sm">
                                                 <a href="view.php?id=<?= $inv['id'] ?>" class="btn btn-outline-primary" title="View Bill Details">

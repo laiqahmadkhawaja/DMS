@@ -9,7 +9,7 @@ require_once __DIR__ . '/../../config/config.php';
 require_once INCLUDES_PATH . '/gdrive_backup_service.php';
 
 require_login();
-require_permission('settings_manage');
+require_permission('settings_gdrive_backup');
 
 if (!function_exists('is_gdrive_backup_feature_enabled') || !is_gdrive_backup_feature_enabled()) {
     redirect(APP_URL . '/dashboard.php');

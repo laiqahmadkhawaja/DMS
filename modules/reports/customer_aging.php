@@ -10,7 +10,7 @@ require_once INCLUDES_PATH . '/auth.php';
 require_once INCLUDES_PATH . '/permission.php';
 
 require_login();
-require_permission('customers_statement');
+require_permission('customers_aging');
 
 $pageTitle = "Customer Aging & Parties Credit";
 $activeMenu = "rpt_daily";

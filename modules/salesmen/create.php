@@ -4,7 +4,7 @@
  */
 
 require_once __DIR__ . '/../../config/config.php';
-require_permission('masters_manage');
+require_permission('masters_salesmen');
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     redirect(APP_URL . '/modules/salesmen/index.php');

@@ -10,7 +10,7 @@ require_once INCLUDES_PATH . '/auth.php';
 require_once INCLUDES_PATH . '/permission.php';
 
 require_login();
-require_permission('returns_view');
+require_permission('returns_print');
 
 $id = (int)($_GET['id'] ?? 0);
 if ($id <= 0) {

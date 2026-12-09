@@ -12,7 +12,7 @@ require_once INCLUDES_PATH . '/permission.php';
 require_once INCLUDES_PATH . '/inventory_functions.php';
 
 require_login();
-require_permission('reports_daily');
+require_permission('reports_company_sales');
 
 $pageTitle = "Company-Wise Sales & Market Exposure";
 $activeMenu = "rpt_company";

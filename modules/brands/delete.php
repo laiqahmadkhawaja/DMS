@@ -4,7 +4,7 @@
  */
 
 require_once __DIR__ . '/../../config/config.php';
-require_permission('masters_manage');
+require_permission('masters_brands');
 
 $id = (int)($_GET['id'] ?? 0);
 $brand = db_fetch_one("SELECT * FROM brands WHERE id = ? AND is_deleted = 0", [$id]);

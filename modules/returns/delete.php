@@ -12,9 +12,7 @@ require_once INCLUDES_PATH . '/inventory_functions.php';
 require_once INCLUDES_PATH . '/accounting_functions.php';
 
 require_login();
-if (!has_permission('returns_edit') && !has_permission('returns_create') && !has_permission('returns_process') && !has_role('admin')) {
-    require_permission('returns_create');
-}
+require_permission('returns_delete');
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     set_flash('warning', 'Invalid delete request method.');

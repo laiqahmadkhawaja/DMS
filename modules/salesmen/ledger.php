@@ -6,6 +6,7 @@
 
 require_once __DIR__ . '/../../config/config.php';
 require_login();
+require_permission('salesman_ledger_view');
 
 $salesmanId = (int)($_GET['id'] ?? 0);
 $salesmen = db_fetch_all("SELECT id, salesman_name, employee_code, role FROM salesmen WHERE is_deleted = 0 ORDER BY salesman_name ASC");

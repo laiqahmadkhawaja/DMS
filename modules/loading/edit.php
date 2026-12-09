@@ -11,7 +11,7 @@ require_once INCLUDES_PATH . '/permission.php';
 require_once INCLUDES_PATH . '/inventory_functions.php';
 
 require_login();
-require_permission('loading_create');
+require_permission('loading_edit');
 
 $id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 if ($id <= 0) {

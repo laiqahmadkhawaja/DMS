@@ -4,7 +4,7 @@
  */
 
 require_once __DIR__ . '/../../config/config.php';
-require_permission('masters_manage');
+require_permission('masters_areas');
 
 $id = (int)($_GET['id'] ?? 0);
 $area = db_fetch_one("SELECT * FROM areas WHERE id = ? AND is_deleted = 0", [$id]);

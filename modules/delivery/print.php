@@ -12,7 +12,7 @@ require_once INCLUDES_PATH . '/permission.php';
 require_once INCLUDES_PATH . '/accounting_functions.php';
 
 require_login();
-require_permission('delivery_view');
+require_permission('delivery_print');
 
 $id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 if ($id <= 0) {

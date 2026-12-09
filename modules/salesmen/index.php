@@ -4,7 +4,7 @@
  */
 
 require_once __DIR__ . '/../../config/config.php';
-require_permission('masters_manage');
+require_permission('masters_salesmen');
 
 $pageTitle = 'Delivery Salesmen & Drivers — ' . APP_NAME;
 $activeMenu = 'salesmen';

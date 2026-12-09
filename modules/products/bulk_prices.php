@@ -19,9 +19,7 @@ require_once INCLUDES_PATH . '/permission.php';
 require_once INCLUDES_PATH . '/inventory_functions.php';
 
 require_login();
-if (!has_permission('products_edit') && !has_permission('masters_manage')) {
-    require_permission('products_edit');
-}
+require_permission('products_bulk_prices');
 
 $isAjax = (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest')
           || (isset($_REQUEST['ajax']) && $_REQUEST['ajax'] == '1');

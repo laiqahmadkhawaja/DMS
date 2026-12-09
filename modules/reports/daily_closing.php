@@ -13,7 +13,7 @@ require_once INCLUDES_PATH . '/accounting_functions.php';
 require_once INCLUDES_PATH . '/partner_functions.php';
 
 require_login();
-require_permission('reports_daily');
+require_permission('reports_daily_closing');
 
 // Handle Cash Handover / Return POST actions from Daily Closing
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {

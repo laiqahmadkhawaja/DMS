@@ -16,7 +16,7 @@ require_once INCLUDES_PATH . '/permission.php';
 require_once INCLUDES_PATH . '/accounting_functions.php';
 
 require_login();
-require_permission('invoices_view');
+require_permission('invoices_direct_recovery');
 
 $pageTitle = 'Direct Sales Recovery Sheet';
 $activeMenu = 'direct_recovery';
@@ -31,7 +31,7 @@ $successMessage = '';
 
 // Handle Evening Recovery Submission (POST)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'save_recovery') {
-    if (!has_permission('invoices_create') && !has_permission('settlements_create') && !has_permission('customer_payments')) {
+    if (!has_any_permission(['invoices_direct_recovery', 'invoices_create', 'settlements_create', 'payments_manage'])) {
         set_flash('danger', 'You do not have permission to record recoveries.');
         redirect('recovery.php');
     }

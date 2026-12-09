@@ -24,6 +24,27 @@ $isAccountsActive   = in_array($activeMenu, ['accounts', 'manage_accounts', 'gen
 $isOperationsActive = in_array($activeMenu, ['areas', 'bookers', 'salesmen']);
 $isReportsActive    = in_array($activeMenu, ['reports', 'rpt_closing', 'rpt_daily', 'rpt_company', 'rpt_profitability', 'rpt_stock_valuation', 'rpt_tb', 'rpt_pl', 'rpt_bs', 'excel']);
 $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backup', 'users', 'audit']);
+
+$canSecSales = has_any_permission(['orders_view', 'loading_view', 'invoices_view', 'invoices_direct_recovery', 'delivery_view', 'settlements_view', 'returns_view']);
+$canSecCust  = has_any_permission(['customers_view', 'customers_statement', 'payments_manage', 'customers_aging']);
+$canSecPurch = has_any_permission(['suppliers_view', 'purchases_view', 'purchases_receive', 'payments_manage', 'suppliers_ledger']);
+$canSecInv   = has_any_permission([
+    'inventory_view', 'inventory_ledger', 'reports_stock_valuation', 'inventory_import_opening',
+    'products_view', 'products_bulk_prices', 'products_import',
+    'masters_categories', 'masters_brands', 'masters_warehouses'
+]);
+$canSecAcc   = has_any_permission([
+    'accounts_manage_wallets', 'accounts_view', 'accounts_ledger', 'journal_entries',
+    'expenses_manage', 'partners_view', 'salesman_ledger_view'
+]);
+$canSecOps   = has_any_permission(['masters_areas', 'masters_bookers', 'masters_salesmen']);
+$canSecRpt   = has_any_permission([
+    'reports_daily_closing', 'reports_company_sales', 'reports_product_profitability',
+    'reports_daily', 'reports_stock_valuation', 'reports_financial', 'excel_import', 'excel_export'
+]);
+$canSecSet   = has_any_permission([
+    'settings_manage', 'settings_backup', 'settings_gdrive_backup', 'users_manage', 'roles_manage', 'audit_view'
+]);
 ?>
 <aside class="dms-sidebar" id="dmsSidebar">
     <div class="dms-sidebar-brand d-flex align-items-center justify-content-between">
@@ -53,6 +74,7 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
         </li>
 
         <!-- 2. SALES & DISTRIBUTION CYCLE -->
+        <?php if ($canSecSales): ?>
         <li class="dms-sidebar-section">
             <button type="button" class="dms-section-toggle <?= $isSalesActive && $activeMenu !== 'dashboard' ? 'has-active' : '' ?>" 
                     data-bs-toggle="collapse" data-bs-target="#sec-sales" aria-expanded="<?= $isSalesActive ? 'true' : 'false' ?>">
@@ -83,6 +105,9 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
                             <i class="bi bi-receipt"></i> Sales Invoices
                         </a>
                     </li>
+                    <?php endif; ?>
+
+                    <?php if (has_permission('invoices_direct_recovery')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/invoices/recovery.php" class="dms-menu-item <?= $activeMenu === 'direct_recovery' ? 'active' : '' ?>">
                             <i class="bi bi-cash-coin"></i> Direct Recovery
@@ -116,8 +141,10 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
                 </ul>
             </div>
         </li>
+        <?php endif; ?>
 
         <!-- 3. CUSTOMERS & RETAILERS -->
+        <?php if ($canSecCust): ?>
         <li class="dms-sidebar-section">
             <button type="button" class="dms-section-toggle <?= $isCustomersActive ? 'has-active' : '' ?>" 
                     data-bs-toggle="collapse" data-bs-target="#sec-customers" aria-expanded="<?= $isCustomersActive ? 'true' : 'false' ?>">
@@ -150,7 +177,7 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
                     </li>
                     <?php endif; ?>
 
-                    <?php if (has_permission('reports_daily') || has_permission('customers_view')): ?>
+                    <?php if (has_permission('customers_aging')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/reports/customer_aging.php" class="dms-menu-item <?= $activeMenu === 'rpt_aging' ? 'active' : '' ?>">
                             <i class="bi bi-hourglass-split"></i> Parties Credit & Aging
@@ -160,8 +187,10 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
                 </ul>
             </div>
         </li>
+        <?php endif; ?>
 
         <!-- 4. PURCHASING & SUPPLIERS -->
+        <?php if ($canSecPurch): ?>
         <li class="dms-sidebar-section">
             <button type="button" class="dms-section-toggle <?= $isPurchasesActive ? 'has-active' : '' ?>" 
                     data-bs-toggle="collapse" data-bs-target="#sec-purchases" aria-expanded="<?= $isPurchasesActive ? 'true' : 'false' ?>">
@@ -186,7 +215,7 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
                     </li>
                     <?php endif; ?>
 
-                    <?php if (has_permission('purchases_receive') || has_permission('purchases_view')): ?>
+                    <?php if (has_permission('purchases_receive')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/goods_receiving/index.php" class="dms-menu-item <?= $activeMenu === 'goods_receiving' ? 'active' : '' ?>">
                             <i class="bi bi-box-arrow-in-down"></i> Goods Receiving (GRN)
@@ -212,8 +241,10 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
                 </ul>
             </div>
         </li>
+        <?php endif; ?>
 
         <!-- 5. INVENTORY & PRODUCTS -->
+        <?php if ($canSecInv): ?>
         <li class="dms-sidebar-section">
             <button type="button" class="dms-section-toggle <?= $isInventoryActive ? 'has-active' : '' ?>" 
                     data-bs-toggle="collapse" data-bs-target="#sec-inventory" aria-expanded="<?= $isInventoryActive ? 'true' : 'false' ?>">
@@ -228,25 +259,30 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
                             <i class="bi bi-box-seam"></i> Stock Overview
                         </a>
                     </li>
+                    <?php endif; ?>
+
+                    <?php if (has_permission('inventory_ledger')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/inventory/ledger.php" class="dms-menu-item <?= $activeMenu === 'stock_ledger' ? 'active' : '' ?>">
                             <i class="bi bi-journal-check"></i> Stock Movement Ledger
                         </a>
                     </li>
-                    <?php if (has_permission('reports_daily') || has_permission('inventory_view')): ?>
+                    <?php endif; ?>
+
+                    <?php if (has_permission('reports_stock_valuation')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/reports/stock_valuation.php" class="dms-menu-item <?= $activeMenu === 'rpt_stock_valuation' ? 'active' : '' ?>">
                             <i class="bi bi-clipboard-data text-info"></i> Stock &amp; Valuation Report
                         </a>
                     </li>
                     <?php endif; ?>
-                    <?php if (has_permission('inventory_adjust') || has_permission('excel_import')): ?>
+
+                    <?php if (has_permission('inventory_import_opening')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/inventory/import_stock.php" class="dms-menu-item <?= $activeMenu === 'import_stock' ? 'active' : '' ?>">
                             <i class="bi bi-file-earmark-arrow-up text-success"></i> Import Opening Stock
                         </a>
                     </li>
-                    <?php endif; ?>
                     <?php endif; ?>
 
                     <?php if (has_permission('products_view')): ?>
@@ -255,13 +291,17 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
                             <i class="bi bi-tag"></i> Products & Pricing
                         </a>
                     </li>
-                    <?php if (has_permission('products_edit') || has_permission('masters_manage')): ?>
+                    <?php endif; ?>
+
+                    <?php if (has_permission('products_bulk_prices')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/products/bulk_prices.php" class="dms-menu-item <?= $activeMenu === 'bulk_prices' ? 'active' : '' ?>">
                             <i class="bi bi-currency-dollar text-success"></i> Bulk Price Setting
                         </a>
                     </li>
                     <?php endif; ?>
+
+                    <?php if (has_permission('products_import')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/products/import.php" class="dms-menu-item <?= $activeMenu === 'products_import' ? 'active' : '' ?>">
                             <i class="bi bi-file-earmark-excel text-success"></i> Import / Export Excel
@@ -269,7 +309,7 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
                     </li>
                     <?php endif; ?>
 
-                    <?php if (has_permission('masters_manage')): ?>
+                    <?php if (has_permission('masters_categories')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/categories/index.php" class="dms-menu-item <?= $activeMenu === 'categories' ? 'active' : '' ?>">
                             <i class="bi bi-tags"></i> Product Categories
@@ -280,6 +320,9 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
                             <i class="bi bi-tags-fill text-info"></i> Bulk Category Updater
                         </a>
                     </li>
+                    <?php endif; ?>
+
+                    <?php if (has_permission('masters_brands')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/brands/index.php" class="dms-menu-item <?= $activeMenu === 'brands' ? 'active' : '' ?>">
                             <i class="bi bi-bookmark-star"></i> Brands
@@ -290,6 +333,9 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
                             <i class="bi bi-bookmark-star-fill text-warning"></i> Bulk Brand Updater
                         </a>
                     </li>
+                    <?php endif; ?>
+
+                    <?php if (has_permission('masters_warehouses')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/warehouses/index.php" class="dms-menu-item <?= $activeMenu === 'warehouses' ? 'active' : '' ?>">
                             <i class="bi bi-building-gear"></i> Warehouses
@@ -299,8 +345,10 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
                 </ul>
             </div>
         </li>
+        <?php endif; ?>
 
         <!-- 6. ACCOUNTS & FINANCIALS -->
+        <?php if ($canSecAcc): ?>
         <li class="dms-sidebar-section">
             <button type="button" class="dms-section-toggle <?= $isAccountsActive ? 'has-active' : '' ?>" 
                     data-bs-toggle="collapse" data-bs-target="#sec-accounts" aria-expanded="<?= $isAccountsActive ? 'true' : 'false' ?>">
@@ -309,17 +357,23 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
             </button>
             <div class="collapse <?= $isAccountsActive ? 'show' : '' ?>" id="sec-accounts">
                 <ul class="dms-submenu">
-                    <?php if (has_permission('accounts_view')): ?>
+                    <?php if (has_permission('accounts_manage_wallets')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/accounts/manage_accounts.php" class="dms-menu-item <?= $activeMenu === 'manage_accounts' ? 'active' : '' ?>">
                             <i class="bi bi-wallet2 text-success"></i> Cash, Banks & Wallets
                         </a>
                     </li>
+                    <?php endif; ?>
+
+                    <?php if (has_permission('accounts_view')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/accounts/index.php" class="dms-menu-item <?= $activeMenu === 'accounts' ? 'active' : '' ?>">
                             <i class="bi bi-diagram-3"></i> Chart of Accounts
                         </a>
                     </li>
+                    <?php endif; ?>
+
+                    <?php if (has_permission('accounts_ledger')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/accounts/ledger.php" class="dms-menu-item <?= $activeMenu === 'general_ledger' ? 'active' : '' ?>">
                             <i class="bi bi-book"></i> General Ledger
@@ -351,17 +405,20 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
                     </li>
                     <?php endif; ?>
 
+                    <?php if (has_permission('salesman_ledger_view')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/salesmen/ledger.php" class="dms-menu-item <?= $activeMenu === 'sm_ledger' ? 'active' : '' ?>">
                             <i class="bi bi-person-badge"></i> Salesman Cash Ledger
                         </a>
                     </li>
+                    <?php endif; ?>
                 </ul>
             </div>
         </li>
+        <?php endif; ?>
 
         <!-- 7. FIELD OPERATIONS & ROUTES -->
-        <?php if (has_permission('masters_manage')): ?>
+        <?php if ($canSecOps): ?>
         <li class="dms-sidebar-section">
             <button type="button" class="dms-section-toggle <?= $isOperationsActive ? 'has-active' : '' ?>" 
                     data-bs-toggle="collapse" data-bs-target="#sec-operations" aria-expanded="<?= $isOperationsActive ? 'true' : 'false' ?>">
@@ -370,27 +427,34 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
             </button>
             <div class="collapse <?= $isOperationsActive ? 'show' : '' ?>" id="sec-operations">
                 <ul class="dms-submenu">
+                    <?php if (has_permission('masters_areas')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/areas/index.php" class="dms-menu-item <?= $activeMenu === 'areas' ? 'active' : '' ?>">
                             <i class="bi bi-map"></i> Areas / Routes
                         </a>
                     </li>
+                    <?php endif; ?>
+                    <?php if (has_permission('masters_bookers')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/bookers/index.php" class="dms-menu-item <?= $activeMenu === 'bookers' ? 'active' : '' ?>">
                             <i class="bi bi-people"></i> Order Bookers
                         </a>
                     </li>
+                    <?php endif; ?>
+                    <?php if (has_permission('masters_salesmen')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/salesmen/index.php" class="dms-menu-item <?= $activeMenu === 'salesmen' ? 'active' : '' ?>">
                             <i class="bi bi-truck"></i> Delivery Salesmen
                         </a>
                     </li>
+                    <?php endif; ?>
                 </ul>
             </div>
         </li>
         <?php endif; ?>
 
         <!-- 8. REPORTS & EXPORTS -->
+        <?php if ($canSecRpt): ?>
         <li class="dms-sidebar-section">
             <button type="button" class="dms-section-toggle <?= $isReportsActive ? 'has-active' : '' ?>" 
                     data-bs-toggle="collapse" data-bs-target="#sec-reports" aria-expanded="<?= $isReportsActive ? 'true' : 'false' ?>">
@@ -399,22 +463,28 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
             </button>
             <div class="collapse <?= $isReportsActive ? 'show' : '' ?>" id="sec-reports">
                 <ul class="dms-submenu">
-                    <?php if (has_permission('reports_daily')): ?>
+                    <?php if (has_permission('reports_daily_closing')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/reports/daily_closing.php" class="dms-menu-item <?= $activeMenu === 'rpt_closing' ? 'active' : '' ?>">
                             <i class="bi bi-journal-bookmark-fill text-warning"></i> Daily Closing (Roznamcha)
                         </a>
                     </li>
+                    <?php endif; ?>
+                    <?php if (has_permission('reports_company_sales')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/reports/company_sales.php" class="dms-menu-item <?= $activeMenu === 'rpt_company' ? 'active' : '' ?>">
                             <i class="bi bi-building-check text-info"></i> Company Sales & Udhaar
                         </a>
                     </li>
+                    <?php endif; ?>
+                    <?php if (has_permission('reports_product_profitability')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/reports/product_profitability.php" class="dms-menu-item <?= $activeMenu === 'rpt_profitability' ? 'active' : '' ?>">
                             <i class="bi bi-trophy text-warning"></i> Top Profitable Products
                         </a>
                     </li>
+                    <?php endif; ?>
+                    <?php if (has_permission('reports_daily')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/reports/index.php" class="dms-menu-item <?= $activeMenu === 'reports' ? 'active' : '' ?>">
                             <i class="bi bi-bar-chart-line"></i> Reports Center Hub
@@ -425,11 +495,15 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
                             <i class="bi bi-table"></i> Daily Sales Register
                         </a>
                     </li>
+                    <?php endif; ?>
+                    <?php if (has_permission('reports_stock_valuation')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/reports/stock_valuation.php" class="dms-menu-item <?= $activeMenu === 'rpt_stock_valuation' ? 'active' : '' ?>">
                             <i class="bi bi-clipboard-data text-success"></i> Stock &amp; Valuation Report
                         </a>
                     </li>
+                    <?php endif; ?>
+                    <?php if (has_permission('reports_financial')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/reports/trial_balance.php" class="dms-menu-item <?= $activeMenu === 'rpt_tb' ? 'active' : '' ?>">
                             <i class="bi bi-scale"></i> Trial Balance
@@ -457,9 +531,10 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
                 </ul>
             </div>
         </li>
+        <?php endif; ?>
 
         <!-- 9. SETTINGS & ADMINISTRATION -->
-        <?php if (has_permission('settings_manage') || has_permission('users_manage') || has_permission('audit_view')): ?>
+        <?php if ($canSecSet): ?>
         <li class="dms-sidebar-section">
             <button type="button" class="dms-section-toggle <?= $isSettingsActive ? 'has-active' : '' ?>" 
                     data-bs-toggle="collapse" data-bs-target="#sec-settings" aria-expanded="<?= $isSettingsActive ? 'true' : 'false' ?>">
@@ -474,24 +549,36 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
                             <i class="bi bi-sliders"></i> System Settings
                         </a>
                     </li>
+                    <?php endif; ?>
+
+                    <?php if (has_permission('settings_backup')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/settings/backup.php" class="dms-menu-item <?= $activeMenu === 'backup' ? 'active' : '' ?>">
                             <i class="bi bi-database-down"></i> Database Backup &amp; Restore
                         </a>
                     </li>
-                    <?php if (function_exists('is_gdrive_backup_feature_enabled') && is_gdrive_backup_feature_enabled()): ?>
+                    <?php endif; ?>
+
+                    <?php if (has_permission('settings_gdrive_backup') && function_exists('is_gdrive_backup_feature_enabled') && is_gdrive_backup_feature_enabled()): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/settings/google_drive_backup.php" class="dms-menu-item <?= $activeMenu === 'gdrive_backup' ? 'active' : '' ?>">
                             <i class="bi bi-cloud-arrow-up"></i> Google Drive Auto-Backup
                         </a>
                     </li>
                     <?php endif; ?>
-                    <?php endif; ?>
 
                     <?php if (has_permission('users_manage')): ?>
                     <li>
                         <a href="<?= APP_URL ?>/modules/users/index.php" class="dms-menu-item <?= $activeMenu === 'users' ? 'active' : '' ?>">
-                            <i class="bi bi-shield-lock"></i> Users & Roles
+                            <i class="bi bi-shield-lock"></i> Users &amp; Access Control
+                        </a>
+                    </li>
+                    <?php endif; ?>
+
+                    <?php if (has_any_permission(['roles_manage', 'users_manage'])): ?>
+                    <li>
+                        <a href="<?= APP_URL ?>/modules/users/roles.php" class="dms-menu-item <?= $activeMenu === 'users' ? '' : '' ?>">
+                            <i class="bi bi-diagram-3"></i> Roles &amp; Permissions Matrix
                         </a>
                     </li>
                     <?php endif; ?>

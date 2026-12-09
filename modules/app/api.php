@@ -18,7 +18,14 @@ if (!is_logged_in()) {
     json_error('Session expired. Please log in again.', [], 401);
 }
 
+if (!can_access_mobile_app()) {
+    json_error('Access denied: Your role does not permit Mobile App access.', [], 403);
+}
+
 $action = $_GET['action'] ?? $_POST['action'] ?? '';
+
+$canSwitchMobileStaff = has_permission('mobile_switch_staff') || can_access_erp();
+$isFieldOnlyUser      = is_field_staff();
 
 try {
     switch ($action) {
@@ -29,35 +36,39 @@ try {
             $userId = current_user_id();
             $currentUser = db_fetch_one("SELECT id, username, full_name, phone FROM users WHERE id = ?", [$userId]);
 
-            $salesmen = db_fetch_all("
+            $canBookOrder  = has_permission('mobile_order_book');
+            $canCreateRet  = has_permission('mobile_returns_create');
+            $needCatalog   = $canBookOrder || $canCreateRet;
+
+            $salesmen = $canSwitchMobileStaff ? db_fetch_all("
                 SELECT id, employee_code, salesman_name, phone, vehicle_number, assigned_area_id 
                 FROM salesmen 
                 WHERE is_deleted = 0 AND is_active = 1 
                 ORDER BY salesman_name ASC
-            ");
+            ") : [];
 
-            $bookers = db_fetch_all("
+            $bookers = $canSwitchMobileStaff ? db_fetch_all("
                 SELECT id, booker_code, booker_name, phone 
                 FROM bookers 
                 WHERE is_deleted = 0 AND is_active = 1 
                 ORDER BY booker_name ASC
-            ");
+            ") : [];
 
-            $areas = db_fetch_all("
+            $areas = $needCatalog ? db_fetch_all("
                 SELECT id, area_code, area_name 
                 FROM areas 
                 WHERE is_deleted = 0 AND is_active = 1 
                 ORDER BY area_name ASC
-            ");
+            ") : [];
 
-            $categories = db_fetch_all("
+            $categories = $needCatalog ? db_fetch_all("
                 SELECT id, category_name 
                 FROM product_categories 
                 WHERE is_active = 1 
                 ORDER BY category_name ASC
-            ");
+            ") : [];
 
-            $products = db_fetch_all("
+            $products = $needCatalog ? db_fetch_all("
                 SELECT 
                     p.id, p.product_name, p.product_code, p.barcode, p.category_id, p.brand_id,
                     cat.category_name,
@@ -71,7 +82,7 @@ try {
                 LEFT JOIN stock_balances sb ON p.id = sb.product_id AND sb.warehouse_id = 1
                 WHERE p.is_deleted = 0 AND p.is_active = 1
                 ORDER BY p.product_name ASC
-            ");
+            ") : [];
 
             // Format packaging ratios and Wholesale / MRP pricing tiers for fast mobile cart calculation
             foreach ($products as &$p) {
@@ -114,11 +125,11 @@ try {
             $linkedSalesman = function_exists('get_current_salesman') ? get_current_salesman() : null;
             $linkedBooker   = function_exists('get_current_booker') ? get_current_booker() : null;
 
-            $assignedSalesmanId = $linkedSalesman ? (int)$linkedSalesman['id'] : $defaultSalesmanId;
-            $assignedBookerId   = $linkedBooker ? (int)$linkedBooker['id'] : $defaultBookerId;
+            $assignedSalesmanId = $linkedSalesman ? (int)$linkedSalesman['id'] : 0;
+            $assignedBookerId   = $linkedBooker ? (int)$linkedBooker['id'] : 0;
 
-            $isField = function_exists('is_field_staff') ? is_field_staff() : false;
-            $staffRole = 'Administrator';
+            $isField = $isFieldOnlyUser;
+            $staffRole = 'ERP Staff';
             $staffName = $currentUser['full_name'] ?? 'Staff';
             $staffVehicle = '';
 
@@ -133,28 +144,47 @@ try {
                 if ($linkedBooker) {
                     $staffName = $linkedBooker['booker_name'];
                 }
-            } elseif ($linkedSalesman) {
-                $staffName = $linkedSalesman['salesman_name'];
-                $staffVehicle = $linkedSalesman['vehicle_number'] ?? '';
+            } elseif (!empty($_SESSION['roles'])) {
+                $staffRole = ucwords(str_replace('_', ' ', (string)$_SESSION['roles'][0]));
+                if ($linkedSalesman) {
+                    $staffName = $linkedSalesman['salesman_name'];
+                    $staffVehicle = $linkedSalesman['vehicle_number'] ?? '';
+                } elseif ($linkedBooker) {
+                    $staffName = $linkedBooker['booker_name'];
+                }
             }
 
             json_success('Initial app data loaded', [
                 'user'                 => $currentUser,
                 'is_field_staff'       => $isField,
+                'can_switch_staff'     => $canSwitchMobileStaff,
                 'staff_name'           => $staffName,
                 'staff_role'           => $staffRole,
                 'staff_vehicle'        => $staffVehicle,
                 'assigned_salesman_id' => $assignedSalesmanId,
                 'assigned_booker_id'   => $assignedBookerId,
-                'salesmen'             => $isField ? [] : $salesmen,
-                'bookers'              => $isField ? [] : $bookers,
+                'salesmen'             => $salesmen,
+                'bookers'              => $bookers,
                 'areas'                => $areas,
                 'categories'           => $categories,
                 'products'             => $products,
                 'default_salesman_id'  => $assignedSalesmanId,
                 'default_booker_id'    => $assignedBookerId,
                 'distributor_name'     => get_setting('distributor_name', CLIENT_NAME),
-                'currency'             => get_setting('currency_symbol', 'Rs.')
+                'currency'             => get_setting('currency_symbol', 'Rs.'),
+                'permissions'          => [
+                    'home_kpis'        => has_permission('mobile_home_kpis'),
+                    'order_book'       => $canBookOrder,
+                    'order_pricing'    => has_permission('mobile_order_pricing_mode'),
+                    'order_free_loose' => has_permission('mobile_order_free_loose'),
+                    'delivery_view'    => has_permission('mobile_delivery_view'),
+                    'delivery_update'  => has_permission('mobile_delivery_update'),
+                    'returns_view'     => has_permission('mobile_returns_view'),
+                    'returns_create'   => $canCreateRet,
+                    'verify_warehouse' => has_permission('mobile_verify_warehouse'),
+                    'verify_cashier'   => has_permission('mobile_verify_cashier'),
+                    'switch_staff'     => $canSwitchMobileStaff,
+                ],
             ]);
             break;
 
@@ -162,6 +192,9 @@ try {
         // 2. FETCH CUSTOMERS (WITH LIVE OUTSTANDING BALANCE)
         // -------------------------------------------------------------
         case 'customers':
+            if (!has_any_permission(['mobile_order_book', 'customers_view'])) {
+                json_error('Permission denied to view mobile customer directory.', [], 403);
+            }
             $areaId = isset($_GET['area_id']) ? (int)$_GET['area_id'] : 0;
             $search = isset($_GET['q']) ? trim($_GET['q']) : '';
 
@@ -200,8 +233,8 @@ try {
         // 3. BOOK ORDER (DIRECT APP ORDER PLACEMENT)
         // -------------------------------------------------------------
         case 'book_order':
-            if (!has_permission('orders_create')) {
-                json_error('Permission denied to book orders.', [], 403);
+            if (!has_permission('mobile_order_book')) {
+                json_error('Permission denied to book orders in the Mobile App.', [], 403);
             }
 
             $input = json_decode(file_get_contents('php://input'), true) ?: $_POST;
@@ -214,7 +247,9 @@ try {
             $remarks      = clean_input($input['remarks'] ?? 'Booked via Mobile App');
             $orderStatus  = !empty($input['confirm_now']) ? 'confirmed' : 'confirmed'; // Default confirmed for fast workflow
 
-            $pricingMode = clean_input($input['pricing_mode'] ?? get_default_pricing_mode());
+            $pricingMode = has_permission('mobile_order_pricing_mode')
+                ? clean_input($input['pricing_mode'] ?? get_default_pricing_mode())
+                : get_default_pricing_mode();
             if ($pricingMode !== 'mrp') {
                 $pricingMode = 'wholesale';
             }
@@ -223,7 +258,7 @@ try {
             if ($discountMode !== 'subtotal') {
                 $discountMode = 'item_rate';
             }
-            $freeLoosePieces = !empty($input['free_loose_pieces']) ? 1 : 0;
+            $freeLoosePieces = (has_permission('mobile_order_free_loose') && !empty($input['free_loose_pieces'])) ? 1 : 0;
             $subtotalDiscountPercent = (float)($input['subtotal_discount_percent'] ?? 0);
             $subtotalDiscountAmount  = (float)($input['subtotal_discount_amount'] ?? 0);
 
@@ -245,8 +280,8 @@ try {
                 $bookerId = (int)($customer['booker_id'] ?: 1);
             }
 
-            // Strictly lock salesman and booker IDs for field staff accounts
-            if (function_exists('is_field_staff') && is_field_staff()) {
+            // Strictly lock salesman and booker IDs unless permitted to act across all staff
+            if (!$canSwitchMobileStaff && $isFieldOnlyUser) {
                 $mySm = function_exists('get_current_salesman') ? get_current_salesman() : null;
                 $myBk = function_exists('get_current_booker') ? get_current_booker() : null;
                 if ($myBk) {
@@ -431,8 +466,11 @@ try {
         // 4. FETCH DELIVERY RUNS & SHOP BILLS
         // -------------------------------------------------------------
         case 'delivery_runs':
+            if (!has_any_permission(['mobile_delivery_view', 'mobile_verify_cashier'])) {
+                json_error('Permission denied to view delivery runs.', [], 403);
+            }
             $salesmanId = isset($_GET['salesman_id']) ? (int)$_GET['salesman_id'] : 0;
-            if (function_exists('is_field_staff') && is_field_staff()) {
+            if (!$canSwitchMobileStaff && $isFieldOnlyUser) {
                 $mySm = function_exists('get_current_salesman') ? get_current_salesman() : null;
                 if ($mySm) {
                     $salesmanId = (int)$mySm['id'];
@@ -536,8 +574,8 @@ try {
         // 5. RECORD DELIVERY & CASH COLLECTION FOR A BILL
         // -------------------------------------------------------------
         case 'save_delivery_entry':
-            if (!has_permission('delivery_manage') && !has_permission('orders_view')) {
-                json_error('Permission denied to update delivery entry.', [], 403);
+            if (!has_permission('mobile_delivery_update')) {
+                json_error('Permission denied to update delivery entry or cash collection.', [], 403);
             }
 
             $input = json_decode(file_get_contents('php://input'), true) ?: $_POST;
@@ -597,6 +635,9 @@ try {
         // 6. RECORD ON-THE-SPOT FIELD RETURN OF GOODS
         // -------------------------------------------------------------
         case 'save_field_return':
+            if (!has_permission('mobile_returns_create')) {
+                json_error('Permission denied to record field returns.', [], 403);
+            }
             $input = json_decode(file_get_contents('php://input'), true) ?: $_POST;
             $runBillId   = (int)($input['run_bill_id'] ?? 0);
             $returnItems = $input['items'] ?? [];
@@ -723,7 +764,16 @@ try {
         // 7. GET FIELD RETURNS LIST FOR WAREHOUSE & CASHIER
         // -------------------------------------------------------------
         case 'get_field_returns':
+            if (!has_any_permission(['mobile_returns_view', 'mobile_returns_create', 'mobile_verify_warehouse'])) {
+                json_error('Permission denied to view field returns.', [], 403);
+            }
             $salesmanId = isset($_GET['salesman_id']) ? (int)$_GET['salesman_id'] : 0;
+            if (!$canSwitchMobileStaff && !has_permission('mobile_verify_warehouse') && $isFieldOnlyUser) {
+                $mySm = function_exists('get_current_salesman') ? get_current_salesman() : null;
+                if ($mySm) {
+                    $salesmanId = (int)$mySm['id'];
+                }
+            }
             $runId      = isset($_GET['run_id']) ? (int)$_GET['run_id'] : 0;
             $verified   = isset($_GET['verified']) ? (int)$_GET['verified'] : null;
 
@@ -773,6 +823,9 @@ try {
         // 8. WAREHOUSE CONFIRMATION OF RETURNED STOCK
         // -------------------------------------------------------------
         case 'verify_warehouse_return':
+            if (!has_permission('mobile_verify_warehouse')) {
+                json_error('Permission denied to verify warehouse stock returns.', [], 403);
+            }
             $input = json_decode(file_get_contents('php://input'), true) ?: $_POST;
             $itemIds = $input['item_ids'] ?? [];
 
@@ -889,6 +942,9 @@ try {
         // 9. CASHIER CASH HANDOVER VERIFICATION & SETTLEMENT
         // -------------------------------------------------------------
         case 'verify_cashier_handover':
+            if (!has_permission('mobile_verify_cashier')) {
+                json_error('Permission denied to confirm cashier cash handover.', [], 403);
+            }
             $input = json_decode(file_get_contents('php://input'), true) ?: $_POST;
             $runId        = (int)($input['delivery_run_id'] ?? 0);
             $cashReceived = (float)($input['cash_received'] ?? 0);
@@ -1003,7 +1059,7 @@ try {
         case 'daily_summary':
             $salesmanId = isset($_GET['salesman_id']) ? (int)$_GET['salesman_id'] : 0;
             $bookerId   = isset($_GET['booker_id']) ? (int)$_GET['booker_id'] : 0;
-            if (function_exists('is_field_staff') && is_field_staff()) {
+            if (!$canSwitchMobileStaff && $isFieldOnlyUser) {
                 $mySm = function_exists('get_current_salesman') ? get_current_salesman() : null;
                 if ($mySm) $salesmanId = (int)$mySm['id'];
                 $myBk = function_exists('get_current_booker') ? get_current_booker() : null;

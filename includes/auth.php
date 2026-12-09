@@ -57,12 +57,17 @@ function is_field_staff(): bool {
     if (!is_logged_in()) {
         return false;
     }
-    $roles = $_SESSION['roles'] ?? [];
-    // If user has administrative / back-office roles, they are full ERP users
-    if (in_array('admin', $roles, true) || in_array('manager', $roles, true) || in_array('accountant', $roles, true) || in_array('operator', $roles, true)) {
+    if (function_exists('sync_current_user_rbac')) {
+        sync_current_user_rbac();
+    }
+    if (function_exists('can_access_erp') && can_access_erp()) {
         return false;
     }
-    // If user has booker or salesman role, they are strictly field staff
+    $scopes = $_SESSION['role_scopes'] ?? [];
+    if (!empty($scopes)) {
+        return in_array('mobile', $scopes, true);
+    }
+    $roles = $_SESSION['roles'] ?? [];
     if (in_array('booker', $roles, true) || in_array('salesman', $roles, true)) {
         return true;
     }
@@ -136,6 +141,9 @@ function get_current_booker(): ?array {
  * @return void
  */
 function require_login(): void {
+    if (is_logged_in() && function_exists('sync_current_user_rbac')) {
+        sync_current_user_rbac();
+    }
     if (!is_logged_in()) {
         $isAjax = (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest')
                   || (isset($_SERVER['HTTP_ACCEPT']) && strpos($_SERVER['HTTP_ACCEPT'], 'application/json') !== false);
@@ -148,8 +156,8 @@ function require_login(): void {
         }
     }
 
-    // STRICT BOUNDARY RESTRICTION FOR ORDER BOOKERS & SALESMEN:
-    // They are strictly barred from traversing any desktop ERP page.
+    // STRICT BOUNDARY RESTRICTION FOR MOBILE-ONLY ROLES (e.g. Order Booker, Salesman, custom mobile roles):
+    // They are barred from traversing desktop ERP pages.
     if (is_field_staff()) {
         $script = str_replace('\\', '/', $_SERVER['SCRIPT_NAME'] ?? '');
         $isAllowed = (strpos($script, '/modules/app/') !== false)
@@ -316,39 +324,49 @@ function attempt_login(string $username, string $password): array {
             $upd->execute($updateParams);
         }
 
-        // Load roles
-        $stmtRoles = db()->prepare("
-            SELECT r.id, r.role_code, r.role_name 
-            FROM roles r 
-            INNER JOIN user_roles ur ON ur.role_id = r.id 
-            WHERE ur.user_id = ?
-        ");
-        $stmtRoles->execute([$user['id']]);
-        $roles = $stmtRoles->fetchAll();
-        $roleCodes = array_column($roles, 'role_code');
-
-        // Load permissions
-        $stmtPerms = db()->prepare("
-            SELECT DISTINCT p.permission_code 
-            FROM permissions p 
-            INNER JOIN role_permissions rp ON rp.permission_id = p.id 
-            INNER JOIN user_roles ur ON ur.role_id = rp.role_id 
-            WHERE ur.user_id = ?
-        ");
-        $stmtPerms->execute([$user['id']]);
-        $permissions = $stmtPerms->fetchAll(PDO::FETCH_COLUMN);
+        // Load effective roles, scopes & permissions (including user overrides)
+        if (function_exists('get_user_effective_rbac')) {
+            $rbac = get_user_effective_rbac((int)$user['id']);
+            $roleCodes   = $rbac['role_codes'];
+            $roleScopes  = $rbac['role_scopes'];
+            $permissions = $rbac['permissions'];
+            $overrides   = $rbac['overrides'];
+        } else {
+            $stmtRoles = db()->prepare("
+                SELECT r.id, r.role_code, r.role_name
+                FROM roles r
+                INNER JOIN user_roles ur ON ur.role_id = r.id
+                WHERE ur.user_id = ?
+            ");
+            $stmtRoles->execute([$user['id']]);
+            $roles = $stmtRoles->fetchAll();
+            $roleCodes = array_column($roles, 'role_code');
+            $roleScopes = [];
+            $stmtPerms = db()->prepare("
+                SELECT DISTINCT p.permission_code
+                FROM permissions p
+                INNER JOIN role_permissions rp ON rp.permission_id = p.id
+                INNER JOIN user_roles ur ON ur.role_id = rp.role_id
+                WHERE ur.user_id = ?
+            ");
+            $stmtPerms->execute([$user['id']]);
+            $permissions = $stmtPerms->fetchAll(PDO::FETCH_COLUMN);
+            $overrides = ['allow' => [], 'deny' => []];
+        }
 
         // Regenerate session ID to prevent session fixation if headers not sent
         if (!headers_sent() && session_status() === PHP_SESSION_ACTIVE) {
             session_regenerate_id(true);
         }
 
-        $_SESSION['user_id']     = (int)$user['id'];
-        $_SESSION['username']    = $user['username'];
-        $_SESSION['full_name']   = $user['full_name'];
-        $_SESSION['email']       = $user['email'];
-        $_SESSION['roles']       = $roleCodes;
-        $_SESSION['permissions'] = $permissions;
+        $_SESSION['user_id']             = (int)$user['id'];
+        $_SESSION['username']            = $user['username'];
+        $_SESSION['full_name']           = $user['full_name'];
+        $_SESSION['email']               = $user['email'];
+        $_SESSION['roles']               = $roleCodes;
+        $_SESSION['role_scopes']         = $roleScopes;
+        $_SESSION['permissions']         = $permissions;
+        $_SESSION['user_perm_overrides'] = $overrides;
 
         log_audit('login_success', 'auth', $user['id'], "User signed in: {$username}");
         return ['success' => true, 'message' => 'Login successful.'];

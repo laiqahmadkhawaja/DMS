@@ -13,7 +13,7 @@ require_once INCLUDES_PATH . '/auth.php';
 require_once INCLUDES_PATH . '/permission.php';
 
 require_login();
-require_permission('journal_entries');
+require_permission('journal_edit');
 
 $journalId = (int)($_GET['id'] ?? $_POST['journal_id'] ?? 0);
 if ($journalId <= 0) {

@@ -10,7 +10,7 @@ require_once INCLUDES_PATH . '/auth.php';
 require_once INCLUDES_PATH . '/permission.php';
 
 require_login();
-require_permission('inventory_view');
+require_permission('inventory_ledger');
 
 $pageTitle = 'Stock Movement Ledger';
 $activeMenu = 'stock_ledger';

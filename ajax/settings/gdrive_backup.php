@@ -18,7 +18,7 @@ if (!is_logged_in()) {
 $action = $_POST['action'] ?? $_GET['action'] ?? '';
 
 if ($action === 'download_local') {
-    require_permission('settings_manage');
+    require_permission('settings_gdrive_backup');
     if (!function_exists('is_gdrive_backup_feature_enabled') || !is_gdrive_backup_feature_enabled()) {
         http_response_code(403);
         exit('Access denied.');

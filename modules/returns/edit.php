@@ -13,10 +13,7 @@ require_once INCLUDES_PATH . '/inventory_functions.php';
 require_once INCLUDES_PATH . '/accounting_functions.php';
 
 require_login();
-if (!has_permission('returns_edit') && !has_permission('returns_create')) {
-    set_flash('danger', 'You do not have permission to edit sales return vouchers.');
-    redirect(APP_URL . '/modules/returns/index.php');
-}
+require_permission('returns_edit');
 
 $id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 if ($id <= 0) {

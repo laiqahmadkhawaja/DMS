@@ -5,7 +5,7 @@
  */
 
 require_once __DIR__ . '/../../config/config.php';
-require_permission('masters_manage');
+require_permission('masters_areas');
 
 $pageTitle = 'Areas / Routes — ' . APP_NAME;
 $activeMenu = 'areas';

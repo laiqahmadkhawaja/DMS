@@ -16,6 +16,12 @@ if (!is_logged_in()) {
     exit;
 }
 
+if (!has_any_permission(['masters_areas', 'customers_create', 'customers_edit'])) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'Access denied. You lack permission to create delivery routes.']);
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     echo json_encode(['success' => false, 'message' => 'Invalid request method.']);
     exit;
@@ -23,7 +29,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 
 // Check system policy setting
 $allowRealtime = get_setting('allow_realtime_routes', '1');
-if ($allowRealtime !== '1' && !is_admin()) {
+if ($allowRealtime !== '1' && !has_role('admin')) {
     echo json_encode([
         'success' => false, 
         'message' => 'Real-time route creation is disabled by system policy. Fixed routes are enforced.'

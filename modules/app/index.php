@@ -11,8 +11,63 @@ require_once INCLUDES_PATH . '/permission.php';
 
 require_login();
 
+if (!can_access_mobile_app()) {
+    if (can_access_erp()) {
+        set_flash_message('danger', 'Access denied: Your role does not allow Mobile App access.');
+        redirect(APP_URL . '/dashboard.php');
+    }
+    http_response_code(403);
+    ?>
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Access Denied — <?= e(CLIENT_NAME) ?></title>
+        <link rel="stylesheet" href="<?= APP_URL ?>/assets/bootstrap/bootstrap.min.css">
+    </head>
+    <body class="bg-light d-flex align-items-center justify-content-center min-vh-100 p-3">
+        <div class="card border-0 shadow-sm p-4 text-center" style="max-width: 420px;">
+            <h5 class="text-danger fw-bold mb-2">Mobile App Access Denied</h5>
+            <p class="text-muted small mb-3">Your account does not have permission to access the Field Sales &amp; Delivery Mobile App.</p>
+            <a href="<?= APP_URL ?>/logout.php" class="btn btn-outline-danger btn-sm">Sign Out</a>
+        </div>
+    </body>
+    </html>
+    <?php
+    exit;
+}
+
 $pageTitle = 'Field Sales & Delivery Mobile App';
 $activeUser = current_user();
+
+$mobCanHomeKpis       = has_permission('mobile_home_kpis');
+$mobCanOrderBook      = has_permission('mobile_order_book');
+$mobCanPricingMode    = has_permission('mobile_order_pricing_mode');
+$mobCanFreeLoose      = has_permission('mobile_order_free_loose');
+$mobCanDeliveryView   = has_permission('mobile_delivery_view');
+$mobCanDeliveryUpdate = has_permission('mobile_delivery_update');
+$mobCanReturnsView    = has_any_permission(['mobile_returns_view', 'mobile_returns_create']);
+$mobCanReturnsCreate  = has_permission('mobile_returns_create');
+$mobCanVerifyWh       = has_permission('mobile_verify_warehouse');
+$mobCanVerifyCashier  = has_permission('mobile_verify_cashier');
+$mobCanVerify         = $mobCanVerifyWh || $mobCanVerifyCashier;
+$mobCanSwitchStaff    = has_permission('mobile_switch_staff') || can_access_erp();
+
+$mobilePermissionsPayload = [
+    'home_kpis'        => $mobCanHomeKpis,
+    'order_book'       => $mobCanOrderBook,
+    'order_pricing'    => $mobCanPricingMode,
+    'order_free_loose' => $mobCanFreeLoose,
+    'delivery_view'    => $mobCanDeliveryView,
+    'delivery_update'  => $mobCanDeliveryUpdate,
+    'returns_view'     => $mobCanReturnsView,
+    'returns_create'   => $mobCanReturnsCreate,
+    'verify_warehouse' => $mobCanVerifyWh,
+    'verify_cashier'   => $mobCanVerifyCashier,
+    'verify_any'       => $mobCanVerify,
+    'switch_staff'     => $mobCanSwitchStaff,
+];
 ?>
 <!DOCTYPE html>
 <html lang="en" dir="ltr">
@@ -602,7 +657,7 @@ $activeUser = current_user();
             <span class="app-status-badge text-white" id="onlinePill">
                 <i class="bi bi-circle-fill text-success" style="font-size: 7px;"></i> Online
             </span>
-            <?php if (!is_field_staff()): ?>
+            <?php if (can_access_erp()): ?>
             <a href="<?= APP_URL ?>/dashboard.php" class="btn btn-sm btn-outline-light py-0 px-2" style="font-size: 11px;" title="Go to Desktop ERP Dashboard">
                 <i class="bi bi-laptop"></i> ERP
             </a>
@@ -651,8 +706,10 @@ $activeUser = current_user();
             <p class="mb-0 opacity-75 small" id="welcomeSubText">Daily field order booking, delivery run sheets, and recovery management.</p>
         </div>
 
-        <!-- 4 Stat Counters -->
+        <?php if ($mobCanHomeKpis): ?>
+        <!-- Stat Counters (Filtered by Enabled Modules) -->
         <div class="app-stat-grid">
+            <?php if ($mobCanOrderBook): ?>
             <div class="app-stat-card">
                 <div class="app-stat-icon bg-primary bg-opacity-10 text-primary">
                     <i class="bi bi-bag-check"></i>
@@ -663,7 +720,9 @@ $activeUser = current_user();
                     <small class="text-primary fw-bold" id="statOrdersAmt">Rs. 0</small>
                 </div>
             </div>
+            <?php endif; ?>
 
+            <?php if ($mobCanDeliveryView || $mobCanVerifyCashier): ?>
             <div class="app-stat-card">
                 <div class="app-stat-icon bg-success bg-opacity-10 text-success">
                     <i class="bi bi-cash-stack"></i>
@@ -674,7 +733,9 @@ $activeUser = current_user();
                     <small class="text-success fw-bold">Cash in Hand</small>
                 </div>
             </div>
+            <?php endif; ?>
 
+            <?php if ($mobCanDeliveryView): ?>
             <div class="app-stat-card">
                 <div class="app-stat-icon bg-info bg-opacity-10 text-info">
                     <i class="bi bi-geo-alt"></i>
@@ -685,7 +746,9 @@ $activeUser = current_user();
                     <small class="text-info fw-bold" id="statDeliveredPct">0% Completed</small>
                 </div>
             </div>
+            <?php endif; ?>
 
+            <?php if ($mobCanReturnsView || $mobCanVerifyWh): ?>
             <div class="app-stat-card">
                 <div class="app-stat-icon bg-warning bg-opacity-10 text-warning">
                     <i class="bi bi-arrow-return-left"></i>
@@ -696,11 +759,14 @@ $activeUser = current_user();
                     <small class="text-warning fw-bold">Pending Verification</small>
                 </div>
             </div>
+            <?php endif; ?>
         </div>
+        <?php endif; ?>
 
         <!-- Quick Action Buttons -->
         <h6 class="fw-bold mb-2 text-navy"><i class="bi bi-lightning-charge me-1 text-warning"></i> Quick Actions</h6>
         <div class="action-grid">
+            <?php if ($mobCanOrderBook): ?>
             <div class="action-btn" onclick="switchTab('order')">
                 <div class="bg-primary bg-opacity-10 p-2 rounded-circle text-primary">
                     <i class="bi bi-cart-plus"></i>
@@ -708,7 +774,9 @@ $activeUser = current_user();
                 <span>Book Order</span>
                 <small class="text-muted" style="font-size: 10px;">Retailer Order Booking</small>
             </div>
+            <?php endif; ?>
 
+            <?php if ($mobCanDeliveryView): ?>
             <div class="action-btn" onclick="switchTab('delivery')">
                 <div class="bg-success bg-opacity-10 p-2 rounded-circle text-success">
                     <i class="bi bi-journal-check"></i>
@@ -716,7 +784,9 @@ $activeUser = current_user();
                 <span>Delivery Sheet</span>
                 <small class="text-muted" style="font-size: 10px;">Field Run & Recoveries</small>
             </div>
+            <?php endif; ?>
 
+            <?php if ($mobCanReturnsView): ?>
             <div class="action-btn" onclick="switchTab('returns')">
                 <div class="bg-warning bg-opacity-10 p-2 rounded-circle text-warning">
                     <i class="bi bi-box-seam"></i>
@@ -724,17 +794,29 @@ $activeUser = current_user();
                 <span>Record Returns</span>
                 <small class="text-muted" style="font-size: 10px;">Field Stock Return</small>
             </div>
+            <?php endif; ?>
 
+            <?php if ($mobCanVerify): ?>
             <div class="action-btn" onclick="switchTab('verify')">
                 <div class="bg-secondary bg-opacity-10 p-2 rounded-circle text-secondary">
                     <i class="bi bi-shield-check"></i>
                 </div>
                 <span>Verify & Settle</span>
-                <small class="text-muted" style="font-size: 10px;">Warehouse & Cashier</small>
+                <small class="text-muted" style="font-size: 10px;">
+                    <?= ($mobCanVerifyWh && $mobCanVerifyCashier) ? 'Warehouse & Cashier' : ($mobCanVerifyWh ? 'Warehouse Stock' : 'Cashier Handover') ?>
+                </small>
             </div>
+            <?php endif; ?>
         </div>
 
+        <?php if (!$mobCanOrderBook && !$mobCanDeliveryView && !$mobCanReturnsView && !$mobCanVerify): ?>
+        <div class="app-card text-center text-muted small">
+            No mobile operations are enabled for your role yet. Ask your administrator to enable Mobile App tabs in Roles &amp; Permissions.
+        </div>
+        <?php endif; ?>
+
         <!-- Today's Run Banner -->
+        <?php if ($mobCanDeliveryView): ?>
         <div class="app-card border-primary" id="homeRunCard" style="display: none;">
             <div class="d-flex justify-content-between align-items-center">
                 <div>
@@ -747,11 +829,13 @@ $activeUser = current_user();
                 </button>
             </div>
         </div>
+        <?php endif; ?>
     </div>
 
     <!-- ================================================================= -->
     <!-- TAB 2: ORDER BOOKING                                              -->
     <!-- ================================================================= -->
+    <?php if ($mobCanOrderBook): ?>
     <div class="tab-pane" id="tab-order">
         <!-- Step 1: Customer Selection Card -->
         <div class="app-card" id="selectedCustomerCard">
@@ -775,12 +859,14 @@ $activeUser = current_user();
         </div>
 
         <!-- Pricing Mode (Wholesale vs MRP) & Trade Scheme Bar -->
+        <?php $appDefaultPricingMode = get_default_pricing_mode(); ?>
+        <?php if ($mobCanPricingMode || $mobCanFreeLoose): ?>
         <div class="app-card p-2 mb-2 bg-white shadow-sm border">
-            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+            <?php if ($mobCanPricingMode): ?>
+            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 <?= $mobCanFreeLoose ? 'mb-2' : '' ?>">
                 <span class="small fw-bold text-dark d-flex align-items-center gap-1">
                     <i class="bi bi-tag-fill text-primary"></i> Rate Tier:
                 </span>
-                <?php $appDefaultPricingMode = get_default_pricing_mode(); ?>
                 <div class="btn-group btn-group-sm" role="group" aria-label="Pricing Mode Tier">
                     <input type="radio" class="btn-check" name="app_pricing_mode" id="appPricingWholesale" value="wholesale" <?= $appDefaultPricingMode === 'wholesale' ? 'checked' : '' ?> autocomplete="off" onchange="setAppPricingMode('wholesale')">
                     <label class="btn btn-outline-primary btn-sm px-2 py-1 fw-bold cursor-pointer" for="appPricingWholesale" id="lblAppWholesale" title="Apply standard Wholesale rates to cart">
@@ -793,8 +879,10 @@ $activeUser = current_user();
                     </label>
                 </div>
             </div>
+            <?php endif; ?>
 
-            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 pt-2 border-top">
+            <?php if ($mobCanFreeLoose): ?>
+            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 <?= $mobCanPricingMode ? 'pt-2 border-top' : '' ?>">
                 <div class="form-check form-switch m-0 d-inline-flex align-items-center gap-2">
                     <input class="form-check-input cursor-pointer" type="checkbox" role="switch" id="appFreeLooseToggle" onchange="onAppFreeLooseToggle()">
                     <label class="form-check-label small fw-bold text-success cursor-pointer" for="appFreeLooseToggle" title="Trade Scheme: Loose pieces will be free (Rs 0) in bill total, but will be dispatched on load form">
@@ -805,7 +893,9 @@ $activeUser = current_user();
                     <i class="bi bi-check-circle-fill me-1"></i>Scheme Active
                 </span>
             </div>
+            <?php endif; ?>
         </div>
+        <?php endif; ?>
 
         <!-- Product Search & Filter -->
         <div class="mb-2">
@@ -824,10 +914,12 @@ $activeUser = current_user();
             </div>
         </div>
     </div>
+    <?php endif; ?>
 
     <!-- ================================================================= -->
     <!-- TAB 3: DELIVERIES & RUN SHEET                                     -->
     <!-- ================================================================= -->
+    <?php if ($mobCanDeliveryView): ?>
     <div class="tab-pane" id="tab-delivery">
         <!-- Run Selector -->
         <div class="app-card mb-2">
@@ -861,44 +953,55 @@ $activeUser = current_user();
             <div class="text-center py-4 text-muted">Select a delivery run to view route stops.</div>
         </div>
     </div>
+    <?php endif; ?>
 
     <!-- ================================================================= -->
     <!-- TAB 4: FIELD RETURNS OF GOODS                                     -->
     <!-- ================================================================= -->
+    <?php if ($mobCanReturnsView): ?>
     <div class="tab-pane" id="tab-returns">
         <div class="d-flex justify-content-between align-items-center mb-2">
             <div>
                 <h6 class="fw-bold mb-0"><i class="bi bi-box-arrow-in-left text-warning me-1"></i> Field Returns</h6>
                 <small class="text-muted">Stock returned by retailers during delivery run</small>
             </div>
+            <?php if ($mobCanReturnsCreate): ?>
             <button class="btn btn-sm btn-warning text-dark fw-bold rounded-pill" onclick="openNewReturnModal()">
                 <i class="bi bi-plus-circle me-1"></i> New Return
             </button>
+            <?php endif; ?>
         </div>
 
         <div id="fieldReturnsListContainer">
             <div class="text-center py-4 text-muted">No field returns recorded for today.</div>
         </div>
     </div>
+    <?php endif; ?>
 
     <!-- ================================================================= -->
     <!-- TAB 5: WAREHOUSE & CASHIER VERIFICATION                           -->
     <!-- ================================================================= -->
+    <?php if ($mobCanVerify): ?>
     <div class="tab-pane" id="tab-verify">
         <div class="app-card mb-3">
             <ul class="nav nav-pills nav-fill mb-3" id="verifyTabs">
+                <?php if ($mobCanVerifyWh): ?>
                 <li class="nav-item">
                     <button class="nav-link active py-2 fw-bold" id="btnTabWh" onclick="switchVerifySubTab('wh')">
                         <i class="bi bi-box-seam me-1"></i> Warehouse Stock
                     </button>
                 </li>
+                <?php endif; ?>
+                <?php if ($mobCanVerifyCashier): ?>
                 <li class="nav-item">
-                    <button class="nav-link py-2 fw-bold" id="btnTabCashier" onclick="switchVerifySubTab('cashier')">
+                    <button class="nav-link <?= !$mobCanVerifyWh ? 'active' : '' ?> py-2 fw-bold" id="btnTabCashier" onclick="switchVerifySubTab('cashier')">
                         <i class="bi bi-cash-coin me-1"></i> Cashier Handover
                     </button>
                 </li>
+                <?php endif; ?>
             </ul>
 
+            <?php if ($mobCanVerifyWh): ?>
             <!-- SUB-TAB 1: WAREHOUSE VERIFICATION -->
             <div id="subtab-wh">
                 <div class="alert alert-info py-2 px-3 small mb-3">
@@ -913,9 +1016,11 @@ $activeUser = current_user();
                     </button>
                 </div>
             </div>
+            <?php endif; ?>
 
+            <?php if ($mobCanVerifyCashier): ?>
             <!-- SUB-TAB 2: CASHIER HANDOVER & SETTLEMENT -->
-            <div id="subtab-cashier" style="display: none;">
+            <div id="subtab-cashier" style="display: <?= !$mobCanVerifyWh ? 'block' : 'none' ?>;">
                 <div class="alert alert-warning py-2 px-3 small mb-3">
                     <i class="bi bi-shield-check me-1"></i> <strong>Cashier:</strong> Verify physical cash handed over by salesman against delivery collections to reconcile and close route.
                 </div>
@@ -960,12 +1065,15 @@ $activeUser = current_user();
                     </button>
                 </div>
             </div>
+            <?php endif; ?>
         </div>
     </div>
+    <?php endif; ?>
 
 </main>
 
 <!-- Sticky Floating Cart Bar -->
+<?php if ($mobCanOrderBook): ?>
 <div class="cart-sticky-bar" id="cartStickyBar">
     <div class="cart-bar-inner" onclick="openCartModal()">
         <div class="d-flex align-items-center gap-2">
@@ -975,6 +1083,7 @@ $activeUser = current_user();
         <div class="fw-bold fs-6" id="cartTotalAmt">Rs. 0</div>
     </div>
 </div>
+<?php endif; ?>
 
 <!-- Bottom Navigation Bar -->
 <nav class="app-bottom-nav">
@@ -982,22 +1091,30 @@ $activeUser = current_user();
         <i class="bi bi-house-door"></i>
         <span>Home</span>
     </button>
+    <?php if ($mobCanOrderBook): ?>
     <button class="nav-item-btn" id="btnNavOrder" onclick="switchTab('order')">
         <i class="bi bi-cart-plus"></i>
         <span>Book Order</span>
     </button>
+    <?php endif; ?>
+    <?php if ($mobCanDeliveryView): ?>
     <button class="nav-item-btn" id="btnNavDelivery" onclick="switchTab('delivery')">
         <i class="bi bi-truck"></i>
         <span>Delivery</span>
     </button>
+    <?php endif; ?>
+    <?php if ($mobCanReturnsView): ?>
     <button class="nav-item-btn" id="btnNavReturns" onclick="switchTab('returns')">
         <i class="bi bi-box-arrow-in-left"></i>
         <span>Returns</span>
     </button>
+    <?php endif; ?>
+    <?php if ($mobCanVerify): ?>
     <button class="nav-item-btn" id="btnNavVerify" onclick="switchTab('verify')">
         <i class="bi bi-shield-check"></i>
         <span>Verify</span>
     </button>
+    <?php endif; ?>
 </nav>
 
 <!-- ================================================================= -->
@@ -1140,9 +1257,11 @@ $activeUser = current_user();
             <label class="form-label small fw-bold text-warning">Returns Value:</label>
             <div class="input-group">
                 <input type="number" step="0.01" class="form-control" id="entryReturnInput" placeholder="0.00" oninput="calculateRemainingCredit()">
+                <?php if ($mobCanReturnsCreate): ?>
                 <button class="btn btn-outline-warning text-dark" type="button" onclick="openBillReturnPicker()">
                     <i class="bi bi-plus-circle"></i> Add Return Items
                 </button>
+                <?php endif; ?>
             </div>
             <small class="text-muted" id="entryReturnSummary">No return items recorded</small>
         </div>
@@ -1238,8 +1357,10 @@ $activeUser = current_user();
 window.APP_CONFIG = {
     apiUrl: "<?= APP_URL ?>/modules/app/api.php",
     currency: "Rs.",
-    userId: <?= (int)$activeUser['id'] ?>
+    userId: <?= (int)$activeUser['id'] ?>,
+    permissions: <?= json_encode($mobilePermissionsPayload) ?>
 };
+<?php $appDefaultPricingMode = $appDefaultPricingMode ?? get_default_pricing_mode(); ?>
 
 // Global App State
 let APP_STATE = {
@@ -1267,10 +1388,11 @@ let APP_STATE = {
 
 // Initialize App on DOM Load
 document.addEventListener('DOMContentLoaded', async () => {
+    const P = APP_CONFIG.permissions || {};
     await fetchInitialData();
-    await loadDailySummary();
-    await loadDeliveryRuns();
-    await loadFieldReturns();
+    if (P.home_kpis) await loadDailySummary();
+    if (P.delivery_view || P.verify_cashier) await loadDeliveryRuns();
+    if (P.returns_view) await loadFieldReturns();
 });
 
 // Toast Helper
@@ -1283,11 +1405,19 @@ function showToast(msg) {
 
 // Tab Switching
 function switchTab(tabId) {
+    const targetTab = document.getElementById('tab-' + tabId);
+    if (!targetTab) {
+        if (tabId !== 'home') {
+            showToast('You do not have access to this section.');
+            return switchTab('home');
+        }
+        return;
+    }
+
     document.querySelectorAll('.tab-pane').forEach(el => el.classList.remove('active'));
     document.querySelectorAll('.nav-item-btn').forEach(el => el.classList.remove('active'));
 
-    const targetTab = document.getElementById('tab-' + tabId);
-    if (targetTab) targetTab.classList.add('active');
+    targetTab.classList.add('active');
 
     const btnNav = document.getElementById('btnNav' + capitalizeFirst(tabId));
     if (btnNav) btnNav.classList.add('active');
@@ -1333,9 +1463,11 @@ async function fetchInitialData() {
             }
 
             updateSalesmanDisplay(json.data.staff_name, json.data.staff_vehicle);
-            renderCategories();
-            renderProducts();
-            await fetchCustomers();
+            if (APP_CONFIG.permissions && APP_CONFIG.permissions.order_book) {
+                renderCategories();
+                renderProducts();
+                await fetchCustomers();
+            }
         }
     } catch (err) {
         console.error("Error loading initial data", err);
@@ -1361,14 +1493,14 @@ async function loadDailySummary() {
         const json = await res.json();
         if (json.success) {
             const d = json.data;
-            document.getElementById('statOrdersCount').textContent = d.orders_count + ' Orders';
-            document.getElementById('statOrdersAmt').textContent = 'Rs. ' + Number(d.orders_amount).toLocaleString();
-            document.getElementById('statCashColl').textContent = 'Rs. ' + Number(d.cash_collected).toLocaleString();
-            document.getElementById('statDeliveredStops').textContent = `${d.delivered_bills} / ${d.total_bills}`;
+            if (document.getElementById('statOrdersCount')) document.getElementById('statOrdersCount').textContent = d.orders_count + ' Orders';
+            if (document.getElementById('statOrdersAmt')) document.getElementById('statOrdersAmt').textContent = 'Rs. ' + Number(d.orders_amount).toLocaleString();
+            if (document.getElementById('statCashColl')) document.getElementById('statCashColl').textContent = 'Rs. ' + Number(d.cash_collected).toLocaleString();
+            if (document.getElementById('statDeliveredStops')) document.getElementById('statDeliveredStops').textContent = `${d.delivered_bills} / ${d.total_bills}`;
 
             const pct = d.total_bills > 0 ? Math.round((d.delivered_bills / d.total_bills) * 100) : 0;
-            document.getElementById('statDeliveredPct').textContent = pct + '% Completed';
-            document.getElementById('statPendingReturns').textContent = d.pending_returns + ' Items';
+            if (document.getElementById('statDeliveredPct')) document.getElementById('statDeliveredPct').textContent = pct + '% Completed';
+            if (document.getElementById('statPendingReturns')) document.getElementById('statPendingReturns').textContent = d.pending_returns + ' Items';
         }
     } catch (err) {
         console.error(err);
@@ -2067,14 +2199,15 @@ async function submitOrderBooking() {
 // -----------------------------------------------------------------
 async function loadDeliveryRuns() {
     try {
-        const date = document.getElementById('deliveryDateFilter').value || '<?= date('Y-m-d') ?>';
+        const dateEl = document.getElementById('deliveryDateFilter');
+        const date = dateEl ? (dateEl.value || '<?= date('Y-m-d') ?>') : '<?= date('Y-m-d') ?>';
         const res = await fetch(`${APP_CONFIG.apiUrl}?action=delivery_runs&salesman_id=${APP_STATE.activeSalesmanId}&run_date=${date}`);
         const json = await res.json();
 
         if (json.success) {
             APP_STATE.deliveryRuns = json.data;
             const select = document.getElementById('deliveryRunSelect');
-            select.innerHTML = '<option value="">Select Delivery Run...</option>';
+            if (select) select.innerHTML = '<option value="">Select Delivery Run...</option>';
 
             const cashierSelect = document.getElementById('cashierRunSelect');
             if (cashierSelect) cashierSelect.innerHTML = '<option value="">Select Run...</option>';
@@ -2083,7 +2216,7 @@ async function loadDeliveryRuns() {
                 const opt = document.createElement('option');
                 opt.value = r.id;
                 opt.textContent = `${r.run_number} (${r.total_bills} Shops • Rs. ${Number(r.total_amount).toLocaleString()})`;
-                select.appendChild(opt);
+                if (select) select.appendChild(opt);
 
                 if (cashierSelect) {
                     const cOpt = opt.cloneNode(true);
@@ -2092,8 +2225,10 @@ async function loadDeliveryRuns() {
             });
 
             if (APP_STATE.deliveryRuns.length > 0) {
-                select.value = APP_STATE.deliveryRuns[0].id;
-                renderSelectedRunBills();
+                if (select) {
+                    select.value = APP_STATE.deliveryRuns[0].id;
+                    renderSelectedRunBills();
+                }
 
                 // Home run card update
                 const homeCard = document.getElementById('homeRunCard');
@@ -2186,9 +2321,10 @@ function renderSelectedRunBills() {
                     </div>
                     <div class="d-flex gap-1">
                         ${b.customer_phone ? `<a href="tel:${b.customer_phone}" class="btn btn-sm btn-outline-secondary py-1 px-2"><i class="bi bi-telephone"></i></a>` : ''}
+                        ${(APP_CONFIG.permissions && APP_CONFIG.permissions.delivery_update) ? `
                         <button class="btn btn-sm btn-primary py-1 px-3 fw-bold" onclick="openDeliveryEntryModal(${b.run_bill_id})">
                             <i class="bi bi-pencil-square me-1"></i> Record
-                        </button>
+                        </button>` : ''}
                     </div>
                 </div>
             </div>
@@ -2443,21 +2579,31 @@ function renderFieldReturnsList() {
 // 8. WAREHOUSE & CASHIER VERIFICATION
 // -----------------------------------------------------------------
 function switchVerifySubTab(subTab) {
-    if (subTab === 'wh') {
-        document.getElementById('subtab-wh').style.display = 'block';
-        document.getElementById('subtab-cashier').style.display = 'none';
-        document.getElementById('btnTabWh').classList.add('active');
-        document.getElementById('btnTabCashier').classList.remove('active');
-    } else {
-        document.getElementById('subtab-wh').style.display = 'none';
-        document.getElementById('subtab-cashier').style.display = 'block';
-        document.getElementById('btnTabWh').classList.remove('active');
-        document.getElementById('btnTabCashier').classList.add('active');
+    const whDiv = document.getElementById('subtab-wh');
+    const cDiv  = document.getElementById('subtab-cashier');
+    const btnWh = document.getElementById('btnTabWh');
+    const btnC  = document.getElementById('btnTabCashier');
+
+    if (subTab === 'wh' && whDiv) {
+        whDiv.style.display = 'block';
+        if (cDiv) cDiv.style.display = 'none';
+        if (btnWh) btnWh.classList.add('active');
+        if (btnC) btnC.classList.remove('active');
+    } else if (cDiv) {
+        if (whDiv) whDiv.style.display = 'none';
+        cDiv.style.display = 'block';
+        if (btnWh) btnWh.classList.remove('active');
+        if (btnC) btnC.classList.add('active');
     }
 }
 
 async function loadVerifyData() {
-    await loadWarehousePendingReturns();
+    if (APP_CONFIG.permissions && APP_CONFIG.permissions.verify_warehouse) {
+        await loadWarehousePendingReturns();
+    }
+    if (APP_CONFIG.permissions && APP_CONFIG.permissions.verify_cashier && APP_STATE.deliveryRuns.length === 0) {
+        await loadDeliveryRuns();
+    }
 }
 
 async function loadWarehousePendingReturns() {

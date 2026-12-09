@@ -12,7 +12,7 @@ require_once INCLUDES_PATH . '/permission.php';
 require_once INCLUDES_PATH . '/accounting_functions.php';
 
 require_login();
-require_permission('accounts_view');
+require_permission('accounts_manage_wallets');
 
 $pageTitle = "Cash, Bank & Digital Wallet Accounts";
 $activeMenu = "manage_accounts";

@@ -5,9 +5,7 @@
  */
 
 require_once __DIR__ . '/../../config/config.php';
-if (!has_permission('masters_manage') && !has_permission('products_edit')) {
-    require_permission('masters_manage');
-}
+require_permission('masters_brands');
 
 $pageTitle = 'Bulk Brand Updater — ' . APP_NAME;
 $activeMenu = 'bulk_brands';

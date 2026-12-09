@@ -35,16 +35,27 @@ $user = current_user();
         </div>
         
         <div class="dms-topbar-right d-flex align-items-center">
-            <!-- Quick Actions -->
+            <!-- Quick Actions (Gated by Granular Permissions) -->
+            <?php if (has_permission('orders_create')): ?>
             <a href="<?= APP_URL ?>/modules/orders/create.php" class="btn btn-sm btn-outline-primary py-1 px-2" title="New Booking Order (F6)">
                 <i class="bi bi-plus-circle me-md-1"></i><span class="d-none d-md-inline"> Order (F6)</span>
             </a>
+            <?php endif; ?>
+            <?php if (has_permission('invoices_create')): ?>
             <a href="<?= APP_URL ?>/modules/invoices/create.php" class="btn btn-sm btn-outline-success py-1 px-2" title="New Sales Invoice (F7)">
                 <i class="bi bi-receipt me-md-1"></i><span class="d-none d-md-inline"> Bill (F7)</span>
             </a>
+            <?php endif; ?>
+            <?php if (has_permission('settlements_create')): ?>
             <a href="<?= APP_URL ?>/modules/settlements/create.php" class="btn btn-sm btn-outline-warning text-dark py-1 px-2" title="Daily Route Settlement (F8)">
                 <i class="bi bi-cash-stack me-md-1"></i><span class="d-none d-md-inline"> Settlement (F8)</span>
             </a>
+            <?php endif; ?>
+            <?php if (can_access_mobile_app()): ?>
+            <a href="<?= APP_URL ?>/modules/app/index.php" class="btn btn-sm btn-outline-info text-dark py-1 px-2" title="Open Mobile App">
+                <i class="bi bi-phone me-md-1"></i><span class="d-none d-lg-inline"> App</span>
+            </a>
+            <?php endif; ?>
 
             <!-- Keyboard Help Button -->
             <button type="button" class="btn btn-sm btn-light border py-1 px-2 text-secondary d-none d-md-inline-block" onclick="openDrawer('drawer-shortcuts-help')" title="Keyboard Shortcuts (F1)">

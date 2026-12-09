@@ -4,7 +4,7 @@
  */
 
 require_once __DIR__ . '/../../config/config.php';
-require_permission('masters_manage');
+require_permission('masters_price_lists');
 
 $id = (int)($_GET['id'] ?? 0);
 $cp = db_fetch_one("SELECT * FROM customer_prices WHERE id = ?", [$id]);

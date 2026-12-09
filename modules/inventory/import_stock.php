@@ -19,9 +19,7 @@ require_once INCLUDES_PATH . '/inventory_functions.php';
 require_once INCLUDES_PATH . '/accounting_functions.php';
 
 require_login();
-if (!has_permission('inventory_adjust') && !has_permission('excel_import')) {
-    require_permission('inventory_adjust');
-}
+require_permission('inventory_import_opening');
 
 $vendorAutoload = BASE_PATH . '/vendor/autoload.php';
 if (!file_exists($vendorAutoload)) {

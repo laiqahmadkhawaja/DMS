@@ -13,7 +13,7 @@ define('DMS_RUNNING', true);
 require_once __DIR__ . '/../../config/config.php';
 
 require_login();
-require_permission('settings_manage');
+require_permission('settings_backup');
 
 $pageTitle = 'Database Backup & Restore';
 $activeMenu = 'backup';

@@ -8,10 +8,7 @@ define('DMS_RUNNING', true);
 require_once __DIR__ . '/../../config/config.php';
 
 require_login();
-if (!has_permission('reports_daily') && !has_permission('inventory_view')) {
-    set_flash_message('danger', 'Access denied. You do not possess permission to view Stock & Valuation Reports.');
-    redirect(APP_URL . '/dashboard.php');
-}
+require_permission('reports_stock_valuation');
 
 $pageTitle  = "Stock & Valuation Report";
 $activeMenu = "rpt_stock_valuation";
