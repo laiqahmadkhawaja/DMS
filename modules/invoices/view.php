@@ -12,6 +12,10 @@ require_once INCLUDES_PATH . '/permission.php';
 require_login();
 require_permission('invoices_view');
 
+if (function_exists('ensure_sales_invoices_edit_count_column')) {
+    ensure_sales_invoices_edit_count_column();
+}
+
 $id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 if ($id <= 0) {
     set_flash('danger', 'Invalid invoice ID.');
@@ -116,9 +120,13 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <i class="bi bi-arrow-left me-1"></i> Back to Bills
                 </a>
                 <?php if ($invoice['status'] !== 'cancelled'): ?>
-                    <?php if (!is_invoice_settled($invoice)): ?>
+                    <?php $viewEditLock = get_invoice_edit_lock_status($invoice); ?>
+                    <?php if ($viewEditLock['editable'] && has_permission('invoices_edit')): ?>
                     <a href="edit.php?id=<?= $invoice['id'] ?>" class="btn btn-outline-warning btn-sm shadow-sm">
                         <i class="bi bi-pencil me-1"></i> Edit Bill
+                        <?php if (empty($invoice['order_id'])): ?>
+                            <span class="badge bg-warning text-dark ms-1"><?= (int)($invoice['edit_count'] ?? 0) ?>/2</span>
+                        <?php endif; ?>
                     </a>
                     <?php endif; ?>
                     <?php if (!empty($pendingReturnRow)): ?>

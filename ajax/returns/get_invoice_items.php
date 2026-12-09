@@ -83,7 +83,8 @@ try {
 
     $invId = (int)$invoice['id'];
 
-    // Fetch existing returns for this invoice to calculate previous returned quantities
+    // Fetch existing *settled* returns for this invoice to calculate previous returned quantities.
+    // Pending settlement stubs (stock_settled = 0) must not block physical item check-in.
     $prevReturns = db_fetch_all("
         SELECT 
             sri.product_id,
@@ -94,8 +95,17 @@ try {
             COALESCE(SUM(sri.amount), 0) as returned_amount
         FROM sales_returns sr
         JOIN sales_return_items sri ON sr.id = sri.sales_return_id
-        WHERE sr.invoice_id = ? AND sr.status != 'cancelled'
+        WHERE sr.invoice_id = ? AND sr.status != 'cancelled' AND COALESCE(sr.stock_settled, 1) = 1
         GROUP BY sri.product_id
+    ", [$invId]);
+
+    $returnSummary = db_fetch_one("
+        SELECT
+            COALESCE(SUM(CASE WHEN COALESCE(stock_settled, 1) = 1 THEN total_amount ELSE 0 END), 0) AS settled_return_amount,
+            COALESCE(SUM(CASE WHEN stock_settled = 0 THEN total_amount ELSE 0 END), 0) AS pending_return_amount,
+            MAX(CASE WHEN stock_settled = 0 THEN COALESCE(settlement_id, 0) ELSE 0 END) AS pending_settlement_id
+        FROM sales_returns
+        WHERE invoice_id = ? AND status != 'cancelled'
     ", [$invId]);
 
     $prevReturnsMap = [];
@@ -291,7 +301,10 @@ try {
         'extra_discount_amount'     => $extraDisc,
         'item_discount_amount'      => $itemDiscTotal,
         'total_discount_amount'     => $totalDiscAmount,
-        'overall_discount_percent'  => $overallDiscPercent
+        'overall_discount_percent'  => $overallDiscPercent,
+        'settled_return_amount'     => round((float)($returnSummary['settled_return_amount'] ?? 0), 2),
+        'pending_return_amount'     => round((float)($returnSummary['pending_return_amount'] ?? 0), 2),
+        'pending_settlement_id'     => (int)($returnSummary['pending_settlement_id'] ?? 0)
     ]);
 
     json_success('Invoice items loaded successfully', [

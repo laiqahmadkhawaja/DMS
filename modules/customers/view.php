@@ -123,38 +123,9 @@ $returns = db_fetch_all("
 ", [$customerId]);
 
 // 5. Ledger Statement Calculations
-$hasOpeningJE = (bool)db_fetch_val("
-    SELECT jel.id FROM journal_entry_lines jel
-    JOIN journal_entries je ON je.id = jel.journal_entry_id
-    WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.reference_type = 'opening'
-", [$customerId]);
-$baseOpening = (!$hasOpeningJE) ? (float)($customer['opening_balance'] ?? 0) : 0.0;
-
-$preDebits = (float)db_fetch_val("
-    SELECT COALESCE(SUM(debit), 0) 
-    FROM journal_entry_lines jel
-    JOIN journal_entries je ON je.id = jel.journal_entry_id
-    WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.entry_date < ? AND je.is_posted = 1
-", [$customerId, $fromDate]);
-
-$preCredits = (float)db_fetch_val("
-    SELECT COALESCE(SUM(credit), 0) 
-    FROM journal_entry_lines jel
-    JOIN journal_entries je ON je.id = jel.journal_entry_id
-    WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.entry_date < ? AND je.is_posted = 1
-", [$customerId, $fromDate]);
-
-$openingBal = $baseOpening + ($preDebits - $preCredits);
-
-$ledgerEntries = db_fetch_all("
-    SELECT 
-        je.entry_date, je.entry_number, je.reference_type, je.reference_id,
-        jel.description, jel.debit, jel.credit
-    FROM journal_entry_lines jel
-    JOIN journal_entries je ON je.id = jel.journal_entry_id
-    WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.entry_date BETWEEN ? AND ? AND je.is_posted = 1
-    ORDER BY je.entry_date ASC, je.id ASC
-", [$customerId, $fromDate, $toDate]);
+$ledgerData = get_customer_ledger_statement($customerId, $fromDate, $toDate);
+$openingBal = $ledgerData['opening_balance'];
+$ledgerEntries = $ledgerData['entries'];
 $ledgerInvoiceMap = build_ledger_invoice_map($ledgerEntries);
 
 $pageTitle = 'Customer Profile: ' . $customer['shop_name'];

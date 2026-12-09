@@ -235,37 +235,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 'condition_type' => 'saleable'
                             ]);
                         }
-                    } else {
-                        // Stock items not yet specified; fall back to first item estimation if single item invoice
-                        $invItem = db_fetch_one("SELECT product_id, rate FROM sales_invoice_items WHERE invoice_id = ? LIMIT 1", [$vi['invoice_id']]);
-                        if ($invItem) {
-                            $rate = (float)$invItem['rate'] > 0 ? (float)$invItem['rate'] : 1;
-                            $ctnReturned = $vi['return_amount'] / $rate;
-                            $ratios = get_product_packaging_ratios((int)$invItem['product_id']);
-                            $piecesReturned = round($ctnReturned * $ratios['pcs_per_ctn'], 4);
-                            $pCost = $piecesReturned > 0 ? round((float)$vi['return_amount'] / $piecesReturned, 6) : 0;
-
-                            $stmtReturnItem->execute([
-                                $returnId, (int)$invItem['product_id'], 1,
-                                $ctnReturned,
-                                $ctnReturned, $rate, $vi['return_amount']
-                            ]);
-
-                            record_stock_movement([
-                                'product_id'     => (int)$invItem['product_id'],
-                                'warehouse_id'   => 1,
-                                'movement_type'  => 'sales_return_saleable',
-                                'reference_type' => 'sales_return',
-                                'reference_id'   => $returnId,
-                                'qty_in'         => $piecesReturned,
-                                'qty_out'        => 0,
-                                'unit_cost'      => $pCost,
-                                'total_cost'     => (float)$vi['return_amount'],
-                                'remarks'        => "Stock returned from route settlement #{$settlementNumber} (Unverified item check-in)",
-                                'condition_type' => 'saleable'
-                            ]);
-                        }
                     }
+                    // When $isStockSettled === 0, keep the sales_returns row as a pending stub
+                    // (no fabricated sales_return_items or unverified stock_movements) until
+                    // physical items are verified and checked into warehouse via returns/create.php.
                 }
             }
 

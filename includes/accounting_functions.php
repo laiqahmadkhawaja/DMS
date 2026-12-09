@@ -1435,3 +1435,445 @@ function update_manual_journal_entry(int $journalId, array $header, array $lines
         throw $e;
     }
 }
+
+/**
+ * Idempotently ensure `sales_invoices.edit_count` column exists so direct bill edit limits
+ * work without manual SQL intervention.
+ */
+function ensure_sales_invoices_edit_count_column(): void {
+    static $checked = false;
+    if ($checked) {
+        return;
+    }
+    $checked = true;
+
+    try {
+        $col = db_fetch_all("SHOW COLUMNS FROM `sales_invoices` LIKE 'edit_count'");
+        if (empty($col)) {
+            db()->exec("ALTER TABLE `sales_invoices` ADD COLUMN `edit_count` INT UNSIGNED NOT NULL DEFAULT 0 AFTER `updated_at`");
+        }
+    } catch (\Throwable $e) {
+        // Ignore if permissions prevent DDL; fallback checks treat missing column as 0
+    }
+}
+
+/**
+ * Evaluate whether a sales invoice is currently editable and return a structured lock status.
+ *
+ * Rules:
+ * 1. Cancelled or settled invoices cannot be edited.
+ * 2. Invoices included in an active (non-cancelled) Credit Sheet (`delivery_runs`) directly OR via
+ *    their Load Form (`load_sheet_id`) cannot be edited while in route.
+ * 3. Direct sales invoices created without order booking (`order_id IS NULL`) can only be edited 2 times.
+ *
+ * @return array{editable: bool, reason: string, lock_code: string}
+ */
+function get_invoice_edit_lock_status(array $invoice, ?int $settledItemCount = null, ?bool $hasActiveCreditSheet = null): array {
+    if (($invoice['status'] ?? '') === 'cancelled') {
+        return [
+            'editable'  => false,
+            'reason'    => 'Cancelled invoices cannot be edited.',
+            'lock_code' => 'cancelled',
+        ];
+    }
+
+    if (is_invoice_settled($invoice, $settledItemCount)) {
+        return [
+            'editable'  => false,
+            'reason'    => 'Settled invoices cannot be edited.',
+            'lock_code' => 'settled',
+        ];
+    }
+
+    $inCreditSheet = false;
+    $runNumber = '';
+
+    if ($hasActiveCreditSheet !== null) {
+        $inCreditSheet = $hasActiveCreditSheet;
+    } else {
+        $invId = (int)($invoice['id'] ?? 0);
+        $loadSheetId = !empty($invoice['load_sheet_id']) ? (int)$invoice['load_sheet_id'] : 0;
+        $orderId = !empty($invoice['order_id']) ? (int)$invoice['order_id'] : 0;
+
+        if ($invId > 0) {
+            $runNumber = (string)db_fetch_val("
+                SELECT dr.run_number
+                FROM delivery_run_bills drb
+                JOIN delivery_runs dr ON dr.id = drb.delivery_run_id
+                WHERE drb.invoice_id = ? AND dr.status != 'cancelled'
+                ORDER BY dr.id DESC LIMIT 1
+            ", [$invId]);
+            if ($runNumber !== '') {
+                $inCreditSheet = true;
+            }
+        }
+
+        if (!$inCreditSheet && $loadSheetId > 0) {
+            $runNumber = (string)db_fetch_val("
+                SELECT dr.run_number
+                FROM delivery_runs dr
+                WHERE dr.load_sheet_id = ? AND dr.status != 'cancelled'
+                ORDER BY dr.id DESC LIMIT 1
+            ", [$loadSheetId]);
+            if ($runNumber !== '') {
+                $inCreditSheet = true;
+            }
+        }
+
+        if (!$inCreditSheet && $orderId > 0) {
+            $runNumber = (string)db_fetch_val("
+                SELECT dr.run_number
+                FROM delivery_runs dr
+                JOIN load_sheet_orders lso ON lso.load_sheet_id = dr.load_sheet_id
+                WHERE lso.order_id = ? AND dr.status != 'cancelled'
+                ORDER BY dr.id DESC LIMIT 1
+            ", [$orderId]);
+            if ($runNumber !== '') {
+                $inCreditSheet = true;
+            }
+        }
+    }
+
+    if ($inCreditSheet) {
+        $suffix = $runNumber !== '' ? " (#{$runNumber})" : '';
+        return [
+            'editable'  => false,
+            'reason'    => "This invoice is in route on Credit Sheet{$suffix} and cannot be edited until the Credit Sheet is removed.",
+            'lock_code' => 'in_route_credit_sheet',
+        ];
+    }
+
+    $isDirectInvoice = empty($invoice['order_id']);
+    $editCount = (int)($invoice['edit_count'] ?? 0);
+    if ($isDirectInvoice && $editCount >= 2) {
+        return [
+            'editable'  => false,
+            'reason'    => 'Direct sales invoices (without order booking) can only be edited up to 2 times.',
+            'lock_code' => 'direct_edit_limit',
+        ];
+    }
+
+    return [
+        'editable'  => true,
+        'reason'    => '',
+        'lock_code' => '',
+    ];
+}
+
+/**
+ * Build an itemized customer ledger statement combining:
+ *  - Opening balance
+ *  - Settled route invoices expanded into Bill (Dr), Cash Collected (Cr), and Returns (Cr + stock status)
+ *  - Direct spot-paid invoices (Dr bill + Cr spot cash)
+ *  - All other posted customer GL entries (direct credit invoices, customer receipts, standalone returns, manual JVs)
+ *
+ * Mathematically guaranteed to reconcile with recalculate_customer_balance($customerId).
+ *
+ * @param int $customerId
+ * @param string $fromDate Y-m-d
+ * @param string $toDate   Y-m-d
+ * @return array{opening_balance: float, entries: array<int, array<string, mixed>>}
+ */
+function get_customer_ledger_statement(int $customerId, string $fromDate, string $toDate): array {
+    if ($customerId <= 0) {
+        return ['opening_balance' => 0.0, 'entries' => []];
+    }
+
+    $custRow = db_fetch_one("SELECT opening_balance FROM customers WHERE id = ?", [$customerId]);
+    if (!$custRow) {
+        return ['opening_balance' => 0.0, 'entries' => []];
+    }
+
+    $hasOpeningJE = (bool)db_fetch_val("
+        SELECT jel.id
+        FROM journal_entry_lines jel
+        JOIN journal_entries je ON je.id = jel.journal_entry_id
+        WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.reference_type = 'opening' AND je.is_posted = 1
+        LIMIT 1
+    ", [$customerId]);
+
+    $openingBalance = (!$hasOpeningJE) ? (float)($custRow['opening_balance'] ?? 0) : 0.0;
+    $entries = [];
+
+    // 1. Non-settlement posted customer GL lines (direct credit bills, cash_receipt, sales_return, manual_journal, opening, etc.)
+    $nonSettleRows = db_fetch_all("
+        SELECT
+            je.id AS je_id,
+            jel.id AS jel_id,
+            je.entry_date,
+            je.entry_number,
+            je.reference_type,
+            je.reference_id,
+            jel.description,
+            jel.debit,
+            jel.credit
+        FROM journal_entry_lines jel
+        JOIN journal_entries je ON je.id = jel.journal_entry_id
+        WHERE jel.party_type = 'customer'
+          AND jel.party_id = ?
+          AND je.is_posted = 1
+          AND (je.reference_type IS NULL OR je.reference_type != 'settlement')
+        ORDER BY je.entry_date ASC, je.id ASC, jel.id ASC
+    ", [$customerId]);
+
+    foreach ($nonSettleRows as $row) {
+        $d = (string)$row['entry_date'];
+        $deb = (float)$row['debit'];
+        $cred = (float)$row['credit'];
+        if ($d < $fromDate) {
+            $openingBalance += ($deb - $cred);
+        } elseif ($d <= $toDate) {
+            $entries[] = [
+                'entry_date'     => $d,
+                'entry_number'   => $row['entry_number'],
+                'reference_type' => $row['reference_type'],
+                'reference_id'   => (int)$row['reference_id'],
+                'description'    => $row['description'],
+                'debit'          => $deb,
+                'credit'         => $cred,
+                '_sort_group'    => 2,
+                '_sort_id'       => (int)$row['je_id'],
+                '_sort_sub'      => (int)$row['jel_id'],
+            ];
+        }
+    }
+
+    // 2. Route Settlement items expanded into Bill (Dr), Cash Collected (Cr), and Goods Returned (Cr)
+    $settleItems = db_fetch_all("
+        SELECT
+            si.id AS si_id,
+            si.settlement_id,
+            si.invoice_id,
+            si.cash_amount,
+            si.credit_amount,
+            si.return_amount,
+            s.settlement_number,
+            s.settlement_date,
+            inv.invoice_number,
+            inv.invoice_date,
+            sr.id AS return_id,
+            sr.return_number,
+            sr.total_amount AS return_voucher_amount,
+            sr.stock_settled
+        FROM settlement_items si
+        JOIN settlements s ON s.id = si.settlement_id
+        JOIN sales_invoices inv ON inv.id = si.invoice_id
+        LEFT JOIN (
+            SELECT
+                settlement_id,
+                invoice_id,
+                MAX(id) AS id,
+                MAX(return_number) AS return_number,
+                COALESCE(SUM(total_amount), 0) AS total_amount,
+                MIN(COALESCE(stock_settled, 1)) AS stock_settled
+            FROM sales_returns
+            WHERE status != 'cancelled'
+            GROUP BY settlement_id, invoice_id
+        ) sr ON sr.settlement_id = si.settlement_id AND sr.invoice_id = si.invoice_id
+        WHERE si.customer_id = ?
+          AND s.status IN ('finalized', 'reconciled')
+        ORDER BY s.settlement_date ASC, s.id ASC, si.id ASC
+    ", [$customerId]);
+
+    $siCreditBySettlement = [];
+    foreach ($settleItems as $si) {
+        $sid   = (int)$si['settlement_id'];
+        $invId = (int)$si['invoice_id'];
+        $cash  = round((float)$si['cash_amount'], 2);
+        $cred  = round((float)$si['credit_amount'], 2);
+        $ret   = round((float)$si['return_amount'], 2);
+        $billed = round($cash + $cred + $ret, 2);
+        $sDate = (string)$si['settlement_date'];
+
+        $siCreditBySettlement[$sid] = round(($siCreditBySettlement[$sid] ?? 0.0) + $cred, 2);
+
+        if ($sDate < $fromDate) {
+            $openingBalance += $cred;
+            continue;
+        }
+        if ($sDate > $toDate) {
+            continue;
+        }
+
+        $invNum   = (string)$si['invoice_number'];
+        $settNum  = (string)$si['settlement_number'];
+        $invDateF = !empty($si['invoice_date']) ? date('d-M-Y', strtotime((string)$si['invoice_date'])) : '';
+
+        if ($billed > 0) {
+            $entries[] = [
+                'entry_date'     => $sDate,
+                'entry_number'   => $invNum,
+                'reference_type' => 'sales_invoice',
+                'reference_id'   => $invId,
+                'description'    => "Invoice #{$invNum}" . ($invDateF ? " (Date: {$invDateF})" : '') . " — Settlement #{$settNum}",
+                'debit'          => $billed,
+                'credit'         => 0.0,
+                '_sort_group'    => 1,
+                '_sort_id'       => (int)$si['si_id'],
+                '_sort_sub'      => 1,
+            ];
+        }
+
+        if ($cash > 0) {
+            $entries[] = [
+                'entry_date'     => $sDate,
+                'entry_number'   => $settNum,
+                'reference_type' => 'settlement',
+                'reference_id'   => $sid,
+                'description'    => "Cash Collected on #{$invNum} [Settlement #{$settNum}]",
+                'debit'          => 0.0,
+                'credit'         => $cash,
+                '_sort_group'    => 1,
+                '_sort_id'       => (int)$si['si_id'],
+                '_sort_sub'      => 2,
+            ];
+        }
+
+        if ($ret > 0) {
+            $srId      = (int)($si['return_id'] ?? 0);
+            $srNum     = (string)($si['return_number'] ?? '');
+            $srSettled = (int)($si['stock_settled'] ?? 1);
+            $srAmt     = round((float)($si['return_voucher_amount'] ?? 0), 2);
+
+            if ($srId > 0) {
+                $statusLabel = $srSettled === 1
+                    ? "#{$srNum} — Stock Settled"
+                    : "#{$srNum} — Stock Check-in Pending";
+                if ($srSettled === 1 && $srAmt > 0 && abs($srAmt - $ret) > 0.01) {
+                    $statusLabel .= '; Return Voucher: Rs. ' . number_format($srAmt, 2);
+                }
+            } else {
+                $statusLabel = 'Route Return';
+            }
+
+            $entries[] = [
+                'entry_date'     => $sDate,
+                'entry_number'   => $srNum !== '' ? $srNum : $settNum,
+                'reference_type' => $srId > 0 ? 'sales_return' : 'settlement',
+                'reference_id'   => $srId > 0 ? $srId : $sid,
+                'description'    => "Goods Returned on #{$invNum} ({$statusLabel}) [Settlement #{$settNum}]",
+                'debit'          => 0.0,
+                'credit'         => $ret,
+                '_sort_group'    => 1,
+                '_sort_id'       => (int)$si['si_id'],
+                '_sort_sub'      => 3,
+            ];
+        }
+    }
+
+    // 3. Reconcile any difference between settlement_items credit and settlement GL customer lines
+    $settleJeRows = db_fetch_all("
+        SELECT
+            je.id AS je_id,
+            je.entry_date,
+            je.entry_number,
+            je.reference_id AS settlement_id,
+            COALESCE(SUM(jel.debit - jel.credit), 0) AS net_amt
+        FROM journal_entry_lines jel
+        JOIN journal_entries je ON je.id = jel.journal_entry_id
+        WHERE jel.party_type = 'customer'
+          AND jel.party_id = ?
+          AND je.is_posted = 1
+          AND je.reference_type = 'settlement'
+        GROUP BY je.id, je.entry_date, je.entry_number, je.reference_id
+    ", [$customerId]);
+
+    foreach ($settleJeRows as $sje) {
+        $sid = (int)$sje['settlement_id'];
+        $jeNet = round((float)$sje['net_amt'], 2);
+        $siNet = round((float)($siCreditBySettlement[$sid] ?? 0.0), 2);
+        $diff = round($jeNet - $siNet, 2);
+        if (abs($diff) > 0.01) {
+            $d = (string)$sje['entry_date'];
+            if ($d < $fromDate) {
+                $openingBalance += $diff;
+            } elseif ($d <= $toDate) {
+                $entries[] = [
+                    'entry_date'     => $d,
+                    'entry_number'   => $sje['entry_number'],
+                    'reference_type' => 'settlement',
+                    'reference_id'   => $sid,
+                    'description'    => "Settlement Adjustment [{$sje['entry_number']}]",
+                    'debit'          => $diff > 0 ? $diff : 0.0,
+                    'credit'         => $diff < 0 ? abs($diff) : 0.0,
+                    '_sort_group'    => 2,
+                    '_sort_id'       => (int)$sje['je_id'],
+                    '_sort_sub'      => 999999,
+                ];
+            }
+        }
+    }
+
+    // 4. Direct Spot-Paid Invoices (no load sheet, no settlement_items, no customer AR line)
+    $spotInvoices = db_fetch_all("
+        SELECT inv.id, inv.invoice_number, inv.invoice_date, inv.net_amount, inv.paid_amount
+        FROM sales_invoices inv
+        WHERE inv.customer_id = ?
+          AND inv.status != 'cancelled'
+          AND inv.load_sheet_id IS NULL
+          AND inv.paid_amount > 0
+          AND inv.credit_amount = 0
+          AND ABS(inv.net_amount - inv.paid_amount) < 0.01
+          AND inv.invoice_date BETWEEN ? AND ?
+          AND NOT EXISTS (
+              SELECT 1 FROM settlement_items si WHERE si.invoice_id = inv.id
+          )
+          AND NOT EXISTS (
+              SELECT 1
+              FROM journal_entries je
+              JOIN journal_entry_lines jel ON jel.journal_entry_id = je.id
+              WHERE je.reference_type IN ('sales_invoice', 'invoice')
+                AND je.reference_id = inv.id
+                AND jel.party_type = 'customer'
+                AND jel.party_id = ?
+                AND je.is_posted = 1
+          )
+        ORDER BY inv.invoice_date ASC, inv.id ASC
+    ", [$customerId, $fromDate, $toDate, $customerId]);
+
+    foreach ($spotInvoices as $sp) {
+        $spId  = (int)$sp['id'];
+        $spNum = (string)$sp['invoice_number'];
+        $spDate = (string)$sp['invoice_date'];
+        $spNet = round((float)$sp['net_amount'], 2);
+        $spPaid = round((float)$sp['paid_amount'], 2);
+
+        $entries[] = [
+            'entry_date'     => $spDate,
+            'entry_number'   => $spNum,
+            'reference_type' => 'sales_invoice',
+            'reference_id'   => $spId,
+            'description'    => "Direct Invoice #{$spNum} (Spot Cash Sale)",
+            'debit'          => $spNet,
+            'credit'         => 0.0,
+            '_sort_group'    => 1,
+            '_sort_id'       => 10000000 + $spId,
+            '_sort_sub'      => 1,
+        ];
+        $entries[] = [
+            'entry_date'     => $spDate,
+            'entry_number'   => $spNum,
+            'reference_type' => 'sales_invoice',
+            'reference_id'   => $spId,
+            'description'    => "Spot Cash Collected on #{$spNum}",
+            'debit'          => 0.0,
+            'credit'         => $spPaid,
+            '_sort_group'    => 1,
+            '_sort_id'       => 10000000 + $spId,
+            '_sort_sub'      => 2,
+        ];
+    }
+
+    usort($entries, static function (array $a, array $b): int {
+        $cmp = strcmp((string)$a['entry_date'], (string)$b['entry_date']);
+        if ($cmp !== 0) return $cmp;
+        if ($a['_sort_group'] !== $b['_sort_group']) return $a['_sort_group'] <=> $b['_sort_group'];
+        if ($a['_sort_id'] !== $b['_sort_id']) return $a['_sort_id'] <=> $b['_sort_id'];
+        return $a['_sort_sub'] <=> $b['_sort_sub'];
+    });
+
+    return [
+        'opening_balance' => round($openingBalance, 2),
+        'entries'         => $entries,
+    ];
+}

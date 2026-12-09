@@ -44,6 +44,28 @@ if ($preInvoiceId > 0) {
     }
 }
 
+if ($preInvoiceId > 0 && $targetAmount <= 0) {
+    $pendingRetHeader = db_fetch_one("
+        SELECT settlement_id, total_amount
+        FROM sales_returns
+        WHERE invoice_id = ? AND stock_settled = 0 AND status != 'cancelled'
+        ORDER BY id DESC
+        LIMIT 1
+    ", [$preInvoiceId]);
+    if ($pendingRetHeader) {
+        if ($preSettlementId <= 0 && !empty($pendingRetHeader['settlement_id'])) {
+            $preSettlementId = (int)$pendingRetHeader['settlement_id'];
+        }
+        $targetAmount = (float)$pendingRetHeader['total_amount'];
+    }
+}
+if ($preSettlementId > 0 && $preInvoiceId > 0 && $targetAmount <= 0) {
+    $siTarget = db_fetch_val("SELECT return_amount FROM settlement_items WHERE settlement_id = ? AND invoice_id = ? LIMIT 1", [$preSettlementId, $preInvoiceId]);
+    if ($siTarget !== null && (float)$siTarget > 0) {
+        $targetAmount = (float)$siTarget;
+    }
+}
+
 $recentInvoices = db_fetch_all("
     SELECT 
         inv.id, inv.invoice_number, inv.invoice_date, inv.customer_id, inv.net_amount, inv.return_amount, 
@@ -222,6 +244,114 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $errors[] = "Please add at least one valid product line with quantity greater than zero.";
     }
 
+    $totalAmount = round($totalAmount, 2);
+
+    // Resolve settlement reconciliation target & prevent return amount or qty mismatch
+    $postTargetAmount = isset($_POST['target_amount']) ? round((float)$_POST['target_amount'], 2) : 0.0;
+    if (empty($settlementId) && $invoiceId > 0) {
+        $pendingRetRow = db_fetch_one("
+            SELECT settlement_id, total_amount
+            FROM sales_returns
+            WHERE invoice_id = ? AND stock_settled = 0 AND status != 'cancelled'
+            LIMIT 1
+        ", [$invoiceId]);
+        if ($pendingRetRow) {
+            $settlementId = !empty($pendingRetRow['settlement_id']) ? (int)$pendingRetRow['settlement_id'] : null;
+            if ($postTargetAmount <= 0) {
+                $postTargetAmount = round((float)$pendingRetRow['total_amount'], 2);
+            }
+        }
+    }
+
+    $expectedSettlementTarget = 0.0;
+    if ($settlementId > 0 && $invoiceId > 0) {
+        $siRetAmt = db_fetch_val("
+            SELECT return_amount
+            FROM settlement_items
+            WHERE settlement_id = ? AND invoice_id = ?
+            LIMIT 1
+        ", [$settlementId, $invoiceId]);
+        if ($siRetAmt !== null && (float)$siRetAmt > 0) {
+            $expectedSettlementTarget = round((float)$siRetAmt, 2);
+        } else {
+            $pendingAmt = db_fetch_val("
+                SELECT total_amount
+                FROM sales_returns
+                WHERE settlement_id = ? AND invoice_id = ? AND stock_settled = 0 AND status != 'cancelled'
+                LIMIT 1
+            ", [$settlementId, $invoiceId]);
+            if ($pendingAmt !== null && (float)$pendingAmt > 0) {
+                $expectedSettlementTarget = round((float)$pendingAmt, 2);
+            }
+        }
+    }
+    if ($expectedSettlementTarget <= 0 && $postTargetAmount > 0) {
+        $expectedSettlementTarget = $postTargetAmount;
+    }
+
+    if (empty($errors) && $expectedSettlementTarget > 0 && abs($totalAmount - $expectedSettlementTarget) > 0.01) {
+        $errors[] = "Settlement Target Mismatch: Route Settlement recorded a return of " . DEFAULT_CURRENCY . " " . number_format($expectedSettlementTarget, 2)
+            . ", while selected stock totals " . DEFAULT_CURRENCY . " " . number_format($totalAmount, 2)
+            . ". Please match the return amount to " . DEFAULT_CURRENCY . " " . number_format($expectedSettlementTarget, 2) . " to prevent balance discrepancies.";
+    }
+
+    // Verify Bill-Wise return quantities never exceed remaining billed quantities on the invoice
+    if (empty($errors) && $invoiceId > 0 && !empty($validItems)) {
+        $invLinesRaw = db_fetch_all("
+            SELECT sii.product_id, sii.carton_qty, sii.pack_qty, sii.pcs_qty, sii.quantity, u.unit_code AS unit_code, p.product_name, p.carton_qty AS prod_ctn, p.pack_qty AS prod_pack
+            FROM sales_invoice_items sii
+            JOIN products p ON p.id = sii.product_id
+            LEFT JOIN units u ON u.id = sii.unit_id
+            WHERE sii.invoice_id = ?
+        ", [$invoiceId]);
+        $settledPrevRows = db_fetch_all("
+            SELECT sri.product_id, COALESCE(SUM(sri.carton_qty), 0) AS ctn, COALESCE(SUM(sri.pack_qty), 0) AS pck, COALESCE(SUM(sri.pcs_qty), 0) AS pcs
+            FROM sales_returns sr
+            JOIN sales_return_items sri ON sri.sales_return_id = sr.id
+            WHERE sr.invoice_id = ? AND sr.status != 'cancelled' AND COALESCE(sr.stock_settled, 1) = 1
+            GROUP BY sri.product_id
+        ", [$invoiceId]);
+
+        $billedBaseByPid = [];
+        $prodNameByPid = [];
+        foreach ($invLinesRaw as $il) {
+            $pid = (int)$il['product_id'];
+            $pPerC = max(1.0, (float)($il['prod_ctn'] ?? 1));
+            $pcPerP = max(1.0, (float)($il['prod_pack'] ?? 1));
+            $cQ = (float)$il['carton_qty'];
+            $pQ = (float)$il['pack_qty'];
+            $pcQ = (float)$il['pcs_qty'];
+            if ($cQ == 0.0 && $pQ == 0.0 && $pcQ == 0.0 && (float)$il['quantity'] > 0) {
+                $uc = strtolower((string)($il['unit_code'] ?? 'ctn'));
+                if ($uc === 'pcs') $pcQ = (float)$il['quantity'];
+                elseif ($uc === 'pack' || $uc === 'pck') $pQ = (float)$il['quantity'];
+                else $cQ = (float)$il['quantity'];
+            }
+            $billedBaseByPid[$pid] = ($billedBaseByPid[$pid] ?? 0.0) + calculate_base_pieces($cQ, $pQ, $pcQ, $pPerC, $pcPerP);
+            $prodNameByPid[$pid] = $il['product_name'];
+        }
+        $prevBaseByPid = [];
+        foreach ($settledPrevRows as $sp) {
+            $pid = (int)$sp['product_id'];
+            $pInfo = db_fetch_one("SELECT carton_qty, pack_qty FROM products WHERE id = ?", [$pid]);
+            $pPerC = max(1.0, (float)($pInfo['carton_qty'] ?? 1));
+            $pcPerP = max(1.0, (float)($pInfo['pack_qty'] ?? 1));
+            $prevBaseByPid[$pid] = calculate_base_pieces((float)$sp['ctn'], (float)$sp['pck'], (float)$sp['pcs'], $pPerC, $pcPerP);
+        }
+        $reqBaseByPid = [];
+        foreach ($validItems as $vi) {
+            $pid = (int)$vi['product_id'];
+            $reqBaseByPid[$pid] = ($reqBaseByPid[$pid] ?? 0.0) + (float)$vi['base_pieces'];
+        }
+        foreach ($reqBaseByPid as $pid => $reqPieces) {
+            $maxAvail = round(($billedBaseByPid[$pid] ?? 0.0) - ($prevBaseByPid[$pid] ?? 0.0), 4);
+            if ($reqPieces > ($maxAvail + 0.05)) {
+                $pLabel = $prodNameByPid[$pid] ?? "Product #{$pid}";
+                $errors[] = "Returned quantity for {$pLabel} exceeds remaining returnable quantity on this invoice.";
+            }
+        }
+    }
+
     if (empty($errors)) {
         try {
             db()->beginTransaction();
@@ -254,11 +384,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($existingReturnId) {
                 // Update existing settlement return record with settled status and details
                 $returnId = (int)$existingReturnId;
+                $existingRetNumber = db_fetch_val("SELECT return_number FROM sales_returns WHERE id = ?", [$returnId]);
+                if (!empty($existingRetNumber)) {
+                    $returnNumber = $existingRetNumber;
+                }
+
                 db_execute("
                     UPDATE sales_returns 
                     SET total_amount = ?, free_loose_pieces = ?, reason = ?, condition_type = ?, status = 'processed', stock_settled = 1, updated_at = NOW() 
                     WHERE id = ?
                 ", [$totalAmount, $freeLoosePieces, $reason, $conditionType, $returnId]);
+
+                // Reverse any legacy unverified stock movements & stub items before recording verified items
+                $staleMovements = db_fetch_all("
+                    SELECT DISTINCT product_id, warehouse_id
+                    FROM stock_movements
+                    WHERE reference_type = 'sales_return' AND reference_id = ?
+                ", [$returnId]);
+                if (!empty($staleMovements)) {
+                    db_execute("
+                        DELETE FROM stock_movements
+                        WHERE reference_type = 'sales_return' AND reference_id = ?
+                    ", [$returnId]);
+                    if (function_exists('recalculate_stock_balance')) {
+                        foreach ($staleMovements as $smRow) {
+                            recalculate_stock_balance((int)$smRow['product_id'], (int)($smRow['warehouse_id'] ?: 1));
+                        }
+                    }
+                }
 
                 // Clear any stub items
                 db_execute("DELETE FROM sales_return_items WHERE sales_return_id = ?", [$returnId]);
@@ -491,7 +644,8 @@ require_once INCLUDES_PATH . '/topbar.php';
 
         <form method="POST" action="<?= APP_URL ?>/modules/returns/create.php" id="returnForm" autocomplete="off">
             <input type="hidden" name="return_number" value="<?= e($nextReturnNumber) ?>">
-            <input type="hidden" name="settlement_id" value="<?= $preSettlementId > 0 ? $preSettlementId : '' ?>">
+            <input type="hidden" name="settlement_id" id="bwSettlementIdInput" value="<?= $preSettlementId > 0 ? $preSettlementId : '' ?>">
+            <input type="hidden" name="target_amount" id="targetAmountInput" value="<?= $targetAmount > 0 ? htmlspecialchars((string)$targetAmount) : '' ?>">
 
             <!-- Return Workflow Mode Switcher & Top Header -->
             <div class="card border-0 shadow-sm mb-3">
@@ -590,6 +744,14 @@ require_once INCLUDES_PATH . '/topbar.php';
                             </div>
                         </div>
                     </div>
+                </div>
+
+                <!-- Inline Fetch Error Alert (Non-blocking) -->
+                <div id="bwLoadErrorAlert" class="alert alert-danger py-2 px-3 small mb-3 d-none d-flex align-items-center justify-content-between">
+                    <span id="bwLoadErrorText">Unable to load invoice items.</span>
+                    <button type="button" class="btn btn-sm btn-outline-danger fw-semibold" onclick="onBillWiseInvoiceSelected(document.getElementById('billWiseInvoiceSelect')?.value || 0)">
+                        <i class="bi bi-arrow-clockwise me-1"></i> Retry
+                    </button>
                 </div>
 
                 <!-- Bill Details & Meta Banner -->
@@ -705,6 +867,13 @@ require_once INCLUDES_PATH . '/topbar.php';
                             </div>
                         </div>
 
+                        <div id="bwTargetMatchBanner" class="alert alert-warning py-2 px-3 small mb-3 d-none d-flex flex-wrap align-items-center justify-content-between gap-2">
+                            <div id="bwTargetMatchText"></div>
+                            <button type="button" id="btnMatchTargetExact" class="btn btn-sm btn-dark fw-bold d-none" onclick="billWiseMatchTarget()">
+                                <i class="bi bi-bullseye me-1"></i> Match Target Exact
+                            </button>
+                        </div>
+
                         <div id="bwLoadSheetAlert" class="alert alert-info py-2 px-3 small mb-3 d-none">
                             <i class="bi bi-info-circle-fill me-1"></i>
                             <span id="bwLoadSheetText"></span>
@@ -715,7 +884,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <i class="bi bi-shield-check text-success me-1"></i>
                                 Physical stock will be immediately restocked into Warehouse & balances updated safely.
                             </div>
-                            <button type="submit" name="confirm_now" class="btn btn-danger btn-lg px-4 fw-bold shadow">
+                            <button type="submit" name="confirm_now" id="btnSubmitBillReturn" class="btn btn-danger btn-lg px-4 fw-bold shadow">
                                 <i class="bi bi-check2-circle me-1"></i> Save Bill Return & Update Load Sheet
                             </button>
                         </div>
@@ -1004,8 +1173,11 @@ require_once INCLUDES_PATH . '/topbar.php';
     const RECENT_INVOICES = <?= json_encode($recentInvoices) ?>;
     const productMap = {};
     DMS_PRODUCTS.forEach(p => { productMap[p.id] = p; });
-    const TARGET_SETTLEMENT_AMOUNT = <?= (float)$targetAmount ?>;
+    const APP_URL_BASE = <?= json_encode(APP_URL) ?>;
+    let TARGET_SETTLEMENT_AMOUNT = <?= (float)$targetAmount ?>;
+    let IS_SETTLEMENT_RECONCILIATION = <?= $preSettlementId > 0 ? 'true' : 'false' ?>;
     const PRE_INVOICE_ID = <?= (int)$preInvoiceId ?>;
+    let billWiseAbortCtrl = null;
 </script>
 
 <script>
@@ -1040,8 +1212,13 @@ function switchReturnMode(mode) {
     }
 }
 
-function onBillWiseInvoiceSelected(invoiceId) {
+function onBillWiseInvoiceSelected(invoiceId, attempt = 0) {
+    const errAlert = document.getElementById('bwLoadErrorAlert');
+    const errText  = document.getElementById('bwLoadErrorText');
+    if (errAlert) errAlert.classList.add('d-none');
+
     if (!invoiceId) {
+        if (billWiseAbortCtrl) { billWiseAbortCtrl.abort(); billWiseAbortCtrl = null; }
         document.getElementById('billWiseDetailsCard').classList.add('d-none');
         document.getElementById('billWiseTableCard').classList.add('d-none');
         document.getElementById('billWiseEmptyPrompt').classList.remove('d-none');
@@ -1049,15 +1226,46 @@ function onBillWiseInvoiceSelected(invoiceId) {
         return;
     }
 
-    fetch(`../../ajax/returns/get_invoice_items.php?invoice_id=${invoiceId}`)
-        .then(res => res.json())
+    if (billWiseAbortCtrl) {
+        billWiseAbortCtrl.abort();
+    }
+    billWiseAbortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const signal = billWiseAbortCtrl ? billWiseAbortCtrl.signal : undefined;
+    const url = `${APP_URL_BASE}/ajax/returns/get_invoice_items.php?invoice_id=${encodeURIComponent(invoiceId)}`;
+
+    fetch(url, { signal, credentials: 'same-origin' })
+        .then(res => {
+            if (!res.ok) {
+                throw new Error(`HTTP ${res.status}`);
+            }
+            return res.json();
+        })
         .then(data => {
-            if (!data.success) {
-                alert('Error loading invoice: ' + (data.message || 'Unknown error'));
+            if (!data || !data.success) {
+                if (errText) errText.innerText = 'Error loading invoice: ' + ((data && data.message) || 'Unknown error');
+                if (errAlert) errAlert.classList.remove('d-none');
                 return;
             }
 
-            currentBillData = data.data;
+            renderBillWiseInvoiceData(data.data);
+        })
+        .catch(err => {
+            if (err && err.name === 'AbortError') {
+                return;
+            }
+            console.error('Invoice items fetch error:', err);
+            if (attempt < 1) {
+                setTimeout(() => onBillWiseInvoiceSelected(invoiceId, attempt + 1), 300);
+                return;
+            }
+            if (errText) errText.innerText = 'Failed to load invoice items. Please check your connection or click Retry.';
+            if (errAlert) errAlert.classList.remove('d-none');
+        });
+}
+
+function renderBillWiseInvoiceData(billData) {
+    try {
+            currentBillData = billData;
             const inv = currentBillData.invoice;
             const items = currentBillData.items || [];
 
@@ -1082,8 +1290,31 @@ function onBillWiseInvoiceSelected(invoiceId) {
             }
 
             document.getElementById('bwMetaNetTotal').innerText = `Rs. ${parseFloat(inv.net_amount).toLocaleString('en-US', {minimumFractionDigits:2})}`;
-            const retAmt = parseFloat(inv.return_amount || 0);
-            document.getElementById('bwMetaPrevReturns').innerText = retAmt > 0 ? `Rs. ${retAmt.toLocaleString()} Already Returned` : '0 Prev Returns';
+            const settledRetAmt = parseFloat(inv.settled_return_amount ?? inv.return_amount ?? 0);
+            const pendingRetAmt = parseFloat(inv.pending_return_amount || 0);
+            const pendingSid = parseInt(inv.pending_settlement_id || 0, 10);
+            const tInput = document.getElementById('targetAmountInput');
+            const sInput = document.getElementById('bwSettlementIdInput');
+            if (parseInt(inv.id, 10) !== PRE_INVOICE_ID) {
+                TARGET_SETTLEMENT_AMOUNT = pendingRetAmt > 0 ? pendingRetAmt : 0;
+                IS_SETTLEMENT_RECONCILIATION = pendingSid > 0 && pendingRetAmt > 0;
+                if (tInput) tInput.value = TARGET_SETTLEMENT_AMOUNT > 0 ? TARGET_SETTLEMENT_AMOUNT.toFixed(2) : '';
+                if (sInput) sInput.value = pendingSid > 0 ? pendingSid : '';
+            } else if (pendingRetAmt > 0 && TARGET_SETTLEMENT_AMOUNT <= 0) {
+                TARGET_SETTLEMENT_AMOUNT = pendingRetAmt;
+                IS_SETTLEMENT_RECONCILIATION = true;
+                if (tInput) tInput.value = pendingRetAmt.toFixed(2);
+                if (sInput && !sInput.value && pendingSid > 0) sInput.value = pendingSid;
+            }
+            let prevRetText = '0 Prev Returns';
+            if (settledRetAmt > 0 && pendingRetAmt > 0) {
+                prevRetText = `Rs. ${settledRetAmt.toLocaleString()} Returned | Rs. ${pendingRetAmt.toLocaleString()} Pending Check-in`;
+            } else if (pendingRetAmt > 0) {
+                prevRetText = `Rs. ${pendingRetAmt.toLocaleString()} Pending Check-in`;
+            } else if (settledRetAmt > 0) {
+                prevRetText = `Rs. ${settledRetAmt.toLocaleString()} Already Returned`;
+            }
+            document.getElementById('bwMetaPrevReturns').innerText = prevRetText;
             
             const balance = parseFloat(inv.current_balance || 0);
             document.getElementById('bwMetaBalance').innerText = `Rs. ${balance.toLocaleString('en-US', {minimumFractionDigits:2})}`;
@@ -1228,11 +1459,9 @@ function onBillWiseInvoiceSelected(invoiceId) {
             document.getElementById('billWiseEmptyPrompt').classList.add('d-none');
 
             recalcBillWiseSummary();
-        })
-        .catch(err => {
-            console.error(err);
-            alert('Failed to load invoice items. Check internet connection or server.');
-        });
+    } catch (renderErr) {
+        console.error('Error rendering invoice items:', renderErr);
+    }
 }
 
 function recalcBillWiseRow(idx) {
@@ -1288,13 +1517,33 @@ function recalcBillWiseRow(idx) {
         }
     }
 
-    const ctnRate = rate;
-    const packRate = packsPerCtn > 0 ? (rate / packsPerCtn) : rate;
-    const pieceRate = pcsPerCtn > 0 ? (rate / pcsPerCtn) : rate;
+function calcBillWiseRowRates(it, rawRate) {
+    const pcsPerPack = it.pcs_per_pack > 0 ? it.pcs_per_pack : 1;
+    const packsPerCtn = it.packs_per_ctn > 0 ? it.packs_per_ctn : 1;
+    const pcsPerCtn = it.pcs_per_ctn > 0 ? it.pcs_per_ctn : (packsPerCtn * pcsPerPack);
+    const uc = (it.unit_code || 'ctn').toLowerCase();
 
-    const gross = (ctn * ctnRate) + (pack * packRate) + (pcs * pieceRate);
+    let ctnRate = rawRate;
+    if (uc === 'pcs') {
+        ctnRate = rawRate * pcsPerCtn;
+    } else if (uc === 'pack' || uc === 'pck') {
+        ctnRate = rawRate * packsPerCtn;
+    }
+    return {
+        ctnRate,
+        packRate: packsPerCtn > 0 ? (ctnRate / packsPerCtn) : ctnRate,
+        pieceRate: pcsPerCtn > 0 ? (ctnRate / pcsPerCtn) : ctnRate
+    };
+}
+
+function calcBillWiseLineNet(it, ctn, pack, pcs, rawRate, disc) {
+    const rates = calcBillWiseRowRates(it, rawRate);
+    const gross = (ctn * rates.ctnRate) + (pack * rates.packRate) + (pcs * rates.pieceRate);
     const discAmount = (gross * disc) / 100;
-    const net = Math.max(0, gross - discAmount);
+    return Math.max(0, Math.round((gross - discAmount) * 100) / 100);
+}
+
+    const net = calcBillWiseLineNet(it, ctn, pack, pcs, rate, disc);
 
     const lineTotalElem = document.getElementById(`bw_line_total_${idx}`);
     if (lineTotalElem) {
@@ -1305,57 +1554,180 @@ function recalcBillWiseRow(idx) {
     recalcBillWiseSummary();
 }
 
-function recalcBillWiseSummary() {
-    if (!currentBillData || !currentBillData.items) return;
-
+function getBillWiseTotalsSnapshot() {
     let totCartons = 0;
     let totPacks   = 0;
     let totPieces  = 0;
     let totAmount  = 0;
 
+    if (currentBillData && currentBillData.items) {
+        currentBillData.items.forEach((it, idx) => {
+            const ctn  = parseFloat(document.getElementById(`bw_ctn_${idx}`)?.value || 0);
+            const pack = parseFloat(document.getElementById(`bw_pack_${idx}`)?.value || 0);
+            const pcs  = parseFloat(document.getElementById(`bw_pcs_${idx}`)?.value || 0);
+            const rate = parseFloat(document.getElementById(`bw_rate_${idx}`)?.value || 0);
+            const disc = parseFloat(document.getElementById(`bw_disc_${idx}`)?.value || 0);
+
+            const net = calcBillWiseLineNet(it, ctn, pack, pcs, rate, disc);
+            totCartons += ctn;
+            totPacks   += pack;
+            totPieces  += pcs;
+            totAmount  += net;
+        });
+    }
+    return {
+        totCartons,
+        totPacks,
+        totPieces,
+        totAmount: Math.round(totAmount * 100) / 100
+    };
+}
+
+function recalcBillWiseSummary() {
+    if (!currentBillData || !currentBillData.items) return;
+
+    const snap = getBillWiseTotalsSnapshot();
+    const { totCartons, totPacks, totPieces, totAmount } = snap;
+
+    document.getElementById('bwSummaryCartons').innerText = `${totCartons} Ctns`;
+    const bwPacksElem = document.getElementById('bwSummaryPacks');
+    if (bwPacksElem) bwPacksElem.innerText = `${totPacks} Packs`;
+    document.getElementById('bwSummaryPieces').innerText = `${totPieces} Pcs`;
+    document.getElementById('bwSummaryTotalAmount').innerText = `Rs. ${totAmount.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+
+    const newBalEl = document.getElementById('bwSummaryNewBalance');
+    const diffEl = document.getElementById('bwSummaryBalanceDiff');
+    if (currentBillData.invoice) {
+        const curBal = parseFloat(currentBillData.invoice.current_balance || 0);
+        if (IS_SETTLEMENT_RECONCILIATION) {
+            if (newBalEl) newBalEl.innerText = `Rs. ${curBal.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+            if (diffEl) diffEl.innerText = 'Already adjusted in Route Settlement';
+        } else {
+            const newBal = curBal - totAmount;
+            if (newBalEl) newBalEl.innerText = `Rs. ${newBal.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+            if (diffEl) diffEl.innerText = `Reduction: -Rs. ${totAmount.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+        }
+    }
+
+    const banner = document.getElementById('bwTargetMatchBanner');
+    const bannerText = document.getElementById('bwTargetMatchText');
+    const matchBtn = document.getElementById('btnMatchTargetExact');
+    const submitBtn = document.getElementById('btnSubmitBillReturn');
+
+    if (TARGET_SETTLEMENT_AMOUNT > 0) {
+        const diff = Math.round((totAmount - TARGET_SETTLEMENT_AMOUNT) * 100) / 100;
+        const isExact = Math.abs(diff) <= 0.01;
+        if (banner && bannerText) {
+            banner.classList.remove('d-none', 'alert-warning', 'alert-danger', 'alert-success');
+            if (isExact) {
+                banner.classList.add('alert-success');
+                bannerText.innerHTML = `<i class="bi bi-check-circle-fill me-1"></i> <strong>Exact Target Match:</strong> Selected items total <strong>Rs. ${totAmount.toFixed(2)}</strong> matching Settlement Target <strong>Rs. ${TARGET_SETTLEMENT_AMOUNT.toFixed(2)}</strong>.`;
+                if (matchBtn) matchBtn.classList.add('d-none');
+            } else {
+                banner.classList.add(totAmount > 0 ? 'alert-danger' : 'alert-warning');
+                const gapLabel = diff > 0
+                    ? `Over by Rs. ${diff.toFixed(2)}`
+                    : `Short by Rs. ${Math.abs(diff).toFixed(2)}`;
+                bannerText.innerHTML = `<i class="bi bi-exclamation-triangle-fill me-1"></i> <strong>Target Amount Enforcement:</strong> Selected stock must equal <strong>Rs. ${TARGET_SETTLEMENT_AMOUNT.toFixed(2)}</strong> (Current: Rs. ${totAmount.toFixed(2)} &mdash; <strong>${gapLabel}</strong>).`;
+                if (matchBtn) {
+                    if (totAmount > 0) {
+                        matchBtn.classList.remove('d-none');
+                        matchBtn.innerHTML = `<i class="bi bi-bullseye me-1"></i> Match Target (Rs. ${TARGET_SETTLEMENT_AMOUNT.toFixed(2)})`;
+                    } else {
+                        matchBtn.classList.add('d-none');
+                    }
+                }
+            }
+        }
+        if (submitBtn) {
+            submitBtn.disabled = !isExact;
+            submitBtn.title = isExact ? '' : `Return total must equal Settlement Target Rs. ${TARGET_SETTLEMENT_AMOUNT.toFixed(2)}`;
+        }
+    } else {
+        if (banner) banner.classList.add('d-none');
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.title = '';
+        }
+    }
+}
+
+function billWiseMatchTarget() {
+    if (!currentBillData || !currentBillData.items || TARGET_SETTLEMENT_AMOUNT <= 0) return;
+
+    let targetIdx = -1;
+    let otherTotal = 0;
+
     currentBillData.items.forEach((it, idx) => {
+        const ctn  = parseFloat(document.getElementById(`bw_ctn_${idx}`)?.value || 0);
+        const pack = parseFloat(document.getElementById(`bw_pack_${idx}`)?.value || 0);
+        const pcs  = parseFloat(document.getElementById(`bw_pcs_${idx}`)?.value || 0);
+        if (ctn > 0 || pack > 0 || pcs > 0) {
+            targetIdx = idx;
+        }
+    });
+
+    if (targetIdx < 0) {
+        alert('Please enter returned quantity on at least one product line first.');
+        return;
+    }
+
+    currentBillData.items.forEach((it, idx) => {
+        if (idx === targetIdx) return;
         const ctn  = parseFloat(document.getElementById(`bw_ctn_${idx}`)?.value || 0);
         const pack = parseFloat(document.getElementById(`bw_pack_${idx}`)?.value || 0);
         const pcs  = parseFloat(document.getElementById(`bw_pcs_${idx}`)?.value || 0);
         const rate = parseFloat(document.getElementById(`bw_rate_${idx}`)?.value || 0);
         const disc = parseFloat(document.getElementById(`bw_disc_${idx}`)?.value || 0);
-
-        const pcsPerPack = it.pcs_per_pack > 0 ? it.pcs_per_pack : 1;
-        const packsPerCtn = it.packs_per_ctn > 0 ? it.packs_per_ctn : 1;
-        const pcsPerCtn = it.pcs_per_ctn > 0 ? it.pcs_per_ctn : (packsPerCtn * pcsPerPack);
-
-        const ctnRate = rate;
-        const packRate = packsPerCtn > 0 ? (rate / packsPerCtn) : rate;
-        const pieceRate = pcsPerCtn > 0 ? (rate / pcsPerCtn) : rate;
-
-        const gross = (ctn * ctnRate) + (pack * packRate) + (pcs * pieceRate);
-        const discAmount = (gross * disc) / 100;
-        const net = Math.max(0, gross - discAmount);
-
-        totCartons += ctn;
-        totPacks   += pack;
-        totPieces  += pcs;
-        totAmount  += net;
+        otherTotal += calcBillWiseLineNet(it, ctn, pack, pcs, rate, disc);
     });
 
-    document.getElementById('bwSummaryCartons').innerText = `${totCartons} Ctns`;
-    document.getElementById('bwSummaryPacks').innerText = `${totPacks} Pck`;
-    document.getElementById('bwSummaryPieces').innerText = `${totPieces} Pcs`;
-    document.getElementById('bwSummaryAmount').innerText = `Rs. ${totAmount.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2})}`;
-    
-    // Update Expected New Balance preview
-    if (currentBillData.invoice) {
-        const curBal = parseFloat(currentBillData.invoice.current_balance || 0);
-        const newBal = curBal - totAmount;
-        const balElem = document.getElementById('bwExpectedBalance');
-        if (balElem) {
-            balElem.innerText = `Rs. ${newBal.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2})}`;
-        }
-        const redElem = document.getElementById('bwReductionAmount');
-        if (redElem) {
-            redElem.innerText = `Reduction: -Rs. ${totAmount.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2})}`;
+    const neededNet = Math.round((TARGET_SETTLEMENT_AMOUNT - otherTotal) * 100) / 100;
+    if (neededNet <= 0) {
+        alert('Other selected lines already meet or exceed the Settlement Target.');
+        return;
+    }
+
+    const it = currentBillData.items[targetIdx];
+    const ctn  = parseFloat(document.getElementById(`bw_ctn_${targetIdx}`)?.value || 0);
+    const pack = parseFloat(document.getElementById(`bw_pack_${targetIdx}`)?.value || 0);
+    const pcs  = parseFloat(document.getElementById(`bw_pcs_${targetIdx}`)?.value || 0);
+
+    const pcsPerPack = it.pcs_per_pack > 0 ? it.pcs_per_pack : 1;
+    const packsPerCtn = it.packs_per_ctn > 0 ? it.packs_per_ctn : 1;
+    const pcsPerCtn = it.pcs_per_ctn > 0 ? it.pcs_per_ctn : (packsPerCtn * pcsPerPack);
+    const basePieces = (ctn * pcsPerCtn) + (pack * pcsPerPack) + pcs;
+    const uc = (it.unit_code || 'ctn').toLowerCase();
+
+    let qtyInUnit = ctn + (pack / packsPerCtn) + (pcs / pcsPerCtn);
+    if (uc === 'pcs') qtyInUnit = basePieces;
+    else if (uc === 'pack' || uc === 'pck') qtyInUnit = pcsPerPack > 0 ? (basePieces / pcsPerPack) : basePieces;
+
+    if (qtyInUnit <= 0) return;
+
+    const rateInput = document.getElementById(`bw_rate_${targetIdx}`);
+    const discInput = document.getElementById(`bw_disc_${targetIdx}`);
+    const exactRate = Math.round((neededNet / qtyInUnit) * 100) / 100;
+    if (rateInput) rateInput.value = exactRate.toFixed(2);
+    if (discInput) discInput.value = '0.00';
+
+    // Fine-tune discount % if unit rate rounding still leaves a 0.01+ delta
+    const checkNet = calcBillWiseLineNet(it, ctn, pack, pcs, exactRate, 0);
+    if (Math.abs(checkNet - neededNet) > 0.009) {
+        const gross = Math.round((qtyInUnit * exactRate) * 100) / 100;
+        if (gross > neededNet) {
+            const neededDisc = ((gross - neededNet) / gross) * 100;
+            if (discInput) discInput.value = neededDisc.toFixed(4);
+        } else {
+            const bumpedRate = Math.ceil((neededNet / qtyInUnit) * 100) / 100;
+            const bumpedGross = qtyInUnit * bumpedRate;
+            const neededDisc = bumpedGross > neededNet ? ((bumpedGross - neededNet) / bumpedGross) * 100 : 0;
+            if (rateInput) rateInput.value = bumpedRate.toFixed(2);
+            if (discInput) discInput.value = neededDisc.toFixed(4);
         }
     }
+
+    recalcBillWiseRow(targetIdx);
 }
 
 function billWiseApplyInvoiceDiscount() {
@@ -1387,49 +1759,6 @@ function billWiseResetRates() {
         if (rateInput) rateInput.value = parseFloat(it.rate).toFixed(2);
         recalcBillWiseRow(idx);
     });
-}
-
-function recalcBillWiseSummary() {
-    if (!currentBillData || !currentBillData.items) return;
-
-    let totCartons = 0;
-    let totPacks   = 0;
-    let totPieces  = 0;
-    let totAmount  = 0;
-
-    currentBillData.items.forEach((it, idx) => {
-        const ctn  = parseFloat(document.getElementById(`bw_ctn_${idx}`)?.value || 0);
-        const pack = parseFloat(document.getElementById(`bw_pack_${idx}`)?.value || 0);
-        const pcs  = parseFloat(document.getElementById(`bw_pcs_${idx}`)?.value || 0);
-
-        const pcsPerPack = it.pcs_per_pack > 0 ? it.pcs_per_pack : 1;
-        const packsPerCtn = it.packs_per_ctn > 0 ? it.packs_per_ctn : 1;
-        const pcsPerCtn = it.pcs_per_ctn > 0 ? it.pcs_per_ctn : (packsPerCtn * pcsPerPack);
-
-        const ctnRate = it.carton_rate || (it.rate * (it.unit_code === 'pcs' ? pcsPerCtn : (it.unit_code === 'pack' ? packsPerCtn : 1)));
-        const packRate = it.pack_rate || (ctnRate / packsPerCtn);
-        const pieceRate = it.piece_rate || (pcsPerCtn > 0 ? ctnRate / pcsPerCtn : ctnRate);
-
-        const gross = (ctn * ctnRate) + (pack * packRate) + (pcs * pieceRate);
-        const disc = (gross * it.discount_percent) / 100;
-        const net = Math.max(0, gross - disc);
-
-        totCartons += ctn;
-        totPacks   += pack;
-        totPieces  += pcs;
-        totAmount  += net;
-    });
-
-    document.getElementById('bwSummaryCartons').innerText = `${totCartons} Ctns`;
-    const bwPacksElem = document.getElementById('bwSummaryPacks');
-    if (bwPacksElem) bwPacksElem.innerText = `${totPacks} Packs`;
-    document.getElementById('bwSummaryPieces').innerText = `${totPieces} Pcs`;
-    document.getElementById('bwSummaryTotalAmount').innerText = `Rs. ${totAmount.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
-
-    const curBal = parseFloat(currentBillData.invoice.current_balance || 0);
-    const newBal = curBal - totAmount;
-    document.getElementById('bwSummaryNewBalance').innerText = `Rs. ${newBal.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
-    document.getElementById('bwSummaryBalanceDiff').innerText = `Reduction: -Rs. ${totAmount.toLocaleString('en-US', {minimumFractionDigits: 2})}`;
 }
 
 function billWiseReturnAll() {
@@ -1850,7 +2179,8 @@ document.addEventListener('DOMContentLoaded', function () {
             }
         } else if (e.key === 'F9') {
             e.preventDefault();
-            document.getElementById('returnForm').submit();
+            const formEl = document.getElementById('returnForm');
+            if (formEl) formEl.requestSubmit();
         } else if (!isInput) {
             const visibleCards = getVisibleCards();
             if (visibleCards.length > 0) {
@@ -2629,12 +2959,14 @@ function recalculateCartSummary() {
     document.getElementById('summaryTotalPieces').innerText = `${totalPieces} Pcs`;
     document.getElementById('summaryNetAmount').innerText = `<?= DEFAULT_CURRENCY ?> ${netAmount.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2})}`;
 
-    // Target settlement comparison if applicable
+    // Target settlement comparison & save guard if applicable
+    const looseSubmitBtn = document.querySelector('#viewLoose button[type="submit"]');
     if (TARGET_SETTLEMENT_AMOUNT > 0) {
         const diff = Math.round((TARGET_SETTLEMENT_AMOUNT - netAmount) * 100) / 100;
+        const isExact = Math.abs(diff) <= 0.01;
         const diffLabel = document.getElementById('settlementDiffLabel');
         if (diffLabel) {
-            if (Math.abs(diff) < 0.01) {
+            if (isExact) {
                 diffLabel.innerHTML = `<span class="text-success"><i class="bi bi-check-circle me-1"></i> Exactly Balanced with Settlement!</span>`;
             } else if (diff > 0) {
                 diffLabel.innerHTML = `<span class="text-warning">Remaining: <?= DEFAULT_CURRENCY ?> ${diff.toFixed(2)}</span>`;
@@ -2642,8 +2974,24 @@ function recalculateCartSummary() {
                 diffLabel.innerHTML = `<span class="text-danger">Exceeds Target by: <?= DEFAULT_CURRENCY ?> ${Math.abs(diff).toFixed(2)}</span>`;
             }
         }
+        if (looseSubmitBtn) {
+            looseSubmitBtn.disabled = (currentReturnMode === 'loose' && !isExact);
+        }
+    } else if (looseSubmitBtn) {
+        looseSubmitBtn.disabled = false;
     }
 }
+
+document.getElementById('returnForm')?.addEventListener('submit', function(e) {
+    if (TARGET_SETTLEMENT_AMOUNT > 0 && currentReturnMode === 'bill_wise') {
+        const snap = getBillWiseTotalsSnapshot();
+        if (Math.abs(snap.totAmount - TARGET_SETTLEMENT_AMOUNT) > 0.01) {
+            e.preventDefault();
+            alert(`Return total (Rs. ${snap.totAmount.toFixed(2)}) must equal Settlement Target (Rs. ${TARGET_SETTLEMENT_AMOUNT.toFixed(2)}). Click "Match Target" or adjust return rate/quantities.`);
+            return false;
+        }
+    }
+});
 </script>
 
 <?php

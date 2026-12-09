@@ -625,11 +625,23 @@ function resolve_customer_ledger_date_range(int $customerId, ?string $rawFrom, ?
     $bounds = null;
     if ($customerId > 0 && ($rawFrom === '' || $rawTo === '')) {
         $bounds = db_fetch_one("
-            SELECT MIN(je.entry_date) as min_date, MAX(je.entry_date) as max_date
-            FROM journal_entry_lines jel
-            JOIN journal_entries je ON je.id = jel.journal_entry_id
-            WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.is_posted = 1
-        ", [$customerId]);
+            SELECT MIN(dt) AS min_date, MAX(dt) AS max_date
+            FROM (
+                SELECT je.entry_date AS dt
+                FROM journal_entry_lines jel
+                JOIN journal_entries je ON je.id = jel.journal_entry_id
+                WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.is_posted = 1
+                UNION ALL
+                SELECT s.settlement_date AS dt
+                FROM settlement_items si
+                JOIN settlements s ON s.id = si.settlement_id
+                WHERE si.customer_id = ? AND s.status IN ('finalized', 'reconciled')
+                UNION ALL
+                SELECT inv.invoice_date AS dt
+                FROM sales_invoices inv
+                WHERE inv.customer_id = ? AND inv.status != 'cancelled' AND inv.load_sheet_id IS NULL AND inv.paid_amount > 0
+            ) AS activity_dates
+        ", [$customerId, $customerId, $customerId]);
     }
 
     if ($rawFrom !== '') {

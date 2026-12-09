@@ -5,6 +5,7 @@
  */
 
 require_once __DIR__ . '/../../config/config.php';
+require_once INCLUDES_PATH . '/accounting_functions.php';
 require_permission('customers_statement');
 
 $customerId = (int)($_GET['id'] ?? 0);
@@ -251,47 +252,14 @@ $ledgerInvoiceMap = [];
 $openingBal = 0.0;
 
 if ($selectedCust) {
-    // Check if initial opening balance had a journal entry
-    $hasOpeningJE = (bool)db_fetch_val("
-        SELECT jel.id FROM journal_entry_lines jel
-        JOIN journal_entries je ON je.id = jel.journal_entry_id
-        WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.reference_type = 'opening'
-    ", [$customerId]);
-    $baseOpening = (!$hasOpeningJE) ? (float)($selectedCust['opening_balance'] ?? 0) : 0.0;
-
-    // Calculate opening balance before $fromDate
-    $preDebits = (float)db_fetch_val("
-        SELECT COALESCE(SUM(debit), 0) 
-        FROM journal_entry_lines jel
-        JOIN journal_entries je ON je.id = jel.journal_entry_id
-        WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.entry_date < ? AND je.is_posted = 1
-    ", [$customerId, $fromDate]);
-
-    $preCredits = (float)db_fetch_val("
-        SELECT COALESCE(SUM(credit), 0) 
-        FROM journal_entry_lines jel
-        JOIN journal_entries je ON je.id = jel.journal_entry_id
-        WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.entry_date < ? AND je.is_posted = 1
-    ", [$customerId, $fromDate]);
-
-    $openingBal = $baseOpening + ($preDebits - $preCredits);
-
-    // Fetch transactions in date range
-    $sqlTransactions = "
-        SELECT 
-            je.entry_date, je.entry_number, je.reference_type, je.reference_id,
-            jel.description, jel.debit, jel.credit
-        FROM journal_entry_lines jel
-        JOIN journal_entries je ON je.id = jel.journal_entry_id
-        WHERE jel.party_type = 'customer' AND jel.party_id = ? AND je.entry_date BETWEEN ? AND ? AND je.is_posted = 1
-        ORDER BY je.entry_date ASC, je.id ASC
-    ";
-    $ledgerEntries = db_fetch_all($sqlTransactions, [$customerId, $fromDate, $toDate]);
-    $ledgerInvoiceMap = build_ledger_invoice_map($ledgerEntries);
-
-    // Ensure customer balance is synced with audit
+    // Ensure customer balance is synced with audit first
     $currentAudited = recalculate_customer_balance($customerId);
     $selectedCust['current_balance'] = $currentAudited;
+
+    $ledgerData = get_customer_ledger_statement($customerId, $fromDate, $toDate);
+    $openingBal = $ledgerData['opening_balance'];
+    $ledgerEntries = $ledgerData['entries'];
+    $ledgerInvoiceMap = build_ledger_invoice_map($ledgerEntries);
 }
 
 $pageTitle = 'Customer Statement: ' . ($selectedCust['shop_name'] ?? '') . ' — ' . APP_NAME;

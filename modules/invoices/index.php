@@ -154,6 +154,10 @@ $totalRows = (int)db_fetch_val("
     WHERE {$whereClause}
 ", $params);
 
+if (function_exists('ensure_sales_invoices_edit_count_column')) {
+    ensure_sales_invoices_edit_count_column();
+}
+
 $invoices = db_fetch_all("
     SELECT 
         inv.id,
@@ -161,6 +165,7 @@ $invoices = db_fetch_all("
         inv.invoice_date,
         inv.order_id,
         inv.load_sheet_id,
+        COALESCE(inv.edit_count, 0) as edit_count,
         inv.customer_id,
         c.shop_name as customer_name,
         c.phone as customer_phone,
@@ -179,6 +184,29 @@ $invoices = db_fetch_all("
         inv.payment_status,
         inv.created_at,
         (SELECT COUNT(*) FROM settlement_items si_chk WHERE si_chk.invoice_id = inv.id) as settled_item_cnt,
+        (
+            EXISTS (
+                SELECT 1
+                FROM delivery_run_bills drb_chk
+                JOIN delivery_runs dr_chk ON dr_chk.id = drb_chk.delivery_run_id
+                WHERE drb_chk.invoice_id = inv.id AND dr_chk.status != 'cancelled'
+            )
+            OR (
+                inv.load_sheet_id IS NOT NULL AND EXISTS (
+                    SELECT 1
+                    FROM delivery_runs dr_ls
+                    WHERE dr_ls.load_sheet_id = inv.load_sheet_id AND dr_ls.status != 'cancelled'
+                )
+            )
+            OR (
+                inv.order_id IS NOT NULL AND EXISTS (
+                    SELECT 1
+                    FROM load_sheet_orders lso_chk
+                    JOIN delivery_runs dr_ord ON dr_ord.load_sheet_id = lso_chk.load_sheet_id
+                    WHERE lso_chk.order_id = inv.order_id AND dr_ord.status != 'cancelled'
+                )
+            )
+        ) as has_active_credit_sheet,
         (SELECT COUNT(*) FROM sales_returns sr_all WHERE sr_all.invoice_id = inv.id AND sr_all.status != 'cancelled') as sr_total_cnt,
         (SELECT sr_p.id FROM sales_returns sr_p WHERE sr_p.invoice_id = inv.id AND sr_p.status != 'cancelled' AND COALESCE(sr_p.stock_settled, 1) = 0 ORDER BY sr_p.id DESC LIMIT 1) as sr_pending_id,
         (SELECT sr_p.settlement_id FROM sales_returns sr_p WHERE sr_p.invoice_id = inv.id AND sr_p.status != 'cancelled' AND COALESCE(sr_p.stock_settled, 1) = 0 ORDER BY sr_p.id DESC LIMIT 1) as sr_pending_settlement_id,
@@ -462,8 +490,18 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                     </button>
                                                 <?php endif; ?>
                                                 <?php if ($inv['status'] !== 'cancelled'): ?>
-                                                    <?php if (!is_invoice_settled($inv, (int)($inv['settled_item_cnt'] ?? 0))): ?>
-                                                    <a href="edit.php?id=<?= $inv['id'] ?>" class="btn btn-outline-warning" title="Edit Bill & Pricing">
+                                                    <?php
+                                                        $invEditLock = get_invoice_edit_lock_status(
+                                                            $inv,
+                                                            (int)($inv['settled_item_cnt'] ?? 0),
+                                                            !empty($inv['has_active_credit_sheet'])
+                                                        );
+                                                        $editTitle = empty($inv['order_id'])
+                                                            ? 'Edit Direct Bill (' . (int)($inv['edit_count'] ?? 0) . '/2 edits used)'
+                                                            : 'Edit Bill & Pricing';
+                                                    ?>
+                                                    <?php if ($invEditLock['editable'] && has_permission('invoices_edit')): ?>
+                                                    <a href="edit.php?id=<?= $inv['id'] ?>" class="btn btn-outline-warning" title="<?= htmlspecialchars($editTitle) ?>">
                                                         <i class="bi bi-pencil"></i>
                                                     </a>
                                                     <?php endif; ?>

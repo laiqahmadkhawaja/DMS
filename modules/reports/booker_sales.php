@@ -22,15 +22,24 @@ $fromDate = clean_input($_GET['from_date'] ?? $firstOfMonth);
 $toDate   = clean_input($_GET['to_date'] ?? $today);
 $bookerId = !empty($_GET['booker_id']) ? (int)$_GET['booker_id'] : null;
 
-$params = [$fromDate, $toDate];
-$where = "si.invoice_date >= ? AND si.invoice_date <= ? AND si.status != 'cancelled'";
+$dateParams = [$fromDate, $toDate];
+$invWhere = "si.invoice_date >= ? AND si.invoice_date <= ? AND si.status != 'cancelled'";
+$invParams = $dateParams;
 
 if ($bookerId) {
-    $where .= " AND si.booker_id = ?";
-    $params[] = $bookerId;
+    $invWhere .= " AND si.booker_id = ?";
+    $invParams[] = $bookerId;
 }
 
-// Fetch Booker Aggregates
+// Fetch Booker Aggregates (Sales, Cash Collected, Returns Made, Live Market Credit)
+$queryParams = array_merge(
+    $invParams,      // inv
+    $invParams,      // items
+    $dateParams, $dateParams, // cp_extra (cp.payment_date + excluded si_d.invoice_date)
+    $dateParams, $dateParams, // cp_excess (cp2.payment_date + si_o.invoice_date)
+    $dateParams      // ret (sr.return_date)
+);
+
 $bookerPerformance = db_fetch_all("
     SELECT 
         b.id as booker_id,
@@ -45,8 +54,9 @@ $bookerPerformance = db_fetch_all("
         COALESCE(inv.gross_sales, 0) as gross_sales,
         COALESCE(inv.total_discounts, 0) as total_discounts,
         COALESCE(inv.net_sales, 0) as net_sales,
-        COALESCE(inv.credit_booked, 0) as credit_booked,
-        COALESCE(inv.cash_collected, 0) as cash_collected
+        (COALESCE(inv.cash_collected, 0) + COALESCE(cp_extra.extra_cash, 0) + COALESCE(cp_excess.excess_cash, 0)) as cash_collected,
+        COALESCE(ret.total_returns, 0) as total_returns,
+        COALESCE(cred.market_credit, 0) as market_credit
     FROM bookers b
     LEFT JOIN (
         SELECT 
@@ -55,10 +65,9 @@ $bookerPerformance = db_fetch_all("
             SUM(si.gross_amount) as gross_sales,
             SUM(si.item_discount_amount + si.extra_discount_amount) as total_discounts,
             SUM(si.net_amount) as net_sales,
-            SUM(si.credit_amount) as credit_booked,
             SUM(si.paid_amount) as cash_collected
         FROM sales_invoices si
-        WHERE {$where}
+        WHERE {$invWhere}
         GROUP BY si.booker_id
     ) inv ON b.id = inv.booker_id
     LEFT JOIN (
@@ -69,37 +78,96 @@ $bookerPerformance = db_fetch_all("
             SUM(sii.pcs_qty) as total_pieces
         FROM sales_invoice_items sii
         JOIN sales_invoices si ON sii.invoice_id = si.id
-        WHERE {$where}
+        WHERE {$invWhere}
         GROUP BY si.booker_id
     ) items ON b.id = items.booker_id
+    LEFT JOIN (
+        SELECT
+            c.booker_id,
+            SUM(cp.amount) as extra_cash
+        FROM customer_payments cp
+        JOIN customers c ON c.id = cp.customer_id
+        WHERE cp.payment_date >= ? AND cp.payment_date <= ?
+          AND c.booker_id IS NOT NULL
+          AND NOT EXISTS (
+              SELECT 1
+              FROM sales_invoices si_d
+              WHERE si_d.invoice_number = cp.reference_no
+                AND si_d.invoice_date >= ? AND si_d.invoice_date <= ?
+                AND si_d.status != 'cancelled'
+                AND cp.remarks LIKE 'Direct Settlement on Bill #%'
+          )
+        GROUP BY c.booker_id
+    ) cp_extra ON b.id = cp_extra.booker_id
+    LEFT JOIN (
+        SELECT
+            si_o.booker_id,
+            SUM(GREATEST(0, cp_sum.total_cp - si_o.paid_amount)) as excess_cash
+        FROM sales_invoices si_o
+        JOIN (
+            SELECT cp2.reference_no, SUM(cp2.amount) as total_cp
+            FROM customer_payments cp2
+            WHERE cp2.payment_date >= ? AND cp2.payment_date <= ?
+              AND cp2.remarks LIKE 'Direct Settlement on Bill #%'
+            GROUP BY cp2.reference_no
+        ) cp_sum ON cp_sum.reference_no = si_o.invoice_number
+        WHERE si_o.invoice_date >= ? AND si_o.invoice_date <= ?
+          AND si_o.status != 'cancelled'
+        GROUP BY si_o.booker_id
+    ) cp_excess ON b.id = cp_excess.booker_id
+    LEFT JOIN (
+        SELECT
+            COALESCE(si_r.booker_id, c_r.booker_id) as booker_id,
+            SUM(sr.total_amount) as total_returns
+        FROM sales_returns sr
+        JOIN customers c_r ON c_r.id = sr.customer_id
+        LEFT JOIN sales_invoices si_r ON si_r.id = sr.invoice_id
+        WHERE sr.status != 'cancelled'
+          AND sr.return_date >= ? AND sr.return_date <= ?
+        GROUP BY COALESCE(si_r.booker_id, c_r.booker_id)
+    ) ret ON b.id = ret.booker_id
+    LEFT JOIN (
+        SELECT
+            c.booker_id,
+            SUM(CASE WHEN c.current_balance > 0 THEN c.current_balance ELSE 0 END) as market_credit
+        FROM customers c
+        WHERE c.is_deleted = 0 AND c.booker_id IS NOT NULL
+        GROUP BY c.booker_id
+    ) cred ON b.id = cred.booker_id
     WHERE b.is_deleted = 0 " . ($bookerId ? " AND b.id = " . (int)$bookerId : "") . "
-    ORDER BY net_sales DESC
-", array_merge($params, $params));
+    ORDER BY net_sales DESC, market_credit DESC
+", $queryParams);
 
 // Overall Totals
 $totals = [
-    'bills'       => 0,
-    'cartons'     => 0.0,
-    'packs'       => 0.0,
-    'pieces'      => 0.0,
-    'gross'       => 0.0,
-    'discounts'   => 0.0,
-    'net'         => 0.0,
-    'commission'  => 0.0
+    'bills'         => 0,
+    'cartons'       => 0.0,
+    'packs'         => 0.0,
+    'pieces'        => 0.0,
+    'gross'         => 0.0,
+    'discounts'     => 0.0,
+    'net'           => 0.0,
+    'cash'          => 0.0,
+    'returns'       => 0.0,
+    'market_credit' => 0.0,
+    'commission'    => 0.0
 ];
 
 foreach ($bookerPerformance as &$bp) {
     $comm = ($bp['net_sales'] * (float)$bp['commission_rate']) / 100;
     $bp['commission_earned'] = $comm;
 
-    $totals['bills']      += (int)$bp['total_bills'];
-    $totals['cartons']    += (float)$bp['total_cartons'];
-    $totals['packs']      += (float)$bp['total_packs'];
-    $totals['pieces']     += (float)$bp['total_pieces'];
-    $totals['gross']      += (float)$bp['gross_sales'];
-    $totals['discounts']  += (float)$bp['total_discounts'];
-    $totals['net']        += (float)$bp['net_sales'];
-    $totals['commission'] += $comm;
+    $totals['bills']         += (int)$bp['total_bills'];
+    $totals['cartons']       += (float)$bp['total_cartons'];
+    $totals['packs']         += (float)$bp['total_packs'];
+    $totals['pieces']        += (float)$bp['total_pieces'];
+    $totals['gross']         += (float)$bp['gross_sales'];
+    $totals['discounts']     += (float)$bp['total_discounts'];
+    $totals['net']           += (float)$bp['net_sales'];
+    $totals['cash']          += (float)$bp['cash_collected'];
+    $totals['returns']       += (float)$bp['total_returns'];
+    $totals['market_credit'] += (float)$bp['market_credit'];
+    $totals['commission']    += $comm;
 }
 unset($bp);
 
@@ -194,6 +262,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <th class="text-end">Gross Sales</th>
                                 <th class="text-end">Discounts</th>
                                 <th class="text-end fw-bold text-navy">Net Sales</th>
+                                <th class="text-end text-success">Cash Collected</th>
+                                <th class="text-end text-warning-emphasis">Returns</th>
+                                <th class="text-end text-danger fw-bold">Market Credit</th>
                                 <th class="text-center">Rate</th>
                                 <th class="text-end">Commission (Rs.)</th>
                             </tr>
@@ -201,7 +272,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <tbody>
                             <?php if (empty($bookerPerformance)): ?>
                                 <tr>
-                                    <td colspan="10" class="text-center py-4 text-muted">No booking records found.</td>
+                                    <td colspan="14" class="text-center py-4 text-muted">No booking records found.</td>
                                 </tr>
                             <?php else: ?>
                                 <?php $sn = 1; foreach ($bookerPerformance as $row): ?>
@@ -215,6 +286,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         <td class="text-end text-muted"><?= format_currency($row['gross_sales']) ?></td>
                                         <td class="text-end text-danger"><?= format_currency($row['total_discounts']) ?></td>
                                         <td class="text-end fw-bold text-navy fs-6"><?= format_currency($row['net_sales']) ?></td>
+                                        <td class="text-end fw-semibold text-success"><?= format_currency($row['cash_collected']) ?></td>
+                                        <td class="text-end text-warning-emphasis"><?= format_currency($row['total_returns']) ?></td>
+                                        <td class="text-end fw-bold text-danger"><?= format_currency($row['market_credit']) ?></td>
                                         <td class="text-center small text-muted"><?= number_format($row['commission_rate'], 1) ?>%</td>
                                         <td class="text-end fw-semibold text-success"><?= format_currency($row['commission_earned']) ?></td>
                                     </tr>
@@ -230,6 +304,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <td class="text-end"><?= format_currency($totals['gross']) ?></td>
                                 <td class="text-end text-danger"><?= format_currency($totals['discounts']) ?></td>
                                 <td class="text-end text-navy"><?= format_currency($totals['net']) ?></td>
+                                <td class="text-end text-success"><?= format_currency($totals['cash']) ?></td>
+                                <td class="text-end text-warning-emphasis"><?= format_currency($totals['returns']) ?></td>
+                                <td class="text-end text-danger"><?= format_currency($totals['market_credit']) ?></td>
                                 <td></td>
                                 <td class="text-end text-success"><?= format_currency($totals['commission']) ?></td>
                             </tr>
@@ -258,11 +335,15 @@ require_once INCLUDES_PATH . '/topbar.php';
 
 <style>
 @media print {
-    body { background-color: #fff !important; }
+    @page { size: auto; margin: 8mm; }
+    body { background-color: #fff !important; font-size: 11px !important; }
     .no-print, .dms-sidebar, .dms-topbar { display: none !important; }
     .content-wrapper { margin-left: 0 !important; padding: 0 !important; width: 100% !important; }
     .card { border: none !important; box-shadow: none !important; }
     .print-container { width: 100% !important; max-width: 100% !important; padding: 0 !important; }
+    .table-responsive { overflow: visible !important; }
+    .print-container table { font-size: 10px !important; width: 100% !important; }
+    .print-container th, .print-container td { padding: 3px 4px !important; white-space: normal !important; }
 }
 </style>
 

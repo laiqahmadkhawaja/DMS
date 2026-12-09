@@ -14,6 +14,8 @@ require_once INCLUDES_PATH . '/accounting_functions.php';
 require_login();
 require_permission('invoices_edit');
 
+ensure_sales_invoices_edit_count_column();
+
 $id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 if ($id <= 0) {
     set_flash('danger', 'Invalid invoice ID.');
@@ -34,13 +36,9 @@ if (!$invoice) {
     redirect(APP_URL . '/modules/invoices/index.php');
 }
 
-if (($invoice['status'] ?? '') === 'cancelled') {
-    set_flash('danger', 'Cancelled invoices cannot be edited.');
-    redirect(APP_URL . '/modules/invoices/view.php?id=' . $id);
-}
-
-if (is_invoice_settled($invoice)) {
-    set_flash('danger', 'Settled invoices cannot be edited.');
+$editLock = get_invoice_edit_lock_status($invoice);
+if (!$editLock['editable']) {
+    set_flash('danger', $editLock['reason']);
     redirect(APP_URL . '/modules/invoices/view.php?id=' . $id);
 }
 
@@ -215,6 +213,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             db()->beginTransaction();
 
+            $lockedStmt = db()->prepare("SELECT * FROM sales_invoices WHERE id = ? FOR UPDATE");
+            $lockedStmt->execute([$id]);
+            $lockedInvoice = $lockedStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$lockedInvoice) {
+                throw new Exception("Invoice record not found.");
+            }
+            $txLock = get_invoice_edit_lock_status($lockedInvoice);
+            if (!$txLock['editable']) {
+                throw new Exception($txLock['reason']);
+            }
+            $invoice['edit_count'] = (int)($lockedInvoice['edit_count'] ?? 0);
+
             $oldNet = (float)$invoice['net_amount'];
             $oldCredit = (float)$invoice['credit_amount'];
             $oldPaid = (float)$invoice['paid_amount'];
@@ -339,12 +349,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ->execute([$newCredit, $newPayStatus, $id]);
             }
 
-            // Update invoice header
+            // Update invoice header and increment edit_count
             $stmtUpd = db()->prepare("
                 UPDATE sales_invoices 
                 SET invoice_date = ?, pricing_mode = ?, discount_mode = ?, free_loose_pieces = ?, gross_amount = ?, item_discount_amount = ?, 
                     extra_discount_amount = ?, subtotal_discount_percent = ?,
-                    net_amount = ?, remarks = ?, updated_at = NOW()
+                    net_amount = ?, remarks = ?, edit_count = COALESCE(edit_count, 0) + 1, updated_at = NOW()
                 WHERE id = ?
             ");
             $stmtUpd->execute([
@@ -453,7 +463,12 @@ require_once INCLUDES_PATH . '/topbar.php';
         <!-- Breadcrumb / Header Bar -->
         <div class="d-flex align-items-center justify-content-between mb-3 pb-2 border-bottom">
             <div>
-                <h5 class="mb-0 fw-bold text-navy"><i class="bi bi-pencil-square me-2 text-primary"></i>Edit Sales Bill: <?= htmlspecialchars($invoice['invoice_number']) ?></h5>
+                <h5 class="mb-0 fw-bold text-navy">
+                    <i class="bi bi-pencil-square me-2 text-primary"></i>Edit Sales Bill: <?= htmlspecialchars($invoice['invoice_number']) ?>
+                    <?php if (empty($invoice['order_id'])): ?>
+                        <span class="badge bg-warning text-dark ms-2" style="font-size: 11px;">Direct Bill Edit <?= (int)($invoice['edit_count'] ?? 0) + 1 ?> of 2</span>
+                    <?php endif; ?>
+                </h5>
                 <small class="text-muted">Fast card selection: Click products to add to cart, edit quantities or rates instantly</small>
             </div>
             <div class="d-flex gap-2">
