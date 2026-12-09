@@ -104,6 +104,11 @@ $mobilePermissionsPayload = [
             -webkit-tap-highlight-color: transparent;
         }
 
+        html, body {
+            overflow-x: hidden;
+            max-width: 100%;
+        }
+
         body {
             margin: 0;
             padding: 0;
@@ -111,9 +116,23 @@ $mobilePermissionsPayload = [
             color: var(--app-text);
             font-family: var(--app-font-family);
             font-size: 14px;
-            padding-bottom: 84px; /* Space for bottom nav */
+            padding-bottom: 92px; /* Space for bottom nav */
             user-select: none;
             -webkit-user-select: none;
+        }
+
+        body.has-cart-bar {
+            padding-bottom: 140px;
+        }
+
+        .form-select {
+            -webkit-appearance: none !important;
+            -moz-appearance: none !important;
+            appearance: none !important;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 100%;
         }
 
         input, textarea, select, button {
@@ -207,6 +226,14 @@ $mobilePermissionsPayload = [
             margin-bottom: 12px;
         }
 
+        .app-stat-grid.grid-single {
+            grid-template-columns: 1fr;
+        }
+
+        .app-stat-grid > .app-stat-card.span-full {
+            grid-column: 1 / -1;
+        }
+
         .app-stat-card {
             background: #ffffff;
             border-radius: 12px;
@@ -215,6 +242,7 @@ $mobilePermissionsPayload = [
             display: flex;
             align-items: center;
             gap: 10px;
+            min-width: 0;
         }
 
         .app-stat-icon {
@@ -236,6 +264,10 @@ $mobilePermissionsPayload = [
             margin-bottom: 14px;
         }
 
+        .action-grid.grid-single {
+            grid-template-columns: 1fr;
+        }
+
         .action-btn {
             background: #ffffff;
             border: 1px solid var(--app-border);
@@ -251,6 +283,26 @@ $mobilePermissionsPayload = [
             align-items: center;
             justify-content: center;
             gap: 6px;
+            min-width: 0;
+        }
+
+        .action-btn.span-full {
+            grid-column: 1 / -1;
+            flex-direction: row;
+            justify-content: flex-start;
+            text-align: left;
+            padding: 14px 16px;
+            gap: 14px;
+        }
+
+        .action-icon {
+            width: 48px;
+            height: 48px;
+            border-radius: 50%;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
         }
 
         .action-btn:active {
@@ -259,7 +311,8 @@ $mobilePermissionsPayload = [
         }
 
         .action-btn i {
-            font-size: 24px;
+            font-size: 22px;
+            line-height: 1;
         }
 
         /* Category pills slider */
@@ -304,6 +357,7 @@ $mobilePermissionsPayload = [
             display: flex;
             flex-direction: column;
             gap: 8px;
+            overflow: hidden;
         }
 
         .prod-header {
@@ -379,6 +433,12 @@ $mobilePermissionsPayload = [
             padding: 8px;
             border-radius: 8px;
             border: 1px solid #f1f5f9;
+            width: 100%;
+            max-width: 100%;
+        }
+
+        .qty-row > div {
+            min-width: 0;
         }
 
         .stepper-box {
@@ -390,15 +450,18 @@ $mobilePermissionsPayload = [
             border-radius: 8px;
             padding: 2px;
             gap: 2px;
+            min-width: 0;
+            width: 100%;
+            overflow: hidden;
         }
 
         .stepper-btn {
-            width: 32px;
-            height: 32px;
+            width: 26px;
+            height: 30px;
             border: none;
             background: #e2e8f0;
             border-radius: 6px;
-            font-size: 16px;
+            font-size: 15px;
             font-weight: bold;
             display: flex;
             align-items: center;
@@ -414,22 +477,30 @@ $mobilePermissionsPayload = [
         }
 
         .stepper-val {
-            flex: 1;
-            min-width: 36px;
-            height: 32px;
+            flex: 1 1 0;
+            min-width: 0;
+            width: 100%;
+            height: 30px;
             text-align: center;
             font-weight: 700;
             border: 1px solid transparent;
             border-radius: 6px;
             outline: none;
-            font-size: 14px;
+            font-size: 13px;
             background: #ffffff;
             color: #0f172a;
-            padding: 0 4px;
+            padding: 0 2px;
             cursor: text;
             user-select: text !important;
             -webkit-user-select: text !important;
             touch-action: manipulation;
+            -moz-appearance: textfield;
+        }
+
+        .stepper-val::-webkit-outer-spin-button,
+        .stepper-val::-webkit-inner-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
         }
 
         .stepper-val:focus {
@@ -441,7 +512,7 @@ $mobilePermissionsPayload = [
         /* Floating Bottom Cart Bar */
         .cart-sticky-bar {
             position: fixed;
-            bottom: 68px;
+            bottom: 72px;
             left: 0;
             right: 0;
             max-width: 580px;
@@ -490,7 +561,8 @@ $mobilePermissionsPayload = [
             text-decoration: none;
             font-size: 11px;
             font-weight: 600;
-            width: 20%;
+            flex: 1;
+            min-width: 0;
             height: 100%;
             border: none;
             background: transparent;
@@ -559,7 +631,7 @@ $mobilePermissionsPayload = [
             max-width: 600px;
             max-height: 88vh;
             border-radius: 20px 20px 0 0;
-            padding: 18px 16px;
+            padding: 18px 16px 26px 16px;
             overflow-y: auto;
             animation: slideUp 0.25s ease-out;
         }
@@ -707,14 +779,21 @@ $mobilePermissionsPayload = [
         </div>
 
         <?php if ($mobCanHomeKpis): ?>
+        <?php
+        $statCardCount = ($mobCanOrderBook ? 1 : 0)
+            + (($mobCanDeliveryView || $mobCanVerifyCashier) ? 1 : 0)
+            + ($mobCanDeliveryView ? 1 : 0)
+            + (($mobCanReturnsView || $mobCanVerifyWh) ? 1 : 0);
+        $statIndex = 0;
+        ?>
         <!-- Stat Counters (Filtered by Enabled Modules) -->
-        <div class="app-stat-grid">
-            <?php if ($mobCanOrderBook): ?>
-            <div class="app-stat-card">
+        <div class="app-stat-grid <?= $statCardCount === 1 ? 'grid-single' : '' ?>">
+            <?php if ($mobCanOrderBook): $statIndex++; ?>
+            <div class="app-stat-card <?= ($statCardCount > 1 && $statCardCount % 2 === 1 && $statIndex === $statCardCount) ? 'span-full' : '' ?>">
                 <div class="app-stat-icon bg-primary bg-opacity-10 text-primary">
                     <i class="bi bi-bag-check"></i>
                 </div>
-                <div>
+                <div class="min-w-0">
                     <div class="text-muted" style="font-size: 11px;">Today's Orders</div>
                     <div class="fw-bold fs-6" id="statOrdersCount">0 Orders</div>
                     <small class="text-primary fw-bold" id="statOrdersAmt">Rs. 0</small>
@@ -722,12 +801,12 @@ $mobilePermissionsPayload = [
             </div>
             <?php endif; ?>
 
-            <?php if ($mobCanDeliveryView || $mobCanVerifyCashier): ?>
-            <div class="app-stat-card">
+            <?php if ($mobCanDeliveryView || $mobCanVerifyCashier): $statIndex++; ?>
+            <div class="app-stat-card <?= ($statCardCount > 1 && $statCardCount % 2 === 1 && $statIndex === $statCardCount) ? 'span-full' : '' ?>">
                 <div class="app-stat-icon bg-success bg-opacity-10 text-success">
                     <i class="bi bi-cash-stack"></i>
                 </div>
-                <div>
+                <div class="min-w-0">
                     <div class="text-muted" style="font-size: 11px;">Cash Collected</div>
                     <div class="fw-bold fs-6" id="statCashColl">Rs. 0</div>
                     <small class="text-success fw-bold">Cash in Hand</small>
@@ -735,12 +814,12 @@ $mobilePermissionsPayload = [
             </div>
             <?php endif; ?>
 
-            <?php if ($mobCanDeliveryView): ?>
-            <div class="app-stat-card">
+            <?php if ($mobCanDeliveryView): $statIndex++; ?>
+            <div class="app-stat-card <?= ($statCardCount > 1 && $statCardCount % 2 === 1 && $statIndex === $statCardCount) ? 'span-full' : '' ?>">
                 <div class="app-stat-icon bg-info bg-opacity-10 text-info">
                     <i class="bi bi-geo-alt"></i>
                 </div>
-                <div>
+                <div class="min-w-0">
                     <div class="text-muted" style="font-size: 11px;">Delivery Stops</div>
                     <div class="fw-bold fs-6" id="statDeliveredStops">0 / 0</div>
                     <small class="text-info fw-bold" id="statDeliveredPct">0% Completed</small>
@@ -748,12 +827,12 @@ $mobilePermissionsPayload = [
             </div>
             <?php endif; ?>
 
-            <?php if ($mobCanReturnsView || $mobCanVerifyWh): ?>
-            <div class="app-stat-card">
+            <?php if ($mobCanReturnsView || $mobCanVerifyWh): $statIndex++; ?>
+            <div class="app-stat-card <?= ($statCardCount > 1 && $statCardCount % 2 === 1 && $statIndex === $statCardCount) ? 'span-full' : '' ?>">
                 <div class="app-stat-icon bg-warning bg-opacity-10 text-warning">
                     <i class="bi bi-arrow-return-left"></i>
                 </div>
-                <div>
+                <div class="min-w-0">
                     <div class="text-muted" style="font-size: 11px;">Field Returns</div>
                     <div class="fw-bold fs-6" id="statPendingReturns">0 Items</div>
                     <small class="text-warning fw-bold">Pending Verification</small>
@@ -764,47 +843,62 @@ $mobilePermissionsPayload = [
         <?php endif; ?>
 
         <!-- Quick Action Buttons -->
+        <?php
+        $actionCount = ($mobCanOrderBook ? 1 : 0)
+            + ($mobCanDeliveryView ? 1 : 0)
+            + ($mobCanReturnsView ? 1 : 0)
+            + ($mobCanVerify ? 1 : 0);
+        $actionIdx = 0;
+        ?>
         <h6 class="fw-bold mb-2 text-navy"><i class="bi bi-lightning-charge me-1 text-warning"></i> Quick Actions</h6>
-        <div class="action-grid">
-            <?php if ($mobCanOrderBook): ?>
-            <div class="action-btn" onclick="switchTab('order')">
-                <div class="bg-primary bg-opacity-10 p-2 rounded-circle text-primary">
+        <div class="action-grid <?= $actionCount === 1 ? 'grid-single' : '' ?>">
+            <?php if ($mobCanOrderBook): $actionIdx++; ?>
+            <div class="action-btn <?= ($actionCount === 1 || ($actionCount % 2 === 1 && $actionIdx === $actionCount)) ? 'span-full' : '' ?>" onclick="switchTab('order')">
+                <div class="action-icon bg-primary bg-opacity-10 text-primary">
                     <i class="bi bi-cart-plus"></i>
                 </div>
-                <span>Book Order</span>
-                <small class="text-muted" style="font-size: 10px;">Retailer Order Booking</small>
+                <div>
+                    <span class="d-block">Book Order</span>
+                    <small class="text-muted fw-normal" style="font-size: 10px;">Retailer Order Booking</small>
+                </div>
             </div>
             <?php endif; ?>
 
-            <?php if ($mobCanDeliveryView): ?>
-            <div class="action-btn" onclick="switchTab('delivery')">
-                <div class="bg-success bg-opacity-10 p-2 rounded-circle text-success">
+            <?php if ($mobCanDeliveryView): $actionIdx++; ?>
+            <div class="action-btn <?= ($actionCount === 1 || ($actionCount % 2 === 1 && $actionIdx === $actionCount)) ? 'span-full' : '' ?>" onclick="switchTab('delivery')">
+                <div class="action-icon bg-success bg-opacity-10 text-success">
                     <i class="bi bi-journal-check"></i>
                 </div>
-                <span>Delivery Sheet</span>
-                <small class="text-muted" style="font-size: 10px;">Field Run & Recoveries</small>
+                <div>
+                    <span class="d-block">Delivery Sheet</span>
+                    <small class="text-muted fw-normal" style="font-size: 10px;">Field Run &amp; Recoveries</small>
+                </div>
             </div>
             <?php endif; ?>
 
-            <?php if ($mobCanReturnsView): ?>
-            <div class="action-btn" onclick="switchTab('returns')">
-                <div class="bg-warning bg-opacity-10 p-2 rounded-circle text-warning">
+            <?php if ($mobCanReturnsView): $actionIdx++; ?>
+            <div class="action-btn <?= ($actionCount === 1 || ($actionCount % 2 === 1 && $actionIdx === $actionCount)) ? 'span-full' : '' ?>" onclick="switchTab('returns')">
+                <div class="action-icon bg-warning bg-opacity-10 text-warning">
                     <i class="bi bi-box-seam"></i>
                 </div>
-                <span>Record Returns</span>
-                <small class="text-muted" style="font-size: 10px;">Field Stock Return</small>
+                <div>
+                    <span class="d-block">Record Returns</span>
+                    <small class="text-muted fw-normal" style="font-size: 10px;">Field Stock Return</small>
+                </div>
             </div>
             <?php endif; ?>
 
-            <?php if ($mobCanVerify): ?>
-            <div class="action-btn" onclick="switchTab('verify')">
-                <div class="bg-secondary bg-opacity-10 p-2 rounded-circle text-secondary">
+            <?php if ($mobCanVerify): $actionIdx++; ?>
+            <div class="action-btn <?= ($actionCount === 1 || ($actionCount % 2 === 1 && $actionIdx === $actionCount)) ? 'span-full' : '' ?>" onclick="switchTab('verify')">
+                <div class="action-icon bg-secondary bg-opacity-10 text-secondary">
                     <i class="bi bi-shield-check"></i>
                 </div>
-                <span>Verify & Settle</span>
-                <small class="text-muted" style="font-size: 10px;">
-                    <?= ($mobCanVerifyWh && $mobCanVerifyCashier) ? 'Warehouse & Cashier' : ($mobCanVerifyWh ? 'Warehouse Stock' : 'Cashier Handover') ?>
-                </small>
+                <div>
+                    <span class="d-block">Verify &amp; Settle</span>
+                    <small class="text-muted fw-normal" style="font-size: 10px;">
+                        <?= ($mobCanVerifyWh && $mobCanVerifyCashier) ? 'Warehouse &amp; Cashier' : ($mobCanVerifyWh ? 'Warehouse Stock' : 'Cashier Handover') ?>
+                    </small>
+                </div>
             </div>
             <?php endif; ?>
         </div>
@@ -839,13 +933,13 @@ $mobilePermissionsPayload = [
     <div class="tab-pane" id="tab-order">
         <!-- Step 1: Customer Selection Card -->
         <div class="app-card" id="selectedCustomerCard">
-            <div class="d-flex justify-content-between align-items-start mb-2">
-                <div>
+            <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                <div class="min-w-0">
                     <span class="badge bg-secondary mb-1">Customer / Retailer</span>
-                    <h6 class="fw-bold mb-0" id="currentShopName">Select Customer / Shop</h6>
-                    <small class="text-muted" id="currentShopRoute">No Route Selected</small>
+                    <h6 class="fw-bold mb-0 text-truncate" id="currentShopName">Select Customer / Shop</h6>
+                    <small class="text-muted d-block text-truncate" id="currentShopRoute">No Route Selected</small>
                 </div>
-                <button class="btn btn-sm btn-outline-primary rounded-pill py-1 px-3" onclick="openCustomerModal()">
+                <button class="btn btn-sm btn-outline-primary rounded-pill py-1 px-3 flex-shrink-0 text-nowrap" onclick="openCustomerModal()">
                     <i class="bi bi-search me-1"></i> Change Shop
                 </button>
             </div>
@@ -960,13 +1054,13 @@ $mobilePermissionsPayload = [
     <!-- ================================================================= -->
     <?php if ($mobCanReturnsView): ?>
     <div class="tab-pane" id="tab-returns">
-        <div class="d-flex justify-content-between align-items-center mb-2">
-            <div>
+        <div class="d-flex justify-content-between align-items-center gap-2 mb-3">
+            <div class="min-w-0">
                 <h6 class="fw-bold mb-0"><i class="bi bi-box-arrow-in-left text-warning me-1"></i> Field Returns</h6>
-                <small class="text-muted">Stock returned by retailers during delivery run</small>
+                <small class="text-muted d-block text-truncate">Stock returned during route</small>
             </div>
             <?php if ($mobCanReturnsCreate): ?>
-            <button class="btn btn-sm btn-warning text-dark fw-bold rounded-pill" onclick="openNewReturnModal()">
+            <button class="btn btn-sm btn-warning text-dark fw-bold rounded-pill flex-shrink-0 text-nowrap px-3" onclick="openNewReturnModal()">
                 <i class="bi bi-plus-circle me-1"></i> New Return
             </button>
             <?php endif; ?>
@@ -1196,11 +1290,11 @@ $mobilePermissionsPayload = [
                 <span>Total Units / Pieces:</span>
                 <strong id="cartSummaryUnits">0 Pcs</strong>
             </div>
-            <div class="d-flex justify-content-between mb-1 text-muted" id="cartSummaryGrossRow" style="display: none;">
+            <div class="d-flex justify-content-between mb-1 text-muted d-none" id="cartSummaryGrossRow">
                 <span>Gross Amount:</span>
                 <span id="cartSummaryGross">Rs. 0</span>
             </div>
-            <div class="d-flex justify-content-between mb-1 text-danger" id="cartSummaryDiscountRow" style="display: none;">
+            <div class="d-flex justify-content-between mb-1 text-danger d-none" id="cartSummaryDiscountRow">
                 <span>Total Discount:</span>
                 <strong id="cartSummaryDiscount">- Rs. 0</strong>
             </div>
@@ -1325,15 +1419,15 @@ $mobilePermissionsPayload = [
         </div>
 
         <div class="row g-2 mb-2">
-            <div class="col-6">
+            <div class="col-7">
                 <label class="form-label small">Condition:</label>
                 <select class="form-select form-select-sm" id="retCondition">
-                    <option value="saleable">Saleable (Resellable Stock)</option>
+                    <option value="saleable">Saleable Stock</option>
                     <option value="damaged">Damaged / Broken</option>
                     <option value="expired">Expired Stock</option>
                 </select>
             </div>
-            <div class="col-6">
+            <div class="col-5">
                 <label class="form-label small">Return Amount:</label>
                 <input type="number" step="0.01" class="form-control form-control-sm fw-bold text-warning" id="retItemAmount" value="0.00" readonly>
             </div>
@@ -1493,14 +1587,16 @@ async function loadDailySummary() {
         const json = await res.json();
         if (json.success) {
             const d = json.data;
-            if (document.getElementById('statOrdersCount')) document.getElementById('statOrdersCount').textContent = d.orders_count + ' Orders';
+            const ordCnt = parseInt(d.orders_count) || 0;
+            const retCnt = parseInt(d.pending_returns) || 0;
+            if (document.getElementById('statOrdersCount')) document.getElementById('statOrdersCount').textContent = `${ordCnt} ${ordCnt === 1 ? 'Order' : 'Orders'}`;
             if (document.getElementById('statOrdersAmt')) document.getElementById('statOrdersAmt').textContent = 'Rs. ' + Number(d.orders_amount).toLocaleString();
             if (document.getElementById('statCashColl')) document.getElementById('statCashColl').textContent = 'Rs. ' + Number(d.cash_collected).toLocaleString();
             if (document.getElementById('statDeliveredStops')) document.getElementById('statDeliveredStops').textContent = `${d.delivered_bills} / ${d.total_bills}`;
 
             const pct = d.total_bills > 0 ? Math.round((d.delivered_bills / d.total_bills) * 100) : 0;
             if (document.getElementById('statDeliveredPct')) document.getElementById('statDeliveredPct').textContent = pct + '% Completed';
-            if (document.getElementById('statPendingReturns')) document.getElementById('statPendingReturns').textContent = d.pending_returns + ' Items';
+            if (document.getElementById('statPendingReturns')) document.getElementById('statPendingReturns').textContent = `${retCnt} ${retCnt === 1 ? 'Item' : 'Items'}`;
         }
     } catch (err) {
         console.error(err);
@@ -2002,16 +2098,19 @@ function updateCardSubtotalDisplay(productId) {
 
 function updateCartBar() {
     const cartBar = document.getElementById('cartStickyBar');
+    if (!cartBar) return;
     const totals = calculateCartTotals();
 
     if (totals.itemCount === 0) {
         cartBar.style.display = 'none';
+        document.body.classList.remove('has-cart-bar');
         return;
     }
 
     document.getElementById('cartItemsBadge').textContent = totals.itemCount;
     document.getElementById('cartTotalAmt').textContent = 'Rs. ' + Math.round(totals.net).toLocaleString();
     cartBar.style.display = 'block';
+    document.body.classList.add('has-cart-bar');
 }
 
 function openCartModal() {
@@ -2038,14 +2137,15 @@ function renderCartTotalsOnly() {
     const discEl   = document.getElementById('cartSummaryDiscount');
     const totalEl  = document.getElementById('cartSummaryTotal');
 
+    if (grossEl) grossEl.textContent = 'Rs. ' + Math.round(totals.gross).toLocaleString();
+    if (discEl) discEl.textContent = '- Rs. ' + Math.round(totals.totalDiscount).toLocaleString();
+
     if (totals.totalDiscount > 0) {
-        if (grossRow) grossRow.style.display = 'flex';
-        if (grossEl) grossEl.textContent = 'Rs. ' + Math.round(totals.gross).toLocaleString();
-        if (discRow) discRow.style.display = 'flex';
-        if (discEl) discEl.textContent = '- Rs. ' + Math.round(totals.totalDiscount).toLocaleString();
+        if (grossRow) grossRow.classList.remove('d-none');
+        if (discRow) discRow.classList.remove('d-none');
     } else {
-        if (grossRow) grossRow.style.display = 'none';
-        if (discRow) discRow.style.display = 'none';
+        if (grossRow) grossRow.classList.add('d-none');
+        if (discRow) discRow.classList.add('d-none');
     }
 
     if (totalEl) totalEl.textContent = 'Rs. ' + Math.round(totals.net).toLocaleString();
@@ -2200,16 +2300,26 @@ async function submitOrderBooking() {
 async function loadDeliveryRuns() {
     try {
         const dateEl = document.getElementById('deliveryDateFilter');
-        const date = dateEl ? (dateEl.value || '<?= date('Y-m-d') ?>') : '<?= date('Y-m-d') ?>';
+        const date = dateEl ? dateEl.value : '<?= date('Y-m-d') ?>';
+        const select = document.getElementById('deliveryRunSelect');
+        const cashierSelect = document.getElementById('cashierRunSelect');
+        const homeCard = document.getElementById('homeRunCard');
+
+        if (!date) {
+            APP_STATE.deliveryRuns = [];
+            if (select) select.innerHTML = '<option value="">Select Delivery Run...</option>';
+            if (cashierSelect) cashierSelect.innerHTML = '<option value="">Select Run...</option>';
+            if (homeCard) homeCard.style.display = 'none';
+            renderSelectedRunBills();
+            return;
+        }
+
         const res = await fetch(`${APP_CONFIG.apiUrl}?action=delivery_runs&salesman_id=${APP_STATE.activeSalesmanId}&run_date=${date}`);
         const json = await res.json();
 
         if (json.success) {
-            APP_STATE.deliveryRuns = json.data;
-            const select = document.getElementById('deliveryRunSelect');
+            APP_STATE.deliveryRuns = json.data || [];
             if (select) select.innerHTML = '<option value="">Select Delivery Run...</option>';
-
-            const cashierSelect = document.getElementById('cashierRunSelect');
             if (cashierSelect) cashierSelect.innerHTML = '<option value="">Select Run...</option>';
 
             APP_STATE.deliveryRuns.forEach(r => {
@@ -2231,13 +2341,15 @@ async function loadDeliveryRuns() {
                 }
 
                 // Home run card update
-                const homeCard = document.getElementById('homeRunCard');
                 if (homeCard) {
                     const topRun = APP_STATE.deliveryRuns[0];
                     document.getElementById('homeRunNumber').textContent = topRun.run_number;
                     document.getElementById('homeRunDetails').textContent = `${topRun.total_bills} Shops • Total: Rs. ${Number(topRun.total_amount).toLocaleString()}`;
                     homeCard.style.display = 'block';
                 }
+            } else {
+                if (homeCard) homeCard.style.display = 'none';
+                renderSelectedRunBills();
             }
         }
     } catch (err) {
@@ -2463,9 +2575,11 @@ function calculateReturnItemTotal() {
     const pck = parseFloat(document.getElementById('retPackQty').value) || 0;
     const pcs = parseFloat(document.getElementById('retPcsQty').value) || 0;
 
-    const basePieces = (ctn * p.pcs_per_ctn) + (pck * p.pcs_per_pack) + pcs;
-    const rate = p.piece_rate > 0 ? p.piece_rate : (p.carton_rate / p.pcs_per_ctn);
-    const amount = Math.round(basePieces * rate);
+    const ctnRate = parseFloat(p.carton_rate) || 0;
+    const pckRate = parseFloat(p.pack_rate) || (p.packs_per_ctn > 0 ? ctnRate / p.packs_per_ctn : ctnRate);
+    const pcsRate = parseFloat(p.piece_rate) || (p.pcs_per_ctn > 0 ? ctnRate / p.pcs_per_ctn : 0);
+
+    const amount = Math.round(((ctn * ctnRate) + (pck * pckRate) + (pcs * pcsRate)) * 100) / 100;
 
     document.getElementById('retItemAmount').value = amount.toFixed(2);
 }

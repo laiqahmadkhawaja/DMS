@@ -79,8 +79,12 @@ $lineHeight = $compactMode ? '19px' : '23px';
                     </td>
                 </tr>
                 <tr>
-                    <td style="padding: 1px 3px;">Address :</td>
-                    <td colspan="3" style="padding: 1px 3px;"><?= htmlspecialchars($invoice['customer_address'] ?? ($invoice['address'] ?? ($invoice['area_name'] ?? ''))) ?></td>
+                    <td style="padding: 1px 3px; vertical-align: top;">Address :</td>
+                    <td style="padding: 1px 3px; vertical-align: top;"><?= htmlspecialchars($invoice['customer_address'] ?? ($invoice['address'] ?? ($invoice['area_name'] ?? ''))) ?></td>
+                    <td colspan="2" class="text-end pe-0" style="padding: 1px 0px; text-align: right; vertical-align: top; white-space: nowrap;">
+                        <?php $custPhone = trim((string)($invoice['customer_phone'] ?? ($invoice['phone'] ?? ''))); ?>
+                        Phone: <span class="fw-bold"><?= $custPhone !== '' ? htmlspecialchars($custPhone) : '-' ?></span>
+                    </td>
                 </tr>
             </tbody>
         </table>
