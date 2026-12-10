@@ -18,7 +18,7 @@ $activeMenu = get_active_menu();
 // Section Active Determination
 $isSalesActive      = in_array($activeMenu, ['orders', 'loading', 'invoices', 'direct_recovery', 'delivery', 'settlements', 'returns']) || $activeMenu === 'dashboard';
 $isCustomersActive  = in_array($activeMenu, ['customers', 'cust_ledger', 'customer_payments', 'rpt_aging']);
-$isPurchasesActive  = in_array($activeMenu, ['suppliers', 'purchases', 'goods_receiving', 'supplier_payments', 'supplier_ledger']);
+$isPurchasesActive  = in_array($activeMenu, ['suppliers', 'purchases', 'goods_receiving', 'purchase_returns', 'supplier_payments', 'supplier_ledger']);
 $isInventoryActive  = in_array($activeMenu, ['inventory', 'stock_ledger', 'products', 'products_import', 'categories', 'brands', 'warehouses', 'bulk_brands', 'bulk_categories', 'import_stock', 'bulk_prices']);
 $isAccountsActive   = in_array($activeMenu, ['accounts', 'manage_accounts', 'general_ledger', 'journal_entries', 'expenses', 'sm_ledger', 'partners', 'partner_drawings', 'partner_settle', 'partner_ledger']);
 $isOperationsActive = in_array($activeMenu, ['areas', 'bookers', 'salesmen']);
@@ -27,7 +27,7 @@ $isSettingsActive   = in_array($activeMenu, ['settings', 'backup', 'gdrive_backu
 
 $canSecSales = has_any_permission(['orders_view', 'loading_view', 'invoices_view', 'invoices_direct_recovery', 'delivery_view', 'settlements_view', 'returns_view']);
 $canSecCust  = has_any_permission(['customers_view', 'customers_statement', 'payments_manage', 'customers_aging']);
-$canSecPurch = has_any_permission(['suppliers_view', 'purchases_view', 'purchases_receive', 'payments_manage', 'suppliers_ledger']);
+$canSecPurch = has_any_permission(['suppliers_view', 'purchases_view', 'purchases_receive', 'purchase_returns_view', 'payments_manage', 'suppliers_ledger']);
 $canSecInv   = has_any_permission([
     'inventory_view', 'inventory_ledger', 'reports_stock_valuation', 'inventory_import_opening',
     'products_view', 'products_bulk_prices', 'products_import',
@@ -219,6 +219,14 @@ $canSecSet   = has_any_permission([
                     <li>
                         <a href="<?= APP_URL ?>/modules/goods_receiving/index.php" class="dms-menu-item <?= $activeMenu === 'goods_receiving' ? 'active' : '' ?>">
                             <i class="bi bi-box-arrow-in-down"></i> Goods Receiving (GRN)
+                        </a>
+                    </li>
+                    <?php endif; ?>
+
+                    <?php if (has_permission('purchase_returns_view')): ?>
+                    <li>
+                        <a href="<?= APP_URL ?>/modules/purchase_returns/index.php" class="dms-menu-item <?= $activeMenu === 'purchase_returns' ? 'active' : '' ?>">
+                            <i class="bi bi-arrow-return-right"></i> Vendor Returns
                         </a>
                     </li>
                     <?php endif; ?>

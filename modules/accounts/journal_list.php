@@ -138,6 +138,8 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <option value="sales_invoice" <?= $refType === 'sales_invoice' ? 'selected' : '' ?>>Sales Invoice</option>
                             <option value="settlement" <?= $refType === 'settlement' ? 'selected' : '' ?>>Route Settlement</option>
                             <option value="grn" <?= $refType === 'grn' ? 'selected' : '' ?>>Goods Receipt (GRN)</option>
+                            <option value="purchase_return" <?= $refType === 'purchase_return' ? 'selected' : '' ?>>Vendor Return</option>
+                            <option value="sales_return" <?= $refType === 'sales_return' ? 'selected' : '' ?>>Sales Return</option>
                             <option value="expense" <?= $refType === 'expense' ? 'selected' : '' ?>>Operating Expense</option>
                             <option value="cash_receipt" <?= $refType === 'cash_receipt' ? 'selected' : '' ?>>Customer Payment Receipt</option>
                             <option value="supplier_payment" <?= $refType === 'supplier_payment' ? 'selected' : '' ?>>Supplier Payment</option>

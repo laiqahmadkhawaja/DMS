@@ -79,6 +79,7 @@ define('PREFIX_RUN', 'RUN');
 define('PREFIX_SETTLEMENT', 'SET');
 define('PREFIX_PURCHASE', 'PUR');
 define('PREFIX_GRN', 'GRN');
+define('PREFIX_PURCHASE_RETURN', 'PRTN');
 define('PREFIX_RETURN', 'RET');
 define('PREFIX_PAYMENT', 'PAY');
 define('PREFIX_EXPENSE', 'EXP');

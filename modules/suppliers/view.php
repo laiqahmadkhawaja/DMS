@@ -101,6 +101,18 @@ $payments = db_fetch_all("
     LIMIT 100
 ", [$supplierId]);
 
+// 4b. Tab: Vendor Returns
+$vendorReturns = db_fetch_all("
+    SELECT pr.*, gr.grn_number, w.warehouse_name, u.full_name as creator_name
+    FROM purchase_returns pr
+    LEFT JOIN goods_receipts gr ON pr.grn_id = gr.id
+    LEFT JOIN warehouses w ON pr.warehouse_id = w.id
+    LEFT JOIN users u ON pr.created_by = u.id
+    WHERE pr.supplier_id = ?
+    ORDER BY pr.return_date DESC, pr.id DESC
+    LIMIT 100
+", [$supplierId]);
+
 // 5. Tab: Supplied Products & Catalog
 $catalog = db_fetch_all("
     SELECT DISTINCT 
@@ -243,6 +255,11 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <a href="<?= APP_URL ?>/modules/accounts/create_supplier_payment.php?supplier_id=<?= $supplier['id'] ?>" class="btn btn-sm btn-success fw-bold shadow-sm">
                         <i class="bi bi-cash-stack me-1"></i> Pay Supplier
                     </a>
+                    <?php if (has_permission('purchase_returns_create')): ?>
+                        <a href="<?= APP_URL ?>/modules/purchase_returns/create.php?supplier_id=<?= $supplier['id'] ?>" class="btn btn-sm btn-outline-danger fw-bold shadow-sm">
+                            <i class="bi bi-arrow-return-right me-1"></i> Return Stock
+                        </a>
+                    <?php endif; ?>
                     <a href="<?= APP_URL ?>/modules/suppliers/ledger.php?id=<?= $supplier['id'] ?>" class="btn btn-sm btn-outline-secondary">
                         <i class="bi bi-printer me-1"></i> Print Ledger (F10)
                     </a>
@@ -335,6 +352,11 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <li class="nav-item">
                         <button class="nav-link fw-semibold py-3 <?= $activeTab === 'payments' ? 'active text-primary' : 'text-muted' ?>" id="payments-tab" data-bs-toggle="tab" data-bs-target="#payments-pane" type="button" role="tab">
                             <i class="bi bi-cash-stack me-1"></i> Payment Vouchers (<?= count($payments) ?>)
+                        </button>
+                    </li>
+                    <li class="nav-item">
+                        <button class="nav-link fw-semibold py-3 <?= $activeTab === 'returns' ? 'active text-primary' : 'text-muted' ?>" id="returns-tab" data-bs-toggle="tab" data-bs-target="#returns-pane" type="button" role="tab">
+                            <i class="bi bi-arrow-return-right me-1"></i> Vendor Returns (<?= count($vendorReturns) ?>)
                         </button>
                     </li>
                     <li class="nav-item">
@@ -703,6 +725,92 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 <td class="text-end text-muted"><?= format_currency((float)$prod['wholesale_rate']) ?></td>
                                                 <td class="text-end fw-bold <?= (float)$prod['stock_qty'] <= 0 ? 'text-danger' : 'text-success' ?>">
                                                     <?= number_format((float)$prod['stock_qty']) ?>
+                                                </td>
+                                            </tr>
+                                        <?php endforeach; ?>
+                                    <?php endif; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- TAB 6: VENDOR RETURNS -->
+                    <div class="tab-pane fade <?= $activeTab === 'returns' ? 'show active' : '' ?>" id="returns-pane" role="tabpanel">
+                        <div class="p-3 bg-light border-bottom d-flex justify-content-between align-items-center">
+                            <span class="small text-muted">Stock &amp; damaged/expired claims returned to this supplier</span>
+                            <?php if (has_permission('purchase_returns_create')): ?>
+                                <a href="<?= APP_URL ?>/modules/purchase_returns/create.php?supplier_id=<?= $supplier['id'] ?>" class="btn btn-sm btn-outline-danger fw-bold">
+                                    <i class="bi bi-plus-lg me-1"></i> New Vendor Return
+                                </a>
+                            <?php endif; ?>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="table table-hover table-striped align-middle mb-0">
+                                <thead class="table-light">
+                                    <tr class="small text-uppercase">
+                                        <th>Return #</th>
+                                        <th>Date</th>
+                                        <th>Source GRN</th>
+                                        <th>Warehouse</th>
+                                        <th class="text-center">Condition</th>
+                                        <th class="text-end">Return Value</th>
+                                        <th class="text-center">Status</th>
+                                        <th class="text-end">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <?php if (empty($vendorReturns)): ?>
+                                        <tr>
+                                            <td colspan="8" class="text-center py-5 text-muted">
+                                                <i class="bi bi-arrow-return-right fs-1 d-block mb-2 text-secondary"></i>
+                                                No vendor returns recorded for this supplier yet.
+                                            </td>
+                                        </tr>
+                                    <?php else: ?>
+                                        <?php foreach ($vendorReturns as $vr): ?>
+                                            <tr>
+                                                <td class="fw-bold font-monospace">
+                                                    <a href="<?= APP_URL ?>/modules/purchase_returns/view.php?id=<?= $vr['id'] ?>" class="text-decoration-none text-navy">
+                                                        <?= htmlspecialchars($vr['return_number']) ?>
+                                                    </a>
+                                                </td>
+                                                <td><?= date('d-M-Y', strtotime($vr['return_date'])) ?></td>
+                                                <td>
+                                                    <?php if (!empty($vr['grn_number'])): ?>
+                                                        <a href="<?= APP_URL ?>/modules/goods_receiving/view.php?id=<?= $vr['grn_id'] ?>" class="badge bg-light text-dark border font-monospace text-decoration-none">
+                                                            <?= htmlspecialchars($vr['grn_number']) ?>
+                                                        </a>
+                                                    <?php else: ?>
+                                                        <span class="text-muted">Direct Return</span>
+                                                    <?php endif; ?>
+                                                </td>
+                                                <td><span class="badge bg-secondary-subtle text-secondary"><?= htmlspecialchars($vr['warehouse_name'] ?? 'Main') ?></span></td>
+                                                <td class="text-center">
+                                                    <?php if (($vr['condition_type'] ?? 'saleable') === 'damaged'): ?>
+                                                        <span class="badge bg-danger-subtle text-danger border border-danger">Damaged</span>
+                                                    <?php elseif (($vr['condition_type'] ?? 'saleable') === 'expired'): ?>
+                                                        <span class="badge bg-warning-subtle text-warning border border-warning">Expired</span>
+                                                    <?php else: ?>
+                                                        <span class="badge bg-success-subtle text-success border border-success">Saleable</span>
+                                                    <?php endif; ?>
+                                                </td>
+                                                <td class="text-end fw-bold text-danger"><?= format_currency((float)$vr['total_amount']) ?></td>
+                                                <td class="text-center">
+                                                    <?php if (($vr['status'] ?? 'processed') === 'draft'): ?>
+                                                        <span class="badge bg-secondary">Draft</span>
+                                                    <?php else: ?>
+                                                        <span class="badge bg-success-subtle text-success border border-success">Processed</span>
+                                                    <?php endif; ?>
+                                                </td>
+                                                <td class="text-end">
+                                                    <div class="btn-group btn-group-sm">
+                                                        <a href="<?= APP_URL ?>/modules/purchase_returns/view.php?id=<?= $vr['id'] ?>" class="btn btn-outline-primary" title="View">
+                                                            <i class="bi bi-eye"></i>
+                                                        </a>
+                                                        <a href="<?= APP_URL ?>/modules/purchase_returns/print.php?id=<?= $vr['id'] ?>" target="_blank" class="btn btn-outline-secondary" title="Print Debit Note">
+                                                            <i class="bi bi-printer"></i>
+                                                        </a>
+                                                    </div>
                                                 </td>
                                             </tr>
                                         <?php endforeach; ?>

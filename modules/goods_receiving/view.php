@@ -92,6 +92,11 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <a href="index.php" class="btn btn-outline-secondary btn-sm">
                     <i class="bi bi-arrow-left me-1"></i> Back to GRNs
                 </a>
+                <?php if (has_permission('purchase_returns_create')): ?>
+                    <a href="../purchase_returns/create.php?grn_id=<?= $grn['id'] ?>" class="btn btn-outline-danger btn-sm shadow-sm fw-bold">
+                        <i class="bi bi-arrow-return-right me-1"></i> Return Stock to Vendor
+                    </a>
+                <?php endif; ?>
                 <a href="print.php?id=<?= $grn['id'] ?>" class="btn btn-primary btn-sm shadow-sm">
                     <i class="bi bi-printer me-1"></i> Print GRN Slip
                 </a>

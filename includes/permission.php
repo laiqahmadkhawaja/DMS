@@ -47,6 +47,11 @@ function get_granular_permission_catalog(): array {
         ['products', 'products_import', 'Import / Export Products', 'Import or export product master catalog via Excel/CSV', ['products_create']],
         ['inventory', 'inventory_import_opening', 'Import Opening Stock', 'Import opening warehouse stock levels from spreadsheet', ['inventory_adjust', 'excel_import']],
         ['purchases', 'purchases_print', 'Print PO & GRN', 'Print Purchase Orders and Goods Receiving Notes', ['purchases_view', 'purchases_receive']],
+        ['purchase_returns', 'purchase_returns_view', 'View Vendor Returns', 'View purchase return vouchers and vendor return register', ['purchases_view', 'purchases_receive']],
+        ['purchase_returns', 'purchase_returns_create', 'Create Vendor Return', 'Create vendor / purchase return vouchers and return stock to supplier', ['purchases_receive', 'purchases_create']],
+        ['purchase_returns', 'purchase_returns_edit', 'Edit Vendor Return', 'Modify vendor return quantities, rates, and condition types', ['purchases_edit', 'purchases_receive']],
+        ['purchase_returns', 'purchase_returns_delete', 'Delete Vendor Return', 'Reverse and delete vendor return vouchers', ['purchases_delete', 'purchases_edit']],
+        ['purchase_returns', 'purchase_returns_print', 'Print Vendor Return', 'Print vendor return debit note vouchers', ['purchases_print', 'purchases_view', 'purchases_receive']],
 
         // Accounts & Finance granular pages
         ['accounts', 'accounts_manage_wallets', 'Cash, Banks & Wallets', 'View and manage cash drawers, bank accounts, and wallets', ['accounts_view']],
@@ -93,8 +98,9 @@ function get_permission_ui_groups(): array {
         'settlements'=> ['label' => 'Route Settlements & Cash Handover', 'icon' => 'bi-cash-stack', 'color' => 'success'],
         'returns'    => ['label' => 'Sales Returns', 'icon' => 'bi-arrow-return-left', 'color' => 'danger'],
         'customers'  => ['label' => 'Customers & Credit Ledgers', 'icon' => 'bi-shop', 'color' => 'success'],
-        'suppliers'  => ['label' => 'Suppliers Directory', 'icon' => 'bi-building', 'color' => 'warning'],
-        'purchases'  => ['label' => 'Purchase Orders & GRN', 'icon' => 'bi-bag-check', 'color' => 'warning'],
+        'suppliers'        => ['label' => 'Suppliers Directory', 'icon' => 'bi-building', 'color' => 'warning'],
+        'purchases'        => ['label' => 'Purchase Orders & GRN', 'icon' => 'bi-bag-check', 'color' => 'warning'],
+        'purchase_returns' => ['label' => 'Vendor / Purchase Returns', 'icon' => 'bi-arrow-return-right', 'color' => 'danger'],
         'inventory'  => ['label' => 'Inventory & Stock Control', 'icon' => 'bi-boxes', 'color' => 'info'],
         'products'   => ['label' => 'Products & Bulk Pricing', 'icon' => 'bi-tag', 'color' => 'primary'],
         'accounts'   => ['label' => 'Accounts, Journals & Payments', 'icon' => 'bi-bank', 'color' => 'danger'],

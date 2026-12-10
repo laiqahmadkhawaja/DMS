@@ -291,6 +291,8 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 <span class="badge bg-info-subtle text-info border border-info">Opening Stock</span>
                                             <?php elseif (strpos($m['movement_type'], 'sales_return') !== false): ?>
                                                 <span class="badge bg-warning-subtle text-warning border border-warning"><i class="bi bi-arrow-return-left me-1"></i>Sales Return</span>
+                                            <?php elseif (strpos($m['movement_type'], 'purchase_return') !== false): ?>
+                                                <span class="badge bg-danger-subtle text-danger border border-danger"><i class="bi bi-arrow-return-right me-1"></i>Vendor Return</span>
                                             <?php else: ?>
                                                 <span class="badge bg-secondary"><?= htmlspecialchars($m['movement_type']) ?></span>
                                             <?php endif; ?>

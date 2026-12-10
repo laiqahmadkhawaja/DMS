@@ -1078,6 +1078,379 @@ function delete_sales_return_safely(int $returnId, int $userId = 0): array {
 }
 
 /**
+ * Parse and validate posted Vendor Return line arrays into normalized item structs.
+ *
+ * @return array ['items' => array, 'total_amount' => float, 'total_cartons' => float, 'total_pieces' => float]
+ */
+function parse_purchase_return_post_items(array $post, string $defaultCond = 'saleable', string $defaultReason = '', bool $freeLoosePieces = false): array {
+    $itemProductIds = $post['item_product_id'] ?? [];
+    $itemCartonQtys = $post['item_carton_qty'] ?? [];
+    $itemPackQtys   = $post['item_pack_qty'] ?? [];
+    $itemPcsQtys    = $post['item_pcs_qty'] ?? [];
+    $itemUnits      = $post['item_unit'] ?? [];
+    $itemRates      = $post['item_rate'] ?? [];
+    $itemDiscounts  = $post['item_discount_percent'] ?? [];
+    $itemConditions = $post['item_condition'] ?? [];
+    $itemReasons    = $post['item_reason'] ?? [];
+
+    $validItems   = [];
+    $totalAmount  = 0.0;
+    $totalCartons = 0.0;
+    $totalPieces  = 0.0;
+
+    foreach ($itemProductIds as $idx => $pid) {
+        $prodId    = (int)$pid;
+        $cartonQty = max(0.0, (float)($itemCartonQtys[$idx] ?? 0));
+        $packQty   = max(0.0, (float)($itemPackQtys[$idx] ?? 0));
+        $pcsQty    = max(0.0, (float)($itemPcsQtys[$idx] ?? 0));
+        $unitCode  = strtolower(trim((string)($itemUnits[$idx] ?? 'ctn')));
+        $rate      = max(0.0, (float)($itemRates[$idx] ?? 0));
+        $discPct   = max(0.0, min(100.0, (float)($itemDiscounts[$idx] ?? 0)));
+        $lineCond  = strtolower(trim((string)($itemConditions[$idx] ?? $defaultCond)));
+        if (!in_array($lineCond, ['saleable', 'damaged', 'expired'], true)) {
+            $lineCond = in_array($defaultCond, ['saleable', 'damaged', 'expired'], true) ? $defaultCond : 'saleable';
+        }
+        $lineReas  = trim(strip_tags((string)($itemReasons[$idx] ?? $defaultReason)));
+
+        if ($prodId <= 0 || ($cartonQty <= 0 && $packQty <= 0 && $pcsQty <= 0)) {
+            continue;
+        }
+
+        $prod = db_fetch_one("SELECT id, carton_qty, pack_qty FROM products WHERE id = ?", [$prodId]);
+        if (!$prod) {
+            continue;
+        }
+
+        $ratios = get_product_packaging_ratios($prod);
+        $packsPerCtn = (float)$ratios['packs_per_ctn'];
+        $pcsPerPack  = (float)$ratios['pcs_per_pack'];
+
+        $basePieces = calculate_base_pieces($cartonQty, $packQty, $pcsQty, $packsPerCtn, $pcsPerPack);
+        if ($basePieces <= 0) {
+            continue;
+        }
+
+        $billablePcs        = $freeLoosePieces ? 0.0 : $pcsQty;
+        $billableBasePieces = calculate_base_pieces($cartonQty, $packQty, $billablePcs, $packsPerCtn, $pcsPerPack);
+        $billableCartons    = calculate_carton_equivalent($cartonQty, $packQty, $billablePcs, $packsPerCtn, $pcsPerPack);
+
+        if ($unitCode === 'pcs') {
+            $lineGross = $billableBasePieces * $rate;
+            $unitId    = 4;
+            $itemQty   = $billableBasePieces;
+        } elseif ($unitCode === 'pack' || $unitCode === 'pck') {
+            $packsEq   = $pcsPerPack > 0 ? ($billableBasePieces / $pcsPerPack) : 0.0;
+            $lineGross = $packsEq * $rate;
+            $unitId    = 3;
+            $itemQty   = $packsEq;
+        } else {
+            $lineGross = $billableCartons * $rate;
+            $unitId    = 1;
+            $itemQty   = $billableCartons;
+        }
+
+        $lineDiscount = ($lineGross * $discPct) / 100.0;
+        $lineNet      = max(0.0, round($lineGross - $lineDiscount, 2));
+
+        $totalAmount  += $lineNet;
+        $totalCartons += $cartonQty;
+        $totalPieces  += $pcsQty;
+
+        $validItems[] = [
+            'product_id'       => $prodId,
+            'unit_id'          => $unitId,
+            'carton_qty'       => $cartonQty,
+            'pack_qty'         => $packQty,
+            'pcs_qty'          => $pcsQty,
+            'quantity'         => $itemQty,
+            'base_pieces'      => $basePieces,
+            'rate'             => $rate,
+            'discount_percent' => $discPct,
+            'amount'           => $lineNet,
+            'reason'           => $lineReas,
+            'condition_type'   => $lineCond
+        ];
+    }
+
+    return [
+        'items'         => $validItems,
+        'total_amount'  => round($totalAmount, 2),
+        'total_cartons' => $totalCartons,
+        'total_pieces'  => $totalPieces,
+    ];
+}
+
+/**
+ * Normalize a purchase return condition into a valid stock_movements.movement_type value.
+ */
+function resolve_purchase_return_movement_type(string $conditionType): string {
+    $cond = strtolower(trim($conditionType));
+    if ($cond === 'damaged') {
+        return 'purchase_return_damaged';
+    }
+    if ($cond === 'expired') {
+        return 'purchase_return_expired';
+    }
+    return 'purchase_return_saleable';
+}
+
+/**
+ * Persist items and apply warehouse stock deduction + GL / supplier payable adjustment
+ * for a processed Vendor (Purchase) Return voucher. Caller must hold an active transaction.
+ *
+ * Accounting Entry:
+ *   Debit  ACC_PAYABLES (2010) [party_type='supplier'] : Reduces payable owed to vendor
+ *   Credit ACC_INVENTORY (1030)                        : Reduces warehouse inventory asset
+ */
+function apply_purchase_return_items_and_accounting(
+    int $returnId,
+    string $returnNumber,
+    string $returnDate,
+    int $supplierId,
+    int $warehouseId,
+    string $headerCondition,
+    float $totalAmount,
+    string $status,
+    array $validItems
+): void {
+    $stmtItem = db()->prepare("
+        INSERT INTO purchase_return_items (
+            purchase_return_id, product_id, unit_id, carton_qty, pack_qty, pcs_qty,
+            quantity, rate, discount_percent, amount, condition_type, reason, created_at
+        ) VALUES (
+            ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, NOW()
+        )
+    ");
+
+    foreach ($validItems as $vi) {
+        $stmtItem->execute([
+            $returnId,
+            (int)$vi['product_id'],
+            (int)$vi['unit_id'],
+            (float)$vi['carton_qty'],
+            (float)$vi['pack_qty'],
+            (float)$vi['pcs_qty'],
+            (float)$vi['quantity'],
+            (float)$vi['rate'],
+            (float)($vi['discount_percent'] ?? 0),
+            (float)$vi['amount'],
+            (string)($vi['condition_type'] ?? $headerCondition),
+            (string)($vi['reason'] ?? '')
+        ]);
+
+        if ($status !== 'processed') {
+            continue;
+        }
+
+        $lineCond = strtolower(trim((string)($vi['condition_type'] ?? $headerCondition)));
+        if (!in_array($lineCond, ['saleable', 'damaged', 'expired'], true)) {
+            $lineCond = 'saleable';
+        }
+        $retQty = (float)$vi['base_pieces'];
+        $retAmt = (float)$vi['amount'];
+        $pieceCost = ($retQty > 0 && $retAmt > 0) ? round($retAmt / $retQty, 6) : 0.0;
+
+        if ($retQty > 0 && function_exists('record_stock_movement')) {
+            record_stock_movement([
+                'product_id'     => (int)$vi['product_id'],
+                'warehouse_id'   => $warehouseId,
+                'movement_type'  => resolve_purchase_return_movement_type($lineCond),
+                'reference_type' => 'purchase_return',
+                'reference_id'   => $returnId,
+                'qty_in'         => 0,
+                'qty_out'        => $retQty,
+                'unit_cost'      => $pieceCost,
+                'total_cost'     => $retAmt,
+                'remarks'        => "Vendor return #{$returnNumber} ({$lineCond})",
+                'condition_type' => $lineCond
+            ]);
+        }
+    }
+
+    if ($status === 'processed' && $totalAmount > 0.009) {
+        update_supplier_balance($supplierId, $totalAmount, 'decrease');
+
+        post_journal_entry([
+            'entry_date'     => $returnDate,
+            'reference_type' => 'purchase_return',
+            'reference_id'   => $returnId,
+            'narration'      => "Vendor Return #{$returnNumber} ({$headerCondition})"
+        ], [
+            [
+                'account_id'  => ACC_PAYABLES,
+                'debit'       => $totalAmount,
+                'credit'      => 0.00,
+                'party_type'  => 'supplier',
+                'party_id'    => $supplierId,
+                'description' => "Debit note for goods returned to supplier #{$returnNumber}"
+            ],
+            [
+                'account_id'  => ACC_INVENTORY,
+                'debit'       => 0.00,
+                'credit'      => $totalAmount,
+                'description' => "Inventory returned to vendor #{$returnNumber}"
+            ]
+        ]);
+
+        recalculate_supplier_balance($supplierId);
+    }
+}
+
+/**
+ * Reverse all warehouse stock movements, GL journal entries, and supplier balance impacts
+ * created by a Vendor (Purchase) Return. Caller must hold an active transaction.
+ *
+ * @return array ['supplier_id' => int, 'new_supplier_balance' => float, 'affected_suppliers' => int[]]
+ */
+function reverse_purchase_return_effects(int $returnId, int $fallbackWarehouseId = 1): array {
+    $ret = db_fetch_one("SELECT * FROM purchase_returns WHERE id = ? FOR UPDATE", [$returnId]);
+    if (!$ret) {
+        throw new Exception('Vendor return voucher not found.');
+    }
+
+    $supplierId  = (int)$ret['supplier_id'];
+    $warehouseId = !empty($ret['warehouse_id']) ? (int)$ret['warehouse_id'] : $fallbackWarehouseId;
+    $existingItems = db_fetch_all("SELECT product_id FROM purchase_return_items WHERE purchase_return_id = ?", [$returnId]);
+
+    // 1. Collect affected (product_id, warehouse_id) pairs and remove stock_movements
+    $affectedStock = [];
+    $movPairs = db_fetch_all("
+        SELECT DISTINCT product_id, warehouse_id
+        FROM stock_movements
+        WHERE reference_type = 'purchase_return' AND reference_id = ?
+    ", [$returnId]);
+    foreach ($movPairs as $mp) {
+        $affectedStock[(int)$mp['product_id'] . ':' . (int)$mp['warehouse_id']] = [
+            'product_id'   => (int)$mp['product_id'],
+            'warehouse_id' => (int)$mp['warehouse_id']
+        ];
+    }
+    foreach ($existingItems as $ei) {
+        $key = (int)$ei['product_id'] . ':' . $warehouseId;
+        if (!isset($affectedStock[$key])) {
+            $affectedStock[$key] = ['product_id' => (int)$ei['product_id'], 'warehouse_id' => $warehouseId];
+        }
+    }
+
+    db_execute("DELETE FROM stock_movements WHERE reference_type = 'purchase_return' AND reference_id = ?", [$returnId]);
+
+    if (function_exists('recalculate_stock_balance')) {
+        foreach ($affectedStock as $stPair) {
+            recalculate_stock_balance($stPair['product_id'], $stPair['warehouse_id']);
+            db_execute("
+                UPDATE stock_balances
+                SET total_value = total_qty * avg_unit_cost, last_updated_at = NOW()
+                WHERE product_id = ? AND warehouse_id = ?
+            ", [$stPair['product_id'], $stPair['warehouse_id']]);
+        }
+    }
+
+    // 2. Delete linked GL Journal Entries and resync affected accounts + suppliers
+    $affectedJeAccounts = [ACC_PAYABLES => true, ACC_INVENTORY => true];
+    $affectedSuppliers  = [$supplierId => true];
+
+    $oldJEs = db_fetch_all("
+        SELECT id FROM journal_entries
+        WHERE reference_type = 'purchase_return' AND reference_id = ?
+    ", [$returnId]);
+
+    foreach ($oldJEs as $oldJE) {
+        $oldLines = db_fetch_all("SELECT account_id, party_type, party_id FROM journal_entry_lines WHERE journal_entry_id = ?", [$oldJE['id']]);
+        foreach ($oldLines as $ol) {
+            $affectedJeAccounts[(int)$ol['account_id']] = true;
+            if (($ol['party_type'] ?? '') === 'supplier' && !empty($ol['party_id'])) {
+                $affectedSuppliers[(int)$ol['party_id']] = true;
+            }
+        }
+        db_execute("DELETE FROM journal_entry_lines WHERE journal_entry_id = ?", [$oldJE['id']]);
+        db_execute("DELETE FROM journal_entries WHERE id = ?", [$oldJE['id']]);
+    }
+
+    foreach (array_keys($affectedJeAccounts) as $accId) {
+        recalculate_account_balance((int)$accId);
+    }
+
+    $newSuppBal = 0.0;
+    foreach (array_keys($affectedSuppliers) as $sid) {
+        $bal = recalculate_supplier_balance((int)$sid);
+        if ((int)$sid === $supplierId) {
+            $newSuppBal = $bal;
+        }
+    }
+
+    return [
+        'supplier_id'          => $supplierId,
+        'new_supplier_balance' => $newSuppBal,
+        'affected_suppliers'   => array_keys($affectedSuppliers),
+    ];
+}
+
+/**
+ * Safely delete a Vendor (Purchase) Return voucher atomically while reversing:
+ *   1. Physical stock_movements & stock_balances (saleable / damaged / expired buckets)
+ *   2. General Ledger journal entry & chart-of-accounts balances (2010 AP & 1030 Inventory)
+ *   3. Supplier payable balance & Khata history
+ */
+function delete_purchase_return_safely(int $returnId, int $userId = 0): array {
+    if ($returnId <= 0) {
+        throw new Exception('Invalid vendor return voucher ID.');
+    }
+
+    $ownTx = !db()->inTransaction();
+    if ($ownTx) {
+        db()->beginTransaction();
+    }
+
+    try {
+        $ret = db_fetch_one("
+            SELECT pr.*, s.supplier_name
+            FROM purchase_returns pr
+            JOIN suppliers s ON pr.supplier_id = s.id
+            WHERE pr.id = ?
+            FOR UPDATE
+        ", [$returnId]);
+
+        if (!$ret) {
+            throw new Exception('Vendor return voucher not found.');
+        }
+
+        $oldTotal = round((float)$ret['total_amount'], 2);
+        $rev = reverse_purchase_return_effects($returnId, (int)($ret['warehouse_id'] ?? 1));
+
+        db_execute("DELETE FROM purchase_return_items WHERE purchase_return_id = ?", [$returnId]);
+        db_execute("DELETE FROM purchase_returns WHERE id = ?", [$returnId]);
+
+        if (function_exists('log_audit')) {
+            log_audit(
+                'delete_purchase_return',
+                'purchase_returns',
+                (string)$returnId,
+                "Deleted vendor return #{$ret['return_number']} ({$ret['supplier_name']}, Amount: " . format_currency($oldTotal) . ") and reversed stock/GL/supplier payable."
+            );
+        }
+
+        if ($ownTx) {
+            db()->commit();
+        }
+
+        return [
+            'return_id'        => $returnId,
+            'return_number'    => (string)$ret['return_number'],
+            'supplier_id'      => $rev['supplier_id'],
+            'supplier_name'    => (string)$ret['supplier_name'],
+            'reversed_amount'  => $oldTotal,
+            'supplier_balance' => $rev['new_supplier_balance'],
+        ];
+    } catch (Exception $e) {
+        if ($ownTx && db()->inTransaction()) {
+            db()->rollBack();
+        }
+        throw $e;
+    }
+}
+
+/**
  * Determine whether a journal entry header represents an editable pure manual JV.
  *
  * System-generated JVs and manual_journal entries tied to an external reference_id
