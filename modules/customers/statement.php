@@ -145,26 +145,61 @@ if ($viewMode === 'parties_credit') {
         </form>
     </div>
 
-    <!-- Parties Credit Table (Excel Layout matching Picture 6) -->
+    <!-- Parties Credit Table (Sortable DataTable) -->
+    <style>
+        table.dms-datatable thead.parties-credit-thead th {
+            background-color: #334155;
+            color: #f8fafc;
+        }
+        table.dms-datatable thead.parties-credit-thead th.dms-dt-sortable:hover {
+            background-color: #1e293b !important;
+            color: #ffffff !important;
+        }
+        table.dms-datatable thead.parties-credit-thead th.dms-dt-sort-asc,
+        table.dms-datatable thead.parties-credit-thead th.dms-dt-sort-desc {
+            background-color: #0f172a !important;
+            color: #93c5fd !important;
+        }
+        table.dms-datatable thead.parties-credit-thead th.dms-dt-sortable .dms-dt-sort-icon {
+            color: #cbd5e1;
+            opacity: 0.75;
+        }
+        table.dms-datatable thead.parties-credit-thead th.dms-dt-sort-asc .dms-dt-sort-icon,
+        table.dms-datatable thead.parties-credit-thead th.dms-dt-sort-desc .dms-dt-sort-icon {
+            color: #60a5fa;
+            opacity: 1;
+        }
+        @media print {
+            table.dms-datatable thead.parties-credit-thead th {
+                background-color: #d1b80d !important;
+                color: #000000 !important;
+            }
+            #partiesCreditTable tbody tr.parties-credit-row.dms-dt-hidden {
+                display: table-row !important;
+            }
+        }
+    </style>
     <div class="card-dms">
         <div class="card-dms-header" style="background-color: #3b82f6; color: #fff;">
             <span class="fs-6 fw-bold">Parties Credit Summary</span>
             <span>Total Parties: <?= count($creditParties) ?></span>
         </div>
         <div class="table-responsive">
-            <table class="table table-compact mb-0">
-                <thead style="background-color: #334155; color: #f8fafc;">
+            <table id="partiesCreditTable" class="table table-compact table-hover align-middle mb-0 dms-datatable">
+                <thead class="parties-credit-thead">
                     <tr>
-                        <th style="color: #f8fafc;">Booker Name / Shop</th>
-                        <th style="color: #f8fafc;">Address</th>
-                        <th class="text-end" style="color: #f8fafc; width: 220px;">Amount (<?= DEFAULT_CURRENCY ?>)</th>
-                        <th class="text-end no-print" style="color: #f8fafc; width: 100px;">Statement</th>
+                        <th data-dt-type="text">Shop / Retailer</th>
+                        <th data-dt-type="text">Booker</th>
+                        <th data-dt-type="text">Area / Route</th>
+                        <th data-dt-type="text">Address</th>
+                        <th class="text-end" data-dt-type="number" style="width: 220px;">Amount (<?= DEFAULT_CURRENCY ?>)</th>
+                        <th class="text-end no-print" data-orderable="false" style="width: 110px;">Statement</th>
                     </tr>
                 </thead>
                 <tbody>
                     <?php if (empty($creditParties)): ?>
                         <tr>
-                            <td colspan="4" class="text-center py-4 text-muted">
+                            <td colspan="6" class="text-center py-4 text-muted">
                                 <i class="bi bi-check-circle fs-4 d-block text-success mb-1"></i>
                                 No customer outstanding balances in this selection.
                             </td>
@@ -172,16 +207,20 @@ if ($viewMode === 'parties_credit') {
                     <?php else: ?>
                         <?php foreach ($creditParties as $party): 
                             $bal = (float)$party['current_balance'];
+                            $bookerName = trim((string)($party['booker_name'] ?? ''));
                         ?>
-                            <tr>
-                                <td class="fw-semibold text-dark">
+                            <tr class="parties-credit-row">
+                                <td class="fw-semibold text-dark" data-sort="<?= e(strtolower((string)$party['shop_name'])) ?>">
                                     <?= customer_ledger_link($party['id'], (string)$party['shop_name']) ?>
-                                    <?php if (!empty($party['booker_name'])): ?>
-                                        <small class="text-muted d-block font-normal">Booker: <?= e($party['booker_name']) ?></small>
-                                    <?php endif; ?>
                                 </td>
-                                <td><?= e($party['address']) ?> <span class="text-muted">(<?= e($party['area_name']) ?>)</span></td>
-                                <td class="text-end fw-bold fs-6">
+                                <td class="small text-muted" data-sort="<?= e(strtolower($bookerName)) ?>">
+                                    <?= $bookerName !== '' ? e($bookerName) : '<span class="text-muted">—</span>' ?>
+                                </td>
+                                <td data-sort="<?= e(strtolower((string)$party['area_name'])) ?>">
+                                    <span class="badge bg-light text-dark border"><?= e($party['area_name']) ?></span>
+                                </td>
+                                <td data-sort="<?= e(strtolower((string)$party['address'])) ?>"><?= e($party['address']) ?></td>
+                                <td class="text-end fw-bold fs-6" data-sort="<?= $bal ?>">
                                     <?php if ($bal < 0): ?>
                                         <span class="badge bg-info-subtle text-primary border border-primary-subtle me-1" style="font-size: 0.72rem;">Advance / Cr</span>
                                         <span class="text-primary"><?= format_currency($bal, false) ?></span>
@@ -192,7 +231,7 @@ if ($viewMode === 'parties_credit') {
                                         <span class="text-muted">0.00</span>
                                     <?php endif; ?>
                                 </td>
-                                <td class="text-end no-print">
+                                <td class="text-end no-print text-nowrap">
                                     <?php if (function_exists('is_whatsapp_feature_enabled') && is_whatsapp_feature_enabled()): ?>
                                     <button type="button" class="btn btn-xs btn-outline-success py-0 px-2 me-1" title="Send WhatsApp Statement via Open-WA" onclick="openWhatsAppDrawer({
                                         customerId: <?= $party['id'] ?>,
@@ -214,7 +253,7 @@ if ($viewMode === 'parties_credit') {
                 </tbody>
                 <tfoot class="table-fmcg-total">
                     <tr style="font-size: 1rem;">
-                        <th colspan="2" class="text-end">
+                        <th colspan="4" class="text-end">
                             Total Outstanding Balance:
                             <?php if ($totalAdvances > 0 && $totalReceivables > 0): ?>
                                 <small class="text-muted fw-normal ms-2">(Receivables: <?= format_currency($totalReceivables) ?> | Advances: <?= format_currency($totalAdvances) ?>)</small>
