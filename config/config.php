@@ -106,3 +106,6 @@ require_once INCLUDES_PATH . '/backup_service.php';
 
 // Automatically detect and apply pending database migrations on every update
 auto_run_pending_migrations();
+
+// Capture full HTTP activity audit logs for authenticated sessions
+dms_register_request_audit_hook();

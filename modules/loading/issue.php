@@ -169,6 +169,8 @@ try {
         }
     }
 
+    log_audit('issue_load_sheet', 'loading', (string)$id, "Issued Load Sheet #{$sheet['load_number']} and dispatched stock");
+
     db()->commit();
     set_flash('success', "Load Sheet <strong>{$sheet['load_number']}</strong> has been issued and stock dispatched from warehouse!");
     redirect(APP_URL . '/modules/loading/view.php?id=' . $id);

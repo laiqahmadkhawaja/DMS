@@ -117,6 +117,8 @@ if ($action === 'cancel') {
             WHERE id = ?
         ")->execute([$id]);
 
+        log_audit('cancel_invoice', 'invoices', (string)$id, "Cancelled invoice #{$invoice['invoice_number']} (Net: " . number_format((float)$invoice['net_amount'], 2) . ")");
+
         db()->commit();
         set_flash('success', "Invoice #{$invoice['invoice_number']} successfully cancelled.");
         redirect(APP_URL . '/modules/invoices/index.php');
@@ -133,6 +135,8 @@ if ($action === 'cancel') {
 
     db()->prepare("UPDATE sales_invoices SET status = 'finalized', finalized_at = NOW(), updated_at = NOW() WHERE id = ?")
         ->execute([$id]);
+
+    log_audit('finalize_invoice', 'invoices', (string)$id, "Finalized invoice #{$invoice['invoice_number']}");
 
     if (function_exists('whatsapp_is_enabled') && whatsapp_is_enabled() && (string)get_setting('whatsapp_auto_send_invoice', '0') === '1') {
         try {

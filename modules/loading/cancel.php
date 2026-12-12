@@ -80,6 +80,8 @@ try {
     db()->prepare("UPDATE load_sheets SET status = 'cancelled', updated_at = NOW() WHERE id = ?")
         ->execute([$id]);
 
+    log_audit('cancel_load_sheet', 'loading', (string)$id, "Cancelled Load Sheet #{$sheet['load_number']} and restored " . count($orderLinks) . " order(s)");
+
     db()->commit();
     set_flash('success', "Load sheet <strong>{$sheet['load_number']}</strong> has been cancelled and inventory/orders restored.");
     redirect(APP_URL . '/modules/loading/index.php');

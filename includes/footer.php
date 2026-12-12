@@ -449,6 +449,7 @@ if (function_exists('is_logged_in') && is_logged_in()
 <?php
     endif;
 endif;
+require_once INCLUDES_PATH . '/audit_click_tracker.php';
 ?>
 </body>
 </html>

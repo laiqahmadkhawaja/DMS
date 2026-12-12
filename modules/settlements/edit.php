@@ -285,6 +285,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
 
+        log_audit('update_settlement', 'settlements', (string)$id, "Updated Route Settlement #{$settlement['settlement_number']} (Cash: {$totalCash}, Credit: {$sumPostedCredits}, Return: {$totalReturns})");
+
         db()->commit();
 
         set_flash('success', "Settlement <strong>{$settlement['settlement_number']}</strong> updated successfully! Customer accounts and financial ledgers have been automatically updated.");

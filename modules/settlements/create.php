@@ -384,6 +384,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'narration'      => "Daily Route Settlement #{$settlementNumber}"
             ], $journalLines);
 
+            log_audit('create_settlement', 'settlements', (string)$settlementId, "Finalized Route Settlement #{$settlementNumber} (Cash: {$totalCash}, Credit: {$totalCredit}, Return: {$totalReturns})");
+
             db()->commit();
             set_flash('success', "Route Settlement <strong>{$settlementNumber}</strong> successfully finalized and reconciled to the general ledger!");
             redirect(APP_URL . '/modules/settlements/view.php?id=' . $settlementId);

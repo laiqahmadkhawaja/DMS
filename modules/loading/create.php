@@ -274,6 +274,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
 
+            log_audit(
+                $actionType === 'issue' ? 'issue_load_sheet' : 'create_load_sheet',
+                'loading',
+                (string)$loadSheetId,
+                "Load Sheet #{$loadNumber} (" . count($selectedOrders) . " order(s), " . format_currency($totalSheetAmount) . ", {$actionType})"
+            );
+
             db()->commit();
 
             set_flash('success', "Load Sheet <strong>{$loadNumber}</strong> successfully " . ($actionType === 'issue' ? 'issued and dispatched with customer bills generated!' : 'saved as draft.'));

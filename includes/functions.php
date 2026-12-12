@@ -172,20 +172,38 @@ function update_setting(string $key, string $value, string $group = 'general'): 
  * @return void
  */
 function log_audit(string $action, string $module, $recordId = null, $details = null): void {
+    if (empty($GLOBALS['dms_audit_auto_in_progress'])) {
+        $GLOBALS['dms_audit_explicit_logged'] = true;
+    }
     try {
         $userId = $_SESSION['user_id'] ?? null;
-        $ip = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
-        $agent = substr($_SERVER['HTTP_USER_AGENT'] ?? '', 0, 255);
-        $detailsText = is_array($details) ? json_encode($details, JSON_UNESCAPED_UNICODE) : (string)$details;
+        $ip = substr((string)($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1'), 0, 45);
+        $agent = substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255);
+        $detailsText = is_array($details)
+            ? json_encode($details, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+            : (string)$details;
+
+        $safeAction = substr(trim($action) !== '' ? trim($action) : 'activity', 0, 50);
+        $safeModule = substr(trim($module) !== '' ? trim($module) : 'system', 0, 50);
+        $safeRecord = ($recordId !== null && $recordId !== '') ? substr((string)$recordId, 0, 50) : '';
 
         $stmt = db()->prepare("
             INSERT INTO audit_logs (user_id, action, module, record_id, details, ip_address, user_agent, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, NOW())
         ");
-        $stmt->execute([$userId, $action, $module, (string)$recordId, $detailsText, $ip, $agent]);
+        $stmt->execute([$userId, $safeAction, $safeModule, $safeRecord, $detailsText, $ip, $agent]);
     } catch (Exception $e) {
         // Silently log to private log file
         @file_put_contents(LOGS_PATH . DIRECTORY_SEPARATOR . 'audit_errors.log', date('Y-m-d H:i:s') . ': ' . $e->getMessage() . PHP_EOL, FILE_APPEND);
+    }
+}
+
+if (!function_exists('audit_log')) {
+    /**
+     * Backward-compatible alias for log_audit().
+     */
+    function audit_log(string $action, string $module, $recordId = null, $details = null): void {
+        log_audit($action, $module, $recordId, $details);
     }
 }
 
@@ -986,4 +1004,146 @@ function extract_delivery_run_booker_names(array $bills): array {
         }
     }
     return array_keys($names);
+}
+
+/**
+ * Derive logical ERP/Mobile module name from a URL/script path.
+ */
+function dms_audit_extract_module_from_path(string $rawPath): string {
+    $path = strtolower(str_replace('\\', '/', $rawPath));
+    if (strpos($path, '/modules/app/') !== false || preg_match('#/app\.php$#', $path)) {
+        return 'mobile_app';
+    }
+    if (preg_match('#/modules/([a-z0-9_]+)/#', $path, $m)) {
+        return substr($m[1], 0, 50);
+    }
+    if (preg_match('#/ajax/([a-z0-9_]+)/#', $path, $m)) {
+        return substr($m[1], 0, 50);
+    }
+    $base = pathinfo($path, PATHINFO_FILENAME);
+    return $base !== '' ? substr($base, 0, 50) : 'system';
+}
+
+/**
+ * Redact sensitive fields and trim oversized request payloads before audit storage.
+ */
+function dms_sanitize_audit_payload(array $data, int $depth = 0): array {
+    if ($depth > 2) {
+        return ['...'];
+    }
+    $sensitivePattern = '/(password|passwd|secret|token|pin|otp|client_secret|auth_code)/i';
+    $out = [];
+    $count = 0;
+    foreach ($data as $k => $v) {
+        if ($count >= 25) {
+            $out['_more_keys'] = count($data) - 25;
+            break;
+        }
+        $count++;
+        $keyStr = (string)$k;
+        if (preg_match($sensitivePattern, $keyStr)) {
+            $out[$keyStr] = '[REDACTED]';
+            continue;
+        }
+        if (is_array($v)) {
+            if (count($v) > 10) {
+                $out[$keyStr] = '[array(' . count($v) . ')]';
+            } else {
+                $out[$keyStr] = dms_sanitize_audit_payload($v, $depth + 1);
+            }
+        } else {
+            $valStr = (string)$v;
+            $out[$keyStr] = strlen($valStr) > 120 ? substr($valStr, 0, 120) . '...' : $valStr;
+        }
+    }
+    return $out;
+}
+
+/**
+ * Automatically capture authenticated HTTP requests (page opens, prints, exports, API/AJAX calls,
+ * and POST submissions that did not already record an explicit log_audit entry).
+ */
+function dms_register_request_audit_hook(): void {
+    if (PHP_SAPI === 'cli' || !empty($GLOBALS['dms_audit_hook_registered'])) {
+        return;
+    }
+    $GLOBALS['dms_audit_hook_registered'] = true;
+
+    register_shutdown_function(static function (): void {
+        if (empty($_SESSION['user_id'])) {
+            return;
+        }
+
+        $script = (string)($_SERVER['SCRIPT_NAME'] ?? $_SERVER['PHP_SELF'] ?? '');
+        $uri    = (string)($_SERVER['REQUEST_URI'] ?? $script);
+        $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+        $norm   = strtolower(str_replace('\\', '/', $script));
+
+        // Skip click-tracker endpoint itself & passive background backup timer pings
+        if (strpos($norm, '/ajax/audit/track_click.php') !== false) {
+            return;
+        }
+        if (strpos($norm, 'backup_ajax.php') !== false) {
+            $bAct = (string)($_POST['action'] ?? $_GET['action'] ?? '');
+            if (in_array($bAct, ['run_scheduled', 'confirm_upload_relay'], true)) {
+                return;
+            }
+        }
+
+        // If business logic already logged an explicit rich audit for this request (GET action or POST mutation), avoid duplicate row
+        if (!empty($GLOBALS['dms_audit_explicit_logged'])) {
+            return;
+        }
+
+        $module = dms_audit_extract_module_from_path($script);
+        $fileBase = strtolower(pathinfo($norm, PATHINFO_FILENAME));
+        $reqActionParam = preg_replace('/[^a-z0-9_]/i', '_', (string)($_GET['action'] ?? $_POST['action'] ?? ''));
+        $isAjaxOrApi = (strpos($norm, '/ajax/') !== false || strpos($norm, '/modules/app/api.php') !== false);
+
+        if ($method !== 'GET') {
+            $action = $reqActionParam !== '' ? ('post_' . $reqActionParam) : ('submit_' . $fileBase);
+        } elseif ($isAjaxOrApi) {
+            $action = $reqActionParam !== '' ? ('api_' . $reqActionParam) : ('ajax_' . $fileBase);
+        } elseif (!empty($_GET['export'])) {
+            $action = 'export_' . $fileBase;
+        } elseif (strpos($fileBase, 'print') !== false || !empty($_GET['print'])) {
+            $action = 'print_' . $fileBase;
+        } else {
+            $action = 'page_view';
+        }
+
+        $recordId = '';
+        foreach (['id', 'invoice_id', 'order_id', 'settlement_id', 'load_sheet_id', 'customer_id', 'supplier_id', 'product_id', 'return_id', 'payment_id', 'invoice_number', 'order_number', 'return_number'] as $idKey) {
+            if (!empty($_POST[$idKey])) {
+                $recordId = (string)$_POST[$idKey];
+                break;
+            }
+            if (!empty($_GET[$idKey])) {
+                $recordId = (string)$_GET[$idKey];
+                break;
+            }
+        }
+
+        $details = "[{$method}] {$uri}";
+        if ($method === 'POST') {
+            $payload = $_POST;
+            if (empty($payload)) {
+                $rawJson = @file_get_contents('php://input');
+                $decoded = is_string($rawJson) && $rawJson !== '' ? json_decode($rawJson, true) : null;
+                if (is_array($decoded)) {
+                    $payload = $decoded;
+                }
+            }
+            if (!empty($payload)) {
+                $details .= ' | data: ' . json_encode(dms_sanitize_audit_payload($payload), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            }
+        }
+
+        $GLOBALS['dms_audit_auto_in_progress'] = true;
+        try {
+            log_audit($action, $module, $recordId, $details);
+        } finally {
+            $GLOBALS['dms_audit_auto_in_progress'] = false;
+        }
+    });
 }

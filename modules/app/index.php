@@ -2850,5 +2850,6 @@ async function submitCashierHandover() {
     }
 }
 </script>
+<?php require_once INCLUDES_PATH . '/audit_click_tracker.php'; ?>
 </body>
 </html>
