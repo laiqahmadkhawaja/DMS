@@ -8,9 +8,44 @@ define('DMS_RUNNING', true);
 require_once __DIR__ . '/../../config/config.php';
 require_once INCLUDES_PATH . '/auth.php';
 require_once INCLUDES_PATH . '/permission.php';
+require_once INCLUDES_PATH . '/mobile_app_helpers.php';
 
 require_login();
 require_permission('payments_manage');
+
+// Handle Head Office approval/rejection of Mobile Field Recoveries
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && can_review_field_approvals()) {
+    $frAction = sanitize_input($_POST['fr_action'] ?? '');
+    $frId     = (int)($_POST['recovery_id'] ?? 0);
+    if ($frId > 0 && $frAction === 'approve_recovery') {
+        try {
+            $accId = (int)($_POST['account_id'] ?? 0);
+            $res = approve_field_recovery($frId, current_user_id(), $accId, 'Approved in ERP Receipts');
+            set_flash('success', "Approved Field Recovery #" . htmlspecialchars($res['receipt_ref']) . " &amp; posted Receipt #" . htmlspecialchars($res['payment_number']) . ".");
+        } catch (Throwable $e) {
+            set_flash('danger', 'Failed to approve recovery: ' . $e->getMessage());
+        }
+        redirect(APP_URL . '/modules/accounts/customer_payments.php?' . http_build_query($_GET));
+    } elseif ($frId > 0 && $frAction === 'reject_recovery') {
+        $reason = sanitize_input($_POST['review_notes'] ?? 'Rejected by Head Office');
+        db()->prepare("UPDATE field_recoveries SET status = 'rejected', reviewed_by = ?, reviewed_at = NOW(), review_notes = ? WHERE id = ? AND status = 'pending_approval'")
+            ->execute([current_user_id(), $reason, $frId]);
+        log_audit('reject_field_recovery', 'field_recoveries', (string)$frId, "Rejected mobile recovery from ERP: {$reason}");
+        set_flash('warning', 'Field recovery entry marked rejected.');
+        redirect(APP_URL . '/modules/accounts/customer_payments.php?' . http_build_query($_GET));
+    }
+}
+
+$pendingFieldRecoveries = can_review_field_approvals() ? db_fetch_all("
+    SELECT fr.*, c.shop_name, a.area_name, u.full_name as collector_name
+    FROM field_recoveries fr
+    JOIN customers c ON c.id = fr.customer_id
+    LEFT JOIN areas a ON a.id = c.area_id
+    LEFT JOIN users u ON u.id = fr.collected_by_user_id
+    WHERE fr.status = 'pending_approval'
+    ORDER BY fr.created_at ASC
+") : [];
+$liquidAccountsList = db_fetch_all("SELECT id, account_code, account_name FROM accounts WHERE sub_type IN ('cash','bank','wallet') AND is_active = 1 ORDER BY FIELD(sub_type,'cash','bank','wallet'), account_code ASC");
 
 $pageTitle = "Customer Payment Receipts";
 $activeMenu = "customer_payments";
@@ -133,6 +168,67 @@ require_once INCLUDES_PATH . '/topbar.php';
                 </div>
             </div>
         </div>
+
+        <!-- Pending Mobile Field Recoveries Approval Queue -->
+        <?php if (!empty($pendingFieldRecoveries)): ?>
+        <div class="card border-0 shadow-sm mb-4 border-start border-warning border-4">
+            <div class="card-header bg-warning-subtle py-2 d-flex justify-content-between align-items-center">
+                <span class="fw-bold text-dark"><i class="bi bi-hourglass-split me-1"></i> Mobile Field Recoveries Pending Approval (<?= count($pendingFieldRecoveries) ?>)</span>
+            </div>
+            <div class="card-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead class="table-light small">
+                            <tr>
+                                <th class="ps-3">Ref #</th>
+                                <th>Date</th>
+                                <th>Shop / Route</th>
+                                <th>Collector</th>
+                                <th>Mode</th>
+                                <th class="text-end">Amount</th>
+                                <th class="text-end pe-3">Approve Deposit Account &amp; Action</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($pendingFieldRecoveries as $pfr): ?>
+                            <tr>
+                                <td class="ps-3 fw-bold text-navy"><?= htmlspecialchars($pfr['receipt_ref']) ?></td>
+                                <td><?= date('d-M-Y', strtotime($pfr['recovery_date'])) ?></td>
+                                <td><strong><?= htmlspecialchars($pfr['shop_name']) ?></strong> <small class="text-muted">(<?= htmlspecialchars($pfr['area_name'] ?: '-') ?>)</small></td>
+                                <td><?= htmlspecialchars($pfr['collector_name'] ?: '-') ?></td>
+                                <td><span class="badge bg-info-subtle text-dark text-uppercase"><?= htmlspecialchars($pfr['payment_mode']) ?></span></td>
+                                <td class="text-end fw-bold text-success"><?= format_currency((float)$pfr['amount']) ?></td>
+                                <td class="text-end pe-3">
+                                    <form method="POST" class="d-inline-flex gap-1 align-items-center">
+                                        <input type="hidden" name="fr_action" value="approve_recovery">
+                                        <input type="hidden" name="recovery_id" value="<?= (int)$pfr['id'] ?>">
+                                        <select name="account_id" class="form-select form-select-sm" style="width:180px;">
+                                            <?php foreach ($liquidAccountsList as $la): ?>
+                                                <option value="<?= (int)$la['id'] ?>" <?= (int)($pfr['account_id'] ?? 0) === (int)$la['id'] ? 'selected' : '' ?>>
+                                                    <?= htmlspecialchars($la['account_code'] . ' - ' . $la['account_name']) ?>
+                                                </option>
+                                            <?php endforeach; ?>
+                                        </select>
+                                        <button type="submit" class="btn btn-xs btn-success fw-bold" onclick="return confirm('Approve recovery <?= htmlspecialchars(addslashes($pfr['receipt_ref'])) ?> & post to Customer Ledger?')">
+                                            <i class="bi bi-check-circle me-1"></i>Approve
+                                        </button>
+                                    </form>
+                                    <form method="POST" class="d-inline ms-1">
+                                        <input type="hidden" name="fr_action" value="reject_recovery">
+                                        <input type="hidden" name="recovery_id" value="<?= (int)$pfr['id'] ?>">
+                                        <button type="submit" class="btn btn-xs btn-outline-danger" onclick="return confirm('Reject recovery <?= htmlspecialchars(addslashes($pfr['receipt_ref'])) ?>?')">
+                                            <i class="bi bi-x-circle"></i>
+                                        </button>
+                                    </form>
+                                </td>
+                            </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+        <?php endif; ?>
 
         <!-- Filters -->
         <div class="card border-0 shadow-sm mb-4">

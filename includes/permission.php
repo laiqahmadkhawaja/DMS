@@ -27,6 +27,11 @@ function get_granular_permission_catalog(): array {
         ['mobile_app', 'mobile_verify_warehouse', 'Warehouse Return Verify (Mobile)', 'Access Verify -> Warehouse Stock sub-tab and restock field returns', []],
         ['mobile_app', 'mobile_verify_cashier', 'Cashier Handover Verify (Mobile)', 'Access Verify -> Cashier Handover sub-tab and settle route cash', []],
         ['mobile_app', 'mobile_switch_staff', 'View All Staff Runs (Mobile)', 'View runs, bookings, and summaries across all salesmen/bookers in Mobile App', []],
+        ['mobile_app', 'mobile_booker_analytics', 'Order Booker Analytics & Market Credit', 'View booked orders register, date-filtered charts, and assigned market udhaar balance', []],
+        ['mobile_app', 'mobile_delivery_handover', 'Submit Cash Handover (Mobile)', 'Submit completed delivery run cash handover for Head Office approval and track status', []],
+        ['mobile_app', 'mobile_recovery_view', 'View Field Recoveries (Mobile)', 'Browse market debtor shops and track submitted field payment recoveries and approval status', []],
+        ['mobile_app', 'mobile_recovery_collect', 'Record Customer Recovery (Mobile)', 'Collect customer receipts / extra payments in field and submit for Head Office approval', []],
+        ['mobile_app', 'mobile_reports_view', 'Executive Mobile Reports & Approvals', 'Access executive mobile reports (Daily Closing, Booker Stats, Market Udhaar, Stock, P&L) and approve field handovers/recoveries', []],
 
         // Sales & Distribution granular pages/features
         ['orders', 'orders_print', 'Print Booking Order', 'Print customer booking order slips', ['orders_view']],
@@ -147,8 +152,18 @@ function ensure_granular_rbac_schema(bool $forceReseed = false): void {
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
         ");
 
-        // 3. One-time granular permission catalog & role backfill
-        $alreadySeeded = !$forceReseed && get_setting('rbac_granular_v2_seeded', '0') === '1';
+        // 3. Ensure built-in Recovery Officer mobile role exists idempotently
+        $roCheck = $db->prepare("SELECT id FROM `roles` WHERE `role_code` = 'recovery_officer' LIMIT 1");
+        $roCheck->execute();
+        if (!$roCheck->fetchColumn()) {
+            $db->exec("
+                INSERT INTO `roles` (`role_code`, `role_name`, `description`, `access_scope`, `created_at`)
+                VALUES ('recovery_officer', 'Recovery Officer', 'Field recovery officer for market debtor collection and extra receipts', 'mobile', NOW())
+            ");
+        }
+
+        // 4. One-time granular permission catalog & role backfill (v3 adds Mobile v2 role & permissions)
+        $alreadySeeded = !$forceReseed && get_setting('rbac_granular_v3_seeded', '0') === '1';
         if ($alreadySeeded) {
             return;
         }
@@ -226,7 +241,9 @@ function ensure_granular_rbac_schema(bool $forceReseed = false): void {
                 'mobile_app_access', 'mobile_home_kpis', 'mobile_order_book', 'mobile_order_pricing_mode',
                 'mobile_order_free_loose', 'mobile_delivery_view', 'mobile_delivery_update',
                 'mobile_returns_view', 'mobile_returns_create', 'mobile_verify_warehouse',
-                'mobile_verify_cashier', 'mobile_switch_staff'
+                'mobile_verify_cashier', 'mobile_switch_staff', 'mobile_booker_analytics',
+                'mobile_delivery_handover', 'mobile_recovery_view', 'mobile_recovery_collect',
+                'mobile_reports_view'
             ],
             'operator' => [
                 'mobile_app_access', 'mobile_home_kpis', 'mobile_order_book', 'mobile_order_pricing_mode',
@@ -234,19 +251,25 @@ function ensure_granular_rbac_schema(bool $forceReseed = false): void {
             ],
             'booker' => [
                 'mobile_app_access', 'mobile_home_kpis', 'mobile_order_book', 'mobile_order_pricing_mode',
-                'mobile_order_free_loose', 'orders_view', 'orders_create', 'customers_view', 'products_view'
+                'mobile_order_free_loose', 'mobile_booker_analytics',
+                'orders_view', 'orders_create', 'customers_view', 'products_view'
             ],
             'salesman' => [
                 'mobile_app_access', 'mobile_home_kpis', 'mobile_delivery_view', 'mobile_delivery_update',
+                'mobile_delivery_handover', 'mobile_recovery_view', 'mobile_recovery_collect',
                 'mobile_returns_view', 'mobile_returns_create',
                 'delivery_view', 'delivery_update_status', 'returns_view', 'returns_create'
+            ],
+            'recovery_officer' => [
+                'mobile_app_access', 'mobile_home_kpis', 'mobile_recovery_view', 'mobile_recovery_collect',
+                'customers_view'
             ],
             'storekeeper' => [
                 'mobile_app_access', 'mobile_home_kpis', 'mobile_returns_view', 'mobile_verify_warehouse'
             ],
             'accountant' => [
                 'mobile_app_access', 'mobile_home_kpis', 'mobile_delivery_view',
-                'mobile_verify_cashier', 'mobile_switch_staff'
+                'mobile_verify_cashier', 'mobile_recovery_view', 'mobile_switch_staff'
             ],
         ];
 
@@ -263,6 +286,7 @@ function ensure_granular_rbac_schema(bool $forceReseed = false): void {
         }
 
         update_setting('rbac_granular_v2_seeded', '1', 'security');
+        update_setting('rbac_granular_v3_seeded', '1', 'security');
     } catch (\Throwable $e) {
         error_log('RBAC schema check warning: ' . $e->getMessage());
     }

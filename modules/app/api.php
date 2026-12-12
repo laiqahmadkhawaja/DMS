@@ -11,6 +11,7 @@ require_once INCLUDES_PATH . '/auth.php';
 require_once INCLUDES_PATH . '/permission.php';
 require_once INCLUDES_PATH . '/inventory_functions.php';
 require_once INCLUDES_PATH . '/accounting_functions.php';
+require_once INCLUDES_PATH . '/mobile_app_helpers.php';
 
 header('Content-Type: application/json; charset=utf-8');
 
@@ -36,9 +37,14 @@ try {
             $userId = current_user_id();
             $currentUser = db_fetch_one("SELECT id, username, full_name, phone FROM users WHERE id = ?", [$userId]);
 
-            $canBookOrder  = has_permission('mobile_order_book');
-            $canCreateRet  = has_permission('mobile_returns_create');
-            $needCatalog   = $canBookOrder || $canCreateRet;
+            $canBookOrder       = has_permission('mobile_order_book');
+            $canCreateRet       = has_permission('mobile_returns_create');
+            $canCollectRecovery = has_permission('mobile_recovery_collect');
+            $canViewRecovery    = has_permission('mobile_recovery_view');
+            $canViewReports     = has_permission('mobile_reports_view');
+            $canVerifyCashier   = has_permission('mobile_verify_cashier');
+            $needCatalog        = $canBookOrder || $canCreateRet;
+            $needAreas          = $needCatalog || $canViewRecovery || $canCollectRecovery || $canViewReports;
 
             $salesmen = $canSwitchMobileStaff ? db_fetch_all("
                 SELECT id, employee_code, salesman_name, phone, vehicle_number, assigned_area_id 
@@ -54,11 +60,18 @@ try {
                 ORDER BY booker_name ASC
             ") : [];
 
-            $areas = $needCatalog ? db_fetch_all("
+            $areas = $needAreas ? db_fetch_all("
                 SELECT id, area_code, area_name 
                 FROM areas 
                 WHERE is_deleted = 0 AND is_active = 1 
                 ORDER BY area_name ASC
+            ") : [];
+
+            $accounts = ($canCollectRecovery || $canVerifyCashier || $canViewReports) ? db_fetch_all("
+                SELECT id, account_code, account_name, sub_type, current_balance
+                FROM accounts
+                WHERE sub_type IN ('cash', 'bank', 'wallet') AND is_active = 1
+                ORDER BY FIELD(sub_type, 'cash', 'bank', 'wallet'), account_code ASC
             ") : [];
 
             $categories = $needCatalog ? db_fetch_all("
@@ -166,6 +179,7 @@ try {
                 'salesmen'             => $salesmen,
                 'bookers'              => $bookers,
                 'areas'                => $areas,
+                'accounts'             => $accounts,
                 'categories'           => $categories,
                 'products'             => $products,
                 'default_salesman_id'  => $assignedSalesmanId,
@@ -173,17 +187,23 @@ try {
                 'distributor_name'     => get_setting('distributor_name', CLIENT_NAME),
                 'currency'             => get_setting('currency_symbol', 'Rs.'),
                 'permissions'          => [
-                    'home_kpis'        => has_permission('mobile_home_kpis'),
-                    'order_book'       => $canBookOrder,
-                    'order_pricing'    => has_permission('mobile_order_pricing_mode'),
-                    'order_free_loose' => has_permission('mobile_order_free_loose'),
-                    'delivery_view'    => has_permission('mobile_delivery_view'),
-                    'delivery_update'  => has_permission('mobile_delivery_update'),
-                    'returns_view'     => has_permission('mobile_returns_view'),
-                    'returns_create'   => $canCreateRet,
-                    'verify_warehouse' => has_permission('mobile_verify_warehouse'),
-                    'verify_cashier'   => has_permission('mobile_verify_cashier'),
-                    'switch_staff'     => $canSwitchMobileStaff,
+                    'home_kpis'         => has_permission('mobile_home_kpis'),
+                    'order_book'        => $canBookOrder,
+                    'order_pricing'     => has_permission('mobile_order_pricing_mode'),
+                    'order_free_loose'  => has_permission('mobile_order_free_loose'),
+                    'booker_analytics'  => has_permission('mobile_booker_analytics'),
+                    'delivery_view'     => has_permission('mobile_delivery_view'),
+                    'delivery_update'   => has_permission('mobile_delivery_update'),
+                    'delivery_handover' => has_permission('mobile_delivery_handover'),
+                    'recovery_view'     => $canViewRecovery,
+                    'recovery_collect'  => $canCollectRecovery,
+                    'returns_view'      => has_permission('mobile_returns_view'),
+                    'returns_create'    => $canCreateRet,
+                    'verify_warehouse'  => has_permission('mobile_verify_warehouse'),
+                    'verify_cashier'    => $canVerifyCashier,
+                    'reports_view'      => $canViewReports,
+                    'switch_staff'      => $canSwitchMobileStaff,
+                    'review_approvals'  => can_review_field_approvals(),
                 ],
             ]);
             break;
@@ -192,11 +212,16 @@ try {
         // 2. FETCH CUSTOMERS (WITH LIVE OUTSTANDING BALANCE)
         // -------------------------------------------------------------
         case 'customers':
-            if (!has_any_permission(['mobile_order_book', 'customers_view'])) {
+        case 'debtor_customers':
+            if (!has_any_permission(['mobile_order_book', 'mobile_recovery_view', 'mobile_recovery_collect', 'mobile_booker_analytics', 'mobile_reports_view', 'customers_view'])) {
                 json_error('Permission denied to view mobile customer directory.', [], 403);
             }
-            $areaId = isset($_GET['area_id']) ? (int)$_GET['area_id'] : 0;
-            $search = isset($_GET['q']) ? trim($_GET['q']) : '';
+            $areaId      = isset($_GET['area_id']) ? (int)$_GET['area_id'] : 0;
+            $bookerId    = isset($_GET['booker_id']) ? (int)$_GET['booker_id'] : 0;
+            $debtorsOnly = ($action === 'debtor_customers')
+                ? (isset($_GET['debtors_only']) ? (int)$_GET['debtors_only'] : 1)
+                : (int)($_GET['debtors_only'] ?? 0);
+            $search      = isset($_GET['q']) ? trim($_GET['q']) : '';
 
             $sql = "
                 SELECT 
@@ -214,16 +239,26 @@ try {
                 $sql .= " AND c.area_id = ?";
                 $params[] = $areaId;
             }
+            if ($bookerId > 0) {
+                $sql .= " AND c.booker_id = ?";
+                $params[] = $bookerId;
+            }
+            if ($debtorsOnly === 1) {
+                $sql .= " AND c.current_balance > 0.01";
+            }
             if (!empty($search)) {
-                $sql .= " AND (c.shop_name LIKE ? OR c.owner_name LIKE ? OR c.customer_code LIKE ? OR c.phone LIKE ?)";
+                $sql .= " AND (c.shop_name LIKE ? OR c.owner_name LIKE ? OR c.customer_code LIKE ? OR c.phone LIKE ? OR a.area_name LIKE ?)";
                 $like = "%{$search}%";
+                $params[] = $like;
                 $params[] = $like;
                 $params[] = $like;
                 $params[] = $like;
                 $params[] = $like;
             }
 
-            $sql .= " ORDER BY c.shop_name ASC";
+            $sql .= ($action === 'debtor_customers')
+                ? " ORDER BY c.current_balance DESC, c.shop_name ASC"
+                : " ORDER BY c.shop_name ASC";
             $customers = db_fetch_all($sql, $params);
 
             json_success('Customers retrieved', $customers);
@@ -466,15 +501,17 @@ try {
         // 4. FETCH DELIVERY RUNS & SHOP BILLS
         // -------------------------------------------------------------
         case 'delivery_runs':
-            if (!has_any_permission(['mobile_delivery_view', 'mobile_verify_cashier'])) {
+            if (!has_any_permission(['mobile_delivery_view', 'mobile_delivery_handover', 'mobile_verify_cashier', 'mobile_reports_view'])) {
                 json_error('Permission denied to view delivery runs.', [], 403);
             }
-            $salesmanId = isset($_GET['salesman_id']) ? (int)$_GET['salesman_id'] : 0;
+            $salesmanId       = isset($_GET['salesman_id']) ? (int)$_GET['salesman_id'] : 0;
+            $pendingApprovals = !empty($_GET['pending_approvals']) && can_review_field_approvals();
             if (!$canSwitchMobileStaff && $isFieldOnlyUser) {
                 $mySm = function_exists('get_current_salesman') ? get_current_salesman() : null;
-                if ($mySm) {
-                    $salesmanId = (int)$mySm['id'];
+                if (!$mySm) {
+                    json_success('Delivery runs fetched', []);
                 }
+                $salesmanId = (int)$mySm['id'];
             }
             $runDate = isset($_GET['run_date']) ? clean_input($_GET['run_date']) : date('Y-m-d');
 
@@ -482,11 +519,15 @@ try {
                 SELECT 
                     dr.id, dr.run_number, dr.run_date, dr.salesman_id, dr.total_bills, 
                     dr.total_amount, dr.status, dr.route_notes,
+                    dr.handover_status, dr.handover_cash_declared, dr.handover_submitted_at,
+                    dr.handover_reviewed_at, dr.handover_notes,
                     s.salesman_name, s.phone as salesman_phone,
-                    ls.load_number
+                    ls.load_number,
+                    u_rev.full_name as handover_reviewer_name
                 FROM delivery_runs dr
                 JOIN salesmen s ON s.id = dr.salesman_id
                 LEFT JOIN load_sheets ls ON ls.id = dr.load_sheet_id
+                LEFT JOIN users u_rev ON u_rev.id = dr.handover_reviewed_by
                 WHERE 1=1
             ";
             $params = [];
@@ -494,7 +535,9 @@ try {
                 $sql .= " AND dr.salesman_id = ?";
                 $params[] = $salesmanId;
             }
-            if (!empty($runDate)) {
+            if ($pendingApprovals) {
+                $sql .= " AND dr.handover_status = 'pending_approval' AND dr.status != 'completed'";
+            } elseif (!empty($runDate)) {
                 $sql .= " AND dr.run_date = ?";
                 $params[] = $runDate;
             }
@@ -513,6 +556,7 @@ try {
                         drb.stop_sequence,
                         drb.delivery_status,
                         drb.cash_collected,
+                        drb.excess_collected,
                         drb.credit_given,
                         drb.return_value,
                         drb.return_items_json,
@@ -539,31 +583,34 @@ try {
                     ORDER BY drb.stop_sequence ASC, drb.id ASC
                 ", [$run['id']]);
 
-                // Calculate total due & remaining for each bill
+                // Calculate total due, excess ledger recovery & remaining for each bill
                 foreach ($bills as &$b) {
                     $billAmt  = (float)$b['bill_amount'];
                     $prevBal  = (float)$b['customer_current_balance'];
                     $cashColl = (float)$b['cash_collected'];
                     $retVal   = (float)$b['return_value'];
                     $credGiv  = (float)$b['credit_given'];
+                    $billCap  = !empty($b['invoice_id']) ? max(0.0, round($billAmt - $retVal, 2)) : 0.0;
+                    $excess   = !empty($b['invoice_id']) ? max(0.0, round($cashColl - $billCap, 2)) : $cashColl;
 
-                    $b['bill_amount']    = $billAmt;
-                    $b['cash_collected'] = $cashColl;
-                    $b['credit_given']   = $credGiv;
-                    $b['return_value']   = $retVal;
-                    $b['total_due']      = $billAmt + $prevBal;
-
-                    // If bill has been processed, compute remaining
+                    $b['bill_amount']      = $billAmt;
+                    $b['cash_collected']   = $cashColl;
+                    $b['excess_collected'] = max((float)($b['excess_collected'] ?? 0), $excess);
+                    $b['credit_given']     = $credGiv;
+                    $b['return_value']     = $retVal;
+                    $b['total_due']        = $billAmt + $prevBal;
                     $b['remaining_bill_due'] = max(0, round($billAmt - ($cashColl + $retVal), 2));
-                    $b['return_items'] = !empty($b['return_items_json']) ? json_decode($b['return_items_json'], true) : [];
+                    $b['return_items']     = !empty($b['return_items_json']) ? json_decode($b['return_items_json'], true) : [];
                 }
                 unset($b);
 
                 $run['bills'] = $bills;
-                $run['delivered_count'] = count(array_filter($bills, fn($b) => $b['delivery_status'] === 'delivered'));
-                $run['total_cash_collected'] = array_sum(array_column($bills, 'cash_collected'));
-                $run['total_credit_given']   = array_sum(array_column($bills, 'credit_given'));
-                $run['total_returns_value']  = array_sum(array_column($bills, 'return_value'));
+                $run['delivered_count']        = count(array_filter($bills, fn($b) => $b['delivery_status'] === 'delivered'));
+                $run['total_cash_collected']   = array_sum(array_column($bills, 'cash_collected'));
+                $run['total_excess_collected'] = array_sum(array_column($bills, 'excess_collected'));
+                $run['total_credit_given']     = array_sum(array_column($bills, 'credit_given'));
+                $run['total_returns_value']    = array_sum(array_column($bills, 'return_value'));
+                $run['handover_cash_declared'] = (float)($run['handover_cash_declared'] ?? 0);
             }
             unset($run);
 
@@ -580,9 +627,9 @@ try {
 
             $input = json_decode(file_get_contents('php://input'), true) ?: $_POST;
             $runBillId     = (int)($input['run_bill_id'] ?? 0);
-            $cashCollected = (float)($input['cash_collected'] ?? 0);
-            $creditGiven   = (float)($input['credit_given'] ?? 0);
-            $returnValue   = (float)($input['return_value'] ?? 0);
+            $cashCollected = max(0.0, round((float)($input['cash_collected'] ?? 0), 2));
+            $creditGiven   = max(0.0, round((float)($input['credit_given'] ?? 0), 2));
+            $returnValue   = max(0.0, round((float)($input['return_value'] ?? 0), 2));
             $deliveryStatus= clean_input($input['delivery_status'] ?? 'delivered');
             $remarks       = clean_input($input['remarks'] ?? '');
 
@@ -591,43 +638,73 @@ try {
             }
 
             $bill = db_fetch_one("
-                SELECT drb.*, inv.net_amount as inv_net_amount
+                SELECT drb.*, dr.status AS run_status, dr.handover_status AS run_handover_status, dr.salesman_id AS run_salesman_id, inv.net_amount as inv_net_amount
                 FROM delivery_run_bills drb
+                JOIN delivery_runs dr ON dr.id = drb.delivery_run_id
                 LEFT JOIN sales_invoices inv ON inv.id = drb.invoice_id
                 WHERE drb.id = ?
             ", [$runBillId]);
             if (!$bill) {
                 json_error('Delivery run bill not found.');
             }
+            if (($bill['run_status'] ?? '') === 'completed' || ($bill['run_handover_status'] ?? '') === 'approved') {
+                json_error('Completed/approved delivery runs are locked and cannot be edited.', [], 400);
+            }
+            if (($bill['run_handover_status'] ?? '') === 'pending_approval') {
+                json_error('This run handover is currently waiting for Head Office approval and cannot be modified unless returned for revision.', [], 400);
+            }
+            if (!$canSwitchMobileStaff && $isFieldOnlyUser) {
+                $mySm = function_exists('get_current_salesman') ? get_current_salesman() : null;
+                if (!$mySm || (int)$mySm['id'] !== (int)$bill['run_salesman_id']) {
+                    json_error('Access denied: You can only update your own assigned delivery runs.', [], 403);
+                }
+            }
 
             $billAmount = !empty($bill['invoice_id']) && $bill['inv_net_amount'] !== null
                 ? (float)$bill['inv_net_amount']
                 : (float)$bill['bill_amount'];
 
-            // Auto-calculate credit if not supplied explicitly:
-            // Remaining bill = Bill Amount - (Cash + Return)
-            if (!isset($input['credit_given'])) {
-                $creditGiven = max(0, round($billAmount - ($cashCollected + $returnValue), 2));
+            // Excess collected = cash collected above (bill_amount - return_value); applied to customer balance on approval
+            $billClearCap    = !empty($bill['invoice_id']) ? max(0.0, round($billAmount - $returnValue, 2)) : 0.0;
+            $excessCollected = !empty($bill['invoice_id']) ? max(0.0, round($cashCollected - $billClearCap, 2)) : $cashCollected;
+
+            // Remaining credit = max(0, bill_clear_cap - cash_collected)
+            if (!isset($input['credit_given']) || $excessCollected > 0) {
+                $creditGiven = max(0.0, round($billClearCap - min($cashCollected, $billClearCap), 2));
             }
 
             $stmt = db()->prepare("
                 UPDATE delivery_run_bills 
-                SET cash_collected = ?, credit_given = ?, return_value = ?, 
+                SET cash_collected = ?, excess_collected = ?, credit_given = ?, return_value = ?, 
                     delivery_status = ?, remarks = ?, delivered_at = NOW()
                 WHERE id = ?
             ");
-            $stmt->execute([$cashCollected, $creditGiven, $returnValue, $deliveryStatus, $remarks, $runBillId]);
+            $stmt->execute([$cashCollected, $excessCollected, $creditGiven, $returnValue, $deliveryStatus, $remarks, $runBillId]);
 
-            // Update parent delivery run status to in_progress
-            db()->prepare("UPDATE delivery_runs SET status = 'in_progress', updated_at = NOW() WHERE id = ? AND status = 'assigned'")
-                ->execute([(int)$bill['delivery_run_id']]);
+            // Update parent delivery run status to in_progress (and clear previous rejection when salesman revises)
+            db()->prepare("
+                UPDATE delivery_runs
+                SET status = CASE WHEN status = 'assigned' THEN 'in_progress' ELSE status END,
+                    handover_status = CASE WHEN handover_status = 'rejected' THEN 'not_submitted' ELSE handover_status END,
+                    updated_at = NOW()
+                WHERE id = ?
+            ")->execute([(int)$bill['delivery_run_id']]);
+
+            log_audit(
+                'mobile_delivery_entry',
+                'delivery_run_bills',
+                (string)$runBillId,
+                "Updated stop delivery (Cash: {$cashCollected}, Excess Credit: {$excessCollected}, Bill Credit: {$creditGiven}, Return: {$returnValue}, Status: {$deliveryStatus})"
+            );
 
             json_success('Delivery and cash collection saved successfully!', [
-                'run_bill_id'    => $runBillId,
-                'cash_collected' => $cashCollected,
-                'credit_given'   => $creditGiven,
-                'return_value'   => $returnValue,
-                'delivery_status'=> $deliveryStatus
+                'run_bill_id'      => $runBillId,
+                'bill_amount'      => $billAmount,
+                'cash_collected'   => $cashCollected,
+                'excess_collected' => $excessCollected,
+                'credit_given'     => $creditGiven,
+                'return_value'     => $returnValue,
+                'delivery_status'  => $deliveryStatus
             ]);
             break;
 
@@ -650,7 +727,7 @@ try {
             }
 
             $bill = db_fetch_one("
-                SELECT drb.*, dr.salesman_id, inv.invoice_number, inv.customer_id as inv_customer_id, inv.net_amount as inv_net_amount
+                SELECT drb.*, dr.salesman_id, dr.status AS run_status, inv.invoice_number, inv.customer_id as inv_customer_id, inv.net_amount as inv_net_amount
                 FROM delivery_run_bills drb
                 JOIN delivery_runs dr ON dr.id = drb.delivery_run_id
                 LEFT JOIN sales_invoices inv ON inv.id = drb.invoice_id
@@ -659,6 +736,15 @@ try {
 
             if (!$bill) {
                 json_error('Delivery bill record not found.');
+            }
+            if (($bill['run_status'] ?? '') === 'completed') {
+                json_error('Completed delivery runs are locked and cannot accept field returns.', [], 400);
+            }
+            if (!$canSwitchMobileStaff && $isFieldOnlyUser) {
+                $mySm = function_exists('get_current_salesman') ? get_current_salesman() : null;
+                if (!$mySm || (int)$mySm['id'] !== (int)$bill['salesman_id']) {
+                    json_error('Access denied: You can only record field returns on your own assigned runs.', [], 403);
+                }
             }
 
             $customerId = (int)($bill['customer_id'] ?: $bill['inv_customer_id']);
@@ -770,9 +856,10 @@ try {
             $salesmanId = isset($_GET['salesman_id']) ? (int)$_GET['salesman_id'] : 0;
             if (!$canSwitchMobileStaff && !has_permission('mobile_verify_warehouse') && $isFieldOnlyUser) {
                 $mySm = function_exists('get_current_salesman') ? get_current_salesman() : null;
-                if ($mySm) {
-                    $salesmanId = (int)$mySm['id'];
+                if (!$mySm) {
+                    json_success('Field returns fetched', []);
                 }
+                $salesmanId = (int)$mySm['id'];
             }
             $runId      = isset($_GET['run_id']) ? (int)$_GET['run_id'] : 0;
             $verified   = isset($_GET['verified']) ? (int)$_GET['verified'] : null;
@@ -909,12 +996,15 @@ try {
                         $gi['reason'], $gi['condition_type']
                     ]);
 
-                    // Atomically increment warehouse inventory
+                    // Atomically increment warehouse inventory with proper condition movement type
                     $pieceCost = (float)$gi['rate'];
+                    $retMoveType = $gi['condition_type'] === 'damaged'
+                        ? 'sales_return_damaged'
+                        : ($gi['condition_type'] === 'expired' ? 'sales_return_expired' : 'sales_return_saleable');
                     record_stock_movement([
                         'product_id'     => (int)$gi['product_id'],
                         'warehouse_id'   => 1, // Main Warehouse
-                        'movement_type'  => 'sales_return',
+                        'movement_type'  => $retMoveType,
                         'reference_type' => 'sales_return',
                         'reference_id'   => $salesReturnId,
                         'qty_in'         => (float)$gi['total_pieces'],
@@ -939,122 +1029,729 @@ try {
             break;
 
         // -------------------------------------------------------------
-        // 9. CASHIER CASH HANDOVER VERIFICATION & SETTLEMENT
+        // 9. SALESMAN HANDOVER SUBMIT + HEAD OFFICE APPROVAL / REJECTION
         // -------------------------------------------------------------
+        case 'submit_delivery_handover':
+            if (!has_any_permission(['mobile_delivery_handover', 'mobile_delivery_update'])) {
+                json_error('Permission denied to submit delivery cash handover.', [], 403);
+            }
+            $input = json_decode(file_get_contents('php://input'), true) ?: $_POST;
+            $runId        = (int)($input['delivery_run_id'] ?? 0);
+            $cashDeclared = max(0.0, round((float)($input['cash_declared'] ?? 0), 2));
+            $notes        = clean_input($input['notes'] ?? 'Submitted by Salesman for Head Office approval');
+
+            if ($runId <= 0) {
+                json_error('Delivery run ID is required.');
+            }
+            $run = db_fetch_one("SELECT * FROM delivery_runs WHERE id = ?", [$runId]);
+            if (!$run) {
+                json_error('Delivery run not found.');
+            }
+            if (($run['status'] ?? '') === 'completed' || ($run['handover_status'] ?? '') === 'approved') {
+                json_error('This delivery run is already approved and completed.', [], 400);
+            }
+            if (!$canSwitchMobileStaff && $isFieldOnlyUser) {
+                $mySm = function_exists('get_current_salesman') ? get_current_salesman() : null;
+                if (!$mySm || (int)$mySm['id'] !== (int)$run['salesman_id']) {
+                    json_error('Access denied: You can only submit handover for your own delivery runs.', [], 403);
+                }
+            }
+
+            if ($cashDeclared <= 0) {
+                $cashDeclared = (float)db_fetch_val("SELECT COALESCE(SUM(cash_collected), 0) FROM delivery_run_bills WHERE delivery_run_id = ?", [$runId]);
+            }
+
+            db()->prepare("
+                UPDATE delivery_runs
+                SET handover_status = 'pending_approval',
+                    handover_cash_declared = ?,
+                    handover_submitted_by = ?,
+                    handover_submitted_at = NOW(),
+                    handover_notes = ?,
+                    updated_at = NOW()
+                WHERE id = ?
+            ")->execute([$cashDeclared, current_user_id(), $notes, $runId]);
+
+            log_audit(
+                'submit_handover',
+                'delivery_runs',
+                (string)$runId,
+                "Submitted handover for Run #{$run['run_number']} (Declared Cash: Rs. {$cashDeclared}) awaiting Head Office approval"
+            );
+
+            json_success("Handover for Run #{$run['run_number']} submitted! Waiting for Head Office approval.", [
+                'delivery_run_id'        => $runId,
+                'handover_status'        => 'pending_approval',
+                'handover_cash_declared' => $cashDeclared,
+            ]);
+            break;
+
         case 'verify_cashier_handover':
-            if (!has_permission('mobile_verify_cashier')) {
-                json_error('Permission denied to confirm cashier cash handover.', [], 403);
+        case 'approve_handover':
+            if (!can_review_field_approvals()) {
+                json_error('Permission denied to approve cashier cash handover.', [], 403);
             }
             $input = json_decode(file_get_contents('php://input'), true) ?: $_POST;
             $runId        = (int)($input['delivery_run_id'] ?? 0);
             $cashReceived = (float)($input['cash_received'] ?? 0);
-            $remarks      = clean_input($input['remarks'] ?? 'Cashier Handover Verified via Mobile App');
+            $cashAccId    = (int)($input['cash_account_id'] ?? 0);
+            $remarks      = clean_input($input['remarks'] ?? 'Handover approved via Mobile App');
 
             if ($runId <= 0) {
                 json_error('Delivery run ID is required.');
             }
 
+            $res = finalize_delivery_run_approval($runId, $cashReceived, $remarks, current_user_id(), $cashAccId);
+            json_success("Handover approved, route settled, and customer balances updated!", $res);
+            break;
+
+        case 'reject_handover':
+            if (!can_review_field_approvals()) {
+                json_error('Permission denied to reject handover.', [], 403);
+            }
+            $input = json_decode(file_get_contents('php://input'), true) ?: $_POST;
+            $runId  = (int)($input['delivery_run_id'] ?? 0);
+            $reason = clean_input($input['reason'] ?? 'Returned for correction by Head Office');
+            if ($runId <= 0) {
+                json_error('Delivery run ID is required.');
+            }
             $run = db_fetch_one("SELECT * FROM delivery_runs WHERE id = ?", [$runId]);
             if (!$run) {
                 json_error('Delivery run not found.');
             }
-
-            $bills = db_fetch_all("
-                SELECT drb.*, inv.net_amount as inv_net_amount
-                FROM delivery_run_bills drb
-                LEFT JOIN sales_invoices inv ON inv.id = drb.invoice_id
-                WHERE drb.delivery_run_id = ?
-            ", [$runId]);
-
-            if (empty($bills)) {
-                json_error('No bills found in this delivery run.');
+            if (($run['status'] ?? '') === 'completed' || ($run['handover_status'] ?? '') === 'approved') {
+                json_error('Completed runs cannot be rejected.', [], 400);
             }
 
-            $totalInvoiced = array_sum(array_map(fn($b) => (float)($b['bill_amount'] ?: $b['inv_net_amount']), $bills));
-            $totalCash     = array_sum(array_column($bills, 'cash_collected'));
-            $totalCredit   = array_sum(array_column($bills, 'credit_given'));
-            $totalReturns  = array_sum(array_column($bills, 'return_value'));
+            db()->prepare("
+                UPDATE delivery_runs
+                SET handover_status = 'rejected',
+                    handover_reviewed_by = ?,
+                    handover_reviewed_at = NOW(),
+                    handover_notes = ?,
+                    updated_at = NOW()
+                WHERE id = ?
+            ")->execute([current_user_id(), $reason, $runId]);
 
-            $diff = round($totalInvoiced - ($totalCash + $totalCredit + $totalReturns), 2);
+            log_audit(
+                'reject_handover',
+                'delivery_runs',
+                (string)$runId,
+                "Rejected Handover for Run #{$run['run_number']}: {$reason}"
+            );
 
-            db()->beginTransaction();
-            $userId = current_user_id();
-
-            // 1. Create or update settlements record
-            $existingSet = db_fetch_one("SELECT id FROM settlements WHERE delivery_run_id = ?", [$runId]);
-            $settlementNumber = generate_document_number(PREFIX_SETTLEMENT, 'settlements', 'settlement_number');
-            $status = (abs($diff) <= 0.01) ? 'finalized' : 'reconciled';
-
-            if ($existingSet) {
-                $settlementId = (int)$existingSet['id'];
-                $stmtUpdSet = db()->prepare("
-                    UPDATE settlements 
-                    SET total_invoices_amount = ?, total_cash_received = ?, total_credit_given = ?, 
-                        total_returns_amount = ?, difference_amount = ?, status = ?, 
-                        remarks = ?, reconciled_by = ?, finalized_at = NOW(), updated_at = NOW()
-                    WHERE id = ?
-                ");
-                $stmtUpdSet->execute([
-                    $totalInvoiced, $totalCash, $totalCredit, $totalReturns,
-                    $diff, $status, $remarks, $userId, $settlementId
-                ]);
-            } else {
-                $stmtSet = db()->prepare("
-                    INSERT INTO settlements (
-                        settlement_number, settlement_date, delivery_run_id, salesman_id, load_sheet_id,
-                        total_invoices_amount, total_cash_received, total_credit_given, total_returns_amount,
-                        difference_amount, status, remarks, created_by, reconciled_by, finalized_at, created_at
-                    ) VALUES (
-                        ?, CURDATE(), ?, ?, ?, 
-                        ?, ?, ?, ?, 
-                        ?, ?, ?, ?, ?, NOW(), NOW()
-                    )
-                ");
-                $stmtSet->execute([
-                    $settlementNumber, $runId, $run['salesman_id'], $run['load_sheet_id'],
-                    $totalInvoiced, $totalCash, $totalCredit, $totalReturns,
-                    $diff, $status, $remarks, $userId, $userId
-                ]);
-                $settlementId = (int)db()->lastInsertId();
-            }
-
-            // 2. Record cash submission if positive cash
-            if ($cashReceived > 0) {
-                $subNumber = generate_document_number('SUB', 'cash_submissions', 'submission_number');
-                $stmtCash = db()->prepare("
-                    INSERT INTO cash_submissions (
-                        submission_number, submission_date, salesman_id, settlement_id, amount,
-                        cash_account_id, received_by, remarks, created_at
-                    ) VALUES (
-                        ?, CURDATE(), ?, ?, ?, 
-                        1, ?, ?, NOW()
-                    )
-                ");
-                $stmtCash->execute([
-                    $subNumber, $run['salesman_id'], $settlementId, $cashReceived,
-                    $userId, $remarks
-                ]);
-            }
-
-            // 3. Mark delivery run as completed
-            db()->prepare("UPDATE delivery_runs SET status = 'completed', updated_at = NOW() WHERE id = ?")
-                ->execute([$runId]);
-
-            db()->commit();
-
-            json_success("Cashier handover confirmed and route closed successfully!", [
-                'settlement_id'     => $settlementId,
-                'total_invoiced'    => $totalInvoiced,
-                'total_cash'        => $totalCash,
-                'total_credit'      => $totalCredit,
-                'total_returns'     => $totalReturns,
-                'difference'        => $diff,
-                'status'            => $status
+            json_success("Handover returned to salesman for correction.", [
+                'delivery_run_id' => $runId,
+                'handover_status' => 'rejected',
+                'handover_notes'  => $reason,
             ]);
             break;
 
         // -------------------------------------------------------------
-        // 10. DAILY SUMMARY KPIS
+        // 10. ORDER BOOKER ANALYTICS & MARKET CREDIT DASHBOARD
+        // -------------------------------------------------------------
+        case 'booker_dashboard':
+            if (!has_any_permission(['mobile_booker_analytics', 'mobile_order_book', 'mobile_reports_view'])) {
+                json_error('Permission denied to view Order Booker analytics.', [], 403);
+            }
+            $fromDate = clean_input($_GET['from_date'] ?? date('Y-m-d', strtotime('-13 days')));
+            $toDate   = clean_input($_GET['to_date'] ?? date('Y-m-d'));
+            if ($fromDate > $toDate) {
+                [$fromDate, $toDate] = [$toDate, $fromDate];
+            }
+            $statusFilter = clean_input($_GET['status'] ?? '');
+            $bookerId     = isset($_GET['booker_id']) ? (int)$_GET['booker_id'] : 0;
+
+            if (!$canSwitchMobileStaff && $isFieldOnlyUser) {
+                $myBk = function_exists('get_current_booker') ? get_current_booker() : null;
+                if (!$myBk) {
+                    json_error('Your account is not linked to an Order Booker profile.', [], 403);
+                }
+                $bookerId = (int)$myBk['id'];
+            }
+
+            $ordWhere = "o.order_date BETWEEN ? AND ?";
+            $ordParams = [$fromDate, $toDate];
+            if ($bookerId > 0) {
+                $ordWhere .= " AND o.booker_id = ?";
+                $ordParams[] = $bookerId;
+            }
+            if ($statusFilter !== '') {
+                $ordWhere .= " AND o.status = ?";
+                $ordParams[] = $statusFilter;
+            }
+
+            // Aggregate counts across all statuses for the selected period & booker (without status dropdown filter for breakdown chips)
+            $aggWhere = "o.order_date BETWEEN ? AND ?";
+            $aggParams = [$fromDate, $toDate];
+            if ($bookerId > 0) {
+                $aggWhere .= " AND o.booker_id = ?";
+                $aggParams[] = $bookerId;
+            }
+
+            $aggRow = db_fetch_one("
+                SELECT
+                    COUNT(*) as total_orders,
+                    COALESCE(SUM(CASE WHEN o.status != 'cancelled' THEN o.gross_amount ELSE 0 END), 0) as gross_amount,
+                    COALESCE(SUM(CASE WHEN o.status != 'cancelled' THEN o.net_amount ELSE 0 END), 0) as net_amount,
+                    COALESCE(SUM(CASE WHEN o.status != 'cancelled' THEN o.total_cartons ELSE 0 END), 0) as total_cartons,
+                    SUM(CASE WHEN o.status = 'draft' THEN 1 ELSE 0 END) as draft_cnt,
+                    SUM(CASE WHEN o.status = 'confirmed' THEN 1 ELSE 0 END) as confirmed_cnt,
+                    SUM(CASE WHEN o.status IN ('partially_loaded','loaded','dispatched') THEN 1 ELSE 0 END) as loaded_cnt,
+                    SUM(CASE WHEN o.status = 'delivered' THEN 1 ELSE 0 END) as delivered_cnt,
+                    SUM(CASE WHEN o.status = 'cancelled' THEN 1 ELSE 0 END) as cancelled_cnt
+                FROM orders o
+                WHERE {$aggWhere}
+            ", $aggParams) ?: [];
+
+            // Daily trend rows
+            $dailyRows = db_fetch_all("
+                SELECT
+                    o.order_date,
+                    COUNT(*) as orders_count,
+                    COALESCE(SUM(CASE WHEN o.status != 'cancelled' THEN o.net_amount ELSE 0 END), 0) as net_amount,
+                    COALESCE(SUM(CASE WHEN o.status != 'cancelled' THEN o.total_cartons ELSE 0 END), 0) as total_cartons
+                FROM orders o
+                WHERE {$aggWhere}
+                GROUP BY o.order_date
+                ORDER BY o.order_date ASC
+            ", $aggParams);
+            $dailyMap = [];
+            foreach ($dailyRows as $dr) {
+                $dailyMap[$dr['order_date']] = $dr;
+            }
+            $chartSeries = [];
+            $curTs = strtotime($fromDate);
+            $endTs = strtotime($toDate);
+            $maxDays = 62;
+            $step = 0;
+            while ($curTs !== false && $endTs !== false && $curTs <= $endTs && $step < $maxDays) {
+                $dStr = date('Y-m-d', $curTs);
+                $row = $dailyMap[$dStr] ?? null;
+                $chartSeries[] = [
+                    'date'         => $dStr,
+                    'label'        => date('d M', $curTs),
+                    'orders_count' => (int)($row['orders_count'] ?? 0),
+                    'net_amount'   => (float)($row['net_amount'] ?? 0),
+                    'cartons'      => (float)($row['total_cartons'] ?? 0),
+                ];
+                $curTs = strtotime('+1 day', $curTs);
+                $step++;
+            }
+
+            // Orders list
+            $orders = db_fetch_all("
+                SELECT
+                    o.id, o.order_number, o.order_date, o.delivery_date, o.net_amount,
+                    o.gross_amount, o.discount_amount, o.total_cartons, o.total_units, o.status,
+                    c.shop_name, a.area_name, b.booker_name,
+                    (SELECT COUNT(*) FROM order_items oi WHERE oi.order_id = o.id) as items_count
+                FROM orders o
+                JOIN customers c ON c.id = o.customer_id
+                LEFT JOIN areas a ON a.id = o.area_id
+                LEFT JOIN bookers b ON b.id = o.booker_id
+                WHERE {$ordWhere}
+                ORDER BY o.order_date DESC, o.id DESC
+                LIMIT 150
+            ", $ordParams);
+
+            // Assigned Market Credit (Udhaar)
+            $credSql = "
+                SELECT
+                    COALESCE(SUM(CASE WHEN c.current_balance > 0 THEN c.current_balance ELSE 0 END), 0) as market_credit,
+                    SUM(CASE WHEN c.current_balance > 0.01 THEN 1 ELSE 0 END) as debtor_shops_count,
+                    COUNT(*) as total_assigned_shops
+                FROM customers c
+                WHERE c.is_deleted = 0 AND c.is_active = 1
+            ";
+            $credParams = [];
+            if ($bookerId > 0) {
+                $credSql .= " AND c.booker_id = ?";
+                $credParams[] = $bookerId;
+            }
+            $credStats = db_fetch_one($credSql, $credParams) ?: [];
+
+            $debtorSql = "
+                SELECT c.id, c.customer_code, c.shop_name, c.phone, c.current_balance, a.area_name
+                FROM customers c
+                LEFT JOIN areas a ON a.id = c.area_id
+                WHERE c.is_deleted = 0 AND c.is_active = 1 AND c.current_balance > 0.01
+            ";
+            if ($bookerId > 0) {
+                $debtorSql .= " AND c.booker_id = ?";
+            }
+            $debtorSql .= " ORDER BY c.current_balance DESC LIMIT 30";
+            $debtorShops = db_fetch_all($debtorSql, $credParams);
+
+            $totalOrders = (int)($aggRow['total_orders'] ?? 0);
+            $netAmt      = (float)($aggRow['net_amount'] ?? 0);
+
+            json_success('Booker dashboard retrieved', [
+                'from_date' => $fromDate,
+                'to_date'   => $toDate,
+                'booker_id' => $bookerId,
+                'kpis'      => [
+                    'total_orders'         => $totalOrders,
+                    'gross_amount'         => (float)($aggRow['gross_amount'] ?? 0),
+                    'net_amount'           => $netAmt,
+                    'avg_order_value'      => $totalOrders > 0 ? round($netAmt / $totalOrders, 2) : 0,
+                    'total_cartons'        => (float)($aggRow['total_cartons'] ?? 0),
+                    'market_credit'        => (float)($credStats['market_credit'] ?? 0),
+                    'debtor_shops_count'   => (int)($credStats['debtor_shops_count'] ?? 0),
+                    'total_assigned_shops' => (int)($credStats['total_assigned_shops'] ?? 0),
+                    'status_counts'        => [
+                        'draft'     => (int)($aggRow['draft_cnt'] ?? 0),
+                        'confirmed' => (int)($aggRow['confirmed_cnt'] ?? 0),
+                        'loaded'    => (int)($aggRow['loaded_cnt'] ?? 0),
+                        'delivered' => (int)($aggRow['delivered_cnt'] ?? 0),
+                        'cancelled' => (int)($aggRow['cancelled_cnt'] ?? 0),
+                    ],
+                ],
+                'chart_series' => $chartSeries,
+                'orders'       => $orders,
+                'debtor_shops' => $debtorShops,
+            ]);
+            break;
+
+        // -------------------------------------------------------------
+        // 11. FIELD RECOVERY & EXTRA CUSTOMER PAYMENTS
+        // -------------------------------------------------------------
+        case 'submit_field_recovery':
+            if (!has_permission('mobile_recovery_collect')) {
+                json_error('Permission denied to record field customer recoveries.', [], 403);
+            }
+            $input = json_decode(file_get_contents('php://input'), true) ?: $_POST;
+            $customerId   = (int)($input['customer_id'] ?? 0);
+            $amount       = max(0.0, round((float)($input['amount'] ?? 0), 2));
+            $discountAmt  = max(0.0, round((float)($input['discount_amount'] ?? 0), 2));
+            $paymentMode  = clean_input($input['payment_mode'] ?? 'cash');
+            $accountId    = !empty($input['account_id']) ? (int)$input['account_id'] : null;
+            $referenceNo  = clean_input($input['reference_no'] ?? '');
+            $recoveryDate = !empty($input['recovery_date']) ? clean_input($input['recovery_date']) : date('Y-m-d');
+            $notes        = clean_input($input['notes'] ?? '');
+            $autoApprove  = !empty($input['auto_approve']) && can_review_field_approvals();
+
+            if (!in_array($paymentMode, ['cash', 'cheque', 'bank_transfer', 'online'], true)) {
+                $paymentMode = 'cash';
+            }
+            if ($customerId <= 0) {
+                json_error('Please select a customer / shop.');
+            }
+            if ($amount <= 0) {
+                json_error('Recovery amount must be greater than zero.');
+            }
+            $cust = db_fetch_one("SELECT id, shop_name FROM customers WHERE id = ? AND is_deleted = 0", [$customerId]);
+            if (!$cust) {
+                json_error('Customer not found.');
+            }
+
+            $mySm = function_exists('get_current_salesman') ? get_current_salesman() : null;
+            $salesmanId = !empty($input['salesman_id']) && $canSwitchMobileStaff
+                ? (int)$input['salesman_id']
+                : ($mySm ? (int)$mySm['id'] : null);
+
+            $receiptRef = generate_document_number('FREC', 'field_recoveries', 'receipt_ref');
+            db()->prepare("
+                INSERT INTO field_recoveries (
+                    receipt_ref, recovery_date, customer_id, collected_by_user_id, salesman_id,
+                    amount, discount_amount, payment_mode, account_id, reference_no, notes,
+                    status, created_at
+                ) VALUES (
+                    ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?,
+                    'pending_approval', NOW()
+                )
+            ")->execute([
+                $receiptRef, $recoveryDate, $customerId, current_user_id(), $salesmanId,
+                $amount, $discountAmt, $paymentMode, $accountId, $referenceNo, $notes
+            ]);
+            $recoveryId = (int)db()->lastInsertId();
+
+            log_audit(
+                'submit_field_recovery',
+                'field_recoveries',
+                (string)$recoveryId,
+                "Recorded Field Recovery #{$receiptRef} for {$cust['shop_name']}: Rs. {$amount} (Mode: {$paymentMode})"
+            );
+
+            if ($autoApprove) {
+                $appRes = approve_field_recovery($recoveryId, current_user_id(), (int)$accountId, 'Instant approval by authorized reviewer');
+                json_success("Recovery #{$receiptRef} recorded and approved into Customer Ledger!", array_merge($appRes, [
+                    'status' => 'approved'
+                ]));
+            }
+
+            json_success("Recovery #{$receiptRef} submitted! Waiting for Head Office approval.", [
+                'recovery_id' => $recoveryId,
+                'receipt_ref' => $receiptRef,
+                'amount'      => $amount,
+                'status'      => 'pending_approval',
+            ]);
+            break;
+
+        case 'get_field_recoveries':
+            if (!has_any_permission(['mobile_recovery_view', 'mobile_recovery_collect', 'mobile_reports_view', 'mobile_verify_cashier'])) {
+                json_error('Permission denied to view field recoveries.', [], 403);
+            }
+            $statusFilter = clean_input($_GET['status'] ?? '');
+            $fromDate     = clean_input($_GET['from_date'] ?? '');
+            $toDate       = clean_input($_GET['to_date'] ?? '');
+
+            $sql = "
+                SELECT
+                    fr.*,
+                    c.shop_name, c.customer_code, c.current_balance as customer_current_balance,
+                    a.area_name,
+                    u_col.full_name as collector_name,
+                    u_rev.full_name as reviewer_name,
+                    cp.payment_number
+                FROM field_recoveries fr
+                JOIN customers c ON c.id = fr.customer_id
+                LEFT JOIN areas a ON a.id = c.area_id
+                LEFT JOIN users u_col ON u_col.id = fr.collected_by_user_id
+                LEFT JOIN users u_rev ON u_rev.id = fr.reviewed_by
+                LEFT JOIN customer_payments cp ON cp.id = fr.customer_payment_id
+                WHERE 1=1
+            ";
+            $params = [];
+
+            if (!$canSwitchMobileStaff && !can_review_field_approvals()) {
+                $sql .= " AND fr.collected_by_user_id = ?";
+                $params[] = current_user_id();
+            }
+            if (in_array($statusFilter, ['pending_approval', 'approved', 'rejected'], true)) {
+                $sql .= " AND fr.status = ?";
+                $params[] = $statusFilter;
+            }
+            if ($fromDate !== '' && $toDate !== '') {
+                $sql .= " AND fr.recovery_date BETWEEN ? AND ?";
+                $params[] = $fromDate;
+                $params[] = $toDate;
+            }
+            $sql .= " ORDER BY FIELD(fr.status, 'pending_approval', 'rejected', 'approved'), fr.id DESC LIMIT 150";
+
+            $rows = db_fetch_all($sql, $params);
+            json_success('Field recoveries retrieved', $rows);
+            break;
+
+        case 'approve_field_recovery':
+            if (!can_review_field_approvals()) {
+                json_error('Permission denied to approve field recoveries.', [], 403);
+            }
+            $input = json_decode(file_get_contents('php://input'), true) ?: $_POST;
+            $recoveryId  = (int)($input['recovery_id'] ?? 0);
+            $accountId   = (int)($input['account_id'] ?? 0);
+            $reviewNotes = clean_input($input['review_notes'] ?? 'Approved via Mobile App');
+            if ($recoveryId <= 0) {
+                json_error('Invalid recovery ID.');
+            }
+
+            $res = approve_field_recovery($recoveryId, current_user_id(), $accountId, $reviewNotes);
+            json_success("Recovery #{$res['receipt_ref']} approved & posted to ledger (#{$res['payment_number']})!", $res);
+            break;
+
+        case 'reject_field_recovery':
+            if (!can_review_field_approvals()) {
+                json_error('Permission denied to reject field recoveries.', [], 403);
+            }
+            $input = json_decode(file_get_contents('php://input'), true) ?: $_POST;
+            $recoveryId  = (int)($input['recovery_id'] ?? 0);
+            $reviewNotes = clean_input($input['review_notes'] ?? 'Rejected by Head Office');
+            if ($recoveryId <= 0) {
+                json_error('Invalid recovery ID.');
+            }
+            $rec = db_fetch_one("SELECT * FROM field_recoveries WHERE id = ?", [$recoveryId]);
+            if (!$rec) {
+                json_error('Field recovery not found.');
+            }
+            if ($rec['status'] !== 'pending_approval') {
+                json_error("Recovery #{$rec['receipt_ref']} is already {$rec['status']}.", [], 400);
+            }
+
+            db()->prepare("
+                UPDATE field_recoveries
+                SET status = 'rejected',
+                    reviewed_by = ?,
+                    reviewed_at = NOW(),
+                    review_notes = ?
+                WHERE id = ?
+            ")->execute([current_user_id(), $reviewNotes, $recoveryId]);
+
+            log_audit(
+                'reject_field_recovery',
+                'field_recoveries',
+                (string)$recoveryId,
+                "Rejected Field Recovery #{$rec['receipt_ref']}: {$reviewNotes}"
+            );
+
+            json_success("Recovery #{$rec['receipt_ref']} rejected.", [
+                'recovery_id' => $recoveryId,
+                'status'      => 'rejected',
+            ]);
+            break;
+
+        // -------------------------------------------------------------
+        // 12. SUPER ADMIN EXECUTIVE MOBILE REPORTS & PENDING QUEUE
+        // -------------------------------------------------------------
+        case 'admin_reports':
+            if (!has_permission('mobile_reports_view') && !can_access_erp()) {
+                json_error('Permission denied to access Executive Mobile Reports.', [], 403);
+            }
+            $fromDate = clean_input($_GET['from_date'] ?? date('Y-m-01'));
+            $toDate   = clean_input($_GET['to_date'] ?? date('Y-m-d'));
+            if ($fromDate > $toDate) {
+                [$fromDate, $toDate] = [$toDate, $fromDate];
+            }
+
+            // A. Pending Head Office Approvals Queue
+            $pendingHandovers = db_fetch_all("
+                SELECT
+                    dr.id, dr.run_number, dr.run_date, dr.total_bills, dr.total_amount,
+                    dr.handover_status, dr.handover_cash_declared, dr.handover_submitted_at, dr.handover_notes,
+                    s.salesman_name,
+                    COALESCE((SELECT SUM(drb.cash_collected) FROM delivery_run_bills drb WHERE drb.delivery_run_id = dr.id), 0) as collected_cash,
+                    COALESCE((SELECT SUM(drb.excess_collected) FROM delivery_run_bills drb WHERE drb.delivery_run_id = dr.id), 0) as excess_cash,
+                    COALESCE((SELECT SUM(drb.credit_given) FROM delivery_run_bills drb WHERE drb.delivery_run_id = dr.id), 0) as credit_given,
+                    COALESCE((SELECT SUM(drb.return_value) FROM delivery_run_bills drb WHERE drb.delivery_run_id = dr.id), 0) as return_value
+                FROM delivery_runs dr
+                JOIN salesmen s ON s.id = dr.salesman_id
+                WHERE dr.handover_status = 'pending_approval' AND dr.status != 'completed'
+                ORDER BY dr.handover_submitted_at ASC, dr.id DESC
+            ");
+
+            $pendingRecoveries = db_fetch_all("
+                SELECT
+                    fr.*, c.shop_name, c.current_balance as customer_current_balance,
+                    a.area_name, u.full_name as collector_name
+                FROM field_recoveries fr
+                JOIN customers c ON c.id = fr.customer_id
+                LEFT JOIN areas a ON a.id = c.area_id
+                LEFT JOIN users u ON u.id = fr.collected_by_user_id
+                WHERE fr.status = 'pending_approval'
+                ORDER BY fr.created_at ASC, fr.id ASC
+            ");
+
+            // B. Daily Closing / Period Roznamcha Snapshot
+            $invAgg = db_fetch_one("
+                SELECT
+                    COUNT(*) as invoices_count,
+                    COALESCE(SUM(gross_amount), 0) as gross_sales,
+                    COALESCE(SUM(item_discount_amount + extra_discount_amount), 0) as total_discounts,
+                    COALESCE(SUM(net_amount), 0) as net_sales,
+                    COALESCE(SUM(paid_amount), 0) as invoice_cash,
+                    COALESCE(SUM(credit_amount), 0) as invoice_credit,
+                    COALESCE(SUM(return_amount), 0) as invoice_returns
+                FROM sales_invoices
+                WHERE invoice_date BETWEEN ? AND ? AND status != 'cancelled'
+            ", [$fromDate, $toDate]) ?: [];
+
+            $receiptAgg = db_fetch_one("
+                SELECT COALESCE(SUM(amount), 0) as total_receipts
+                FROM customer_payments
+                WHERE payment_date BETWEEN ? AND ?
+            ", [$fromDate, $toDate]) ?: [];
+
+            $retAgg = db_fetch_one("
+                SELECT COALESCE(SUM(total_amount), 0) as total_returns
+                FROM sales_returns
+                WHERE return_date BETWEEN ? AND ? AND status != 'cancelled'
+            ", [$fromDate, $toDate]) ?: [];
+
+            $expAgg = db_fetch_one("
+                SELECT COALESCE(SUM(amount), 0) as total_expenses
+                FROM expenses
+                WHERE expense_date BETWEEN ? AND ?
+            ", [$fromDate, $toDate]) ?: [];
+
+            $liquidAccs = db_fetch_all("
+                SELECT id, account_code, account_name, sub_type, current_balance
+                FROM accounts
+                WHERE sub_type IN ('cash', 'bank', 'wallet') AND is_active = 1
+                ORDER BY FIELD(sub_type, 'cash', 'bank', 'wallet'), account_code ASC
+            ");
+            $totalCashBank = array_sum(array_map(fn($a) => (float)$a['current_balance'], $liquidAccs));
+
+            // C. Booker Performance (Orders + Invoiced + Market Credit)
+            $bookersPerf = db_fetch_all("
+                SELECT
+                    b.id as booker_id, b.booker_code, b.booker_name,
+                    COALESCE(ord.orders_count, 0) as orders_count,
+                    COALESCE(ord.orders_value, 0) as orders_value,
+                    COALESCE(inv.bills_count, 0) as bills_count,
+                    COALESCE(inv.net_sales, 0) as net_sales,
+                    COALESCE(cred.market_credit, 0) as market_credit
+                FROM bookers b
+                LEFT JOIN (
+                    SELECT booker_id, COUNT(*) as orders_count, COALESCE(SUM(net_amount), 0) as orders_value
+                    FROM orders
+                    WHERE order_date BETWEEN ? AND ? AND status != 'cancelled'
+                    GROUP BY booker_id
+                ) ord ON ord.booker_id = b.id
+                LEFT JOIN (
+                    SELECT booker_id, COUNT(*) as bills_count, COALESCE(SUM(net_amount), 0) as net_sales
+                    FROM sales_invoices
+                    WHERE invoice_date BETWEEN ? AND ? AND status != 'cancelled'
+                    GROUP BY booker_id
+                ) inv ON inv.booker_id = b.id
+                LEFT JOIN (
+                    SELECT booker_id, SUM(CASE WHEN current_balance > 0 THEN current_balance ELSE 0 END) as market_credit
+                    FROM customers
+                    WHERE is_deleted = 0 AND booker_id IS NOT NULL
+                    GROUP BY booker_id
+                ) cred ON cred.booker_id = b.id
+                WHERE b.is_deleted = 0
+                ORDER BY orders_value DESC, net_sales DESC, market_credit DESC
+            ", [$fromDate, $toDate, $fromDate, $toDate]);
+
+            // D. Daily Trend Series for Super Admin Chart
+            $salesTrend = db_fetch_all("
+                SELECT
+                    si.invoice_date as dt,
+                    COUNT(*) as bills_count,
+                    COALESCE(SUM(si.net_amount), 0) as net_sales
+                FROM sales_invoices si
+                WHERE si.invoice_date BETWEEN ? AND ? AND si.status != 'cancelled'
+                GROUP BY si.invoice_date
+                ORDER BY si.invoice_date ASC
+            ", [$fromDate, $toDate]);
+
+            // E. Market Credit / Udhaar & Aging Buckets
+            $totalReceivables = (float)db_fetch_val("SELECT COALESCE(SUM(CASE WHEN current_balance > 0 THEN current_balance ELSE 0 END), 0) FROM customers WHERE is_deleted = 0");
+            $agingInv = db_fetch_one("
+                SELECT
+                    COALESCE(SUM(CASE WHEN DATEDIFF(CURDATE(), invoice_date) <= 15 THEN (net_amount - paid_amount - return_amount) ELSE 0 END), 0) as bucket_0_15,
+                    COALESCE(SUM(CASE WHEN DATEDIFF(CURDATE(), invoice_date) BETWEEN 16 AND 30 THEN (net_amount - paid_amount - return_amount) ELSE 0 END), 0) as bucket_16_30,
+                    COALESCE(SUM(CASE WHEN DATEDIFF(CURDATE(), invoice_date) BETWEEN 31 AND 60 THEN (net_amount - paid_amount - return_amount) ELSE 0 END), 0) as bucket_31_60,
+                    COALESCE(SUM(CASE WHEN DATEDIFF(CURDATE(), invoice_date) > 60 THEN (net_amount - paid_amount - return_amount) ELSE 0 END), 0) as bucket_60_plus
+                FROM sales_invoices
+                WHERE status != 'cancelled' AND (net_amount - paid_amount - return_amount) > 0.01
+            ") ?: [];
+
+            $topDebtors = db_fetch_all("
+                SELECT c.id, c.shop_name, c.phone, c.current_balance, a.area_name, b.booker_name
+                FROM customers c
+                LEFT JOIN areas a ON a.id = c.area_id
+                LEFT JOIN bookers b ON b.id = c.booker_id
+                WHERE c.is_deleted = 0 AND c.current_balance > 0.01
+                ORDER BY c.current_balance DESC
+                LIMIT 15
+            ");
+
+            // F. Stock & Valuation Summary + Low Stock Alerts
+            $stockAgg = db_fetch_one("
+                SELECT
+                    COUNT(DISTINCT p.id) as active_skus,
+                    COALESCE(SUM(sb.saleable_qty), 0) as saleable_pieces,
+                    COALESCE(SUM(sb.damaged_qty + sb.expired_qty), 0) as damaged_pieces,
+                    COALESCE(SUM(sb.total_value), 0) as total_valuation
+                FROM products p
+                LEFT JOIN (
+                    SELECT product_id, SUM(saleable_qty) as saleable_qty, SUM(damaged_qty) as damaged_qty, SUM(expired_qty) as expired_qty, SUM(total_value) as total_value
+                    FROM stock_balances
+                    GROUP BY product_id
+                ) sb ON sb.product_id = p.id
+                WHERE p.is_deleted = 0 AND p.is_active = 1
+            ") ?: [];
+
+            $lowStockItems = db_fetch_all("
+                SELECT p.id, p.product_code, p.product_name, p.min_stock_level,
+                       COALESCE(SUM(sb.saleable_qty), 0) as stock_qty
+                FROM products p
+                LEFT JOIN stock_balances sb ON sb.product_id = p.id
+                WHERE p.is_deleted = 0 AND p.is_active = 1 AND p.min_stock_level > 0
+                GROUP BY p.id
+                HAVING stock_qty <= p.min_stock_level
+                ORDER BY stock_qty ASC
+                LIMIT 12
+            ");
+
+            // G. P&L Period Snapshot
+            $grossSales = (float)($invAgg['gross_sales'] ?? 0);
+            $discounts  = (float)($invAgg['total_discounts'] ?? 0);
+            $returns    = (float)($retAgg['total_returns'] ?? 0);
+            $netSales   = round($grossSales - $discounts - $returns, 2);
+            $cogsRow    = db_fetch_one("
+                SELECT COALESCE(SUM(
+                    sii.quantity * (
+                        CASE
+                            WHEN p.purchase_piece_rate > 0 THEN p.purchase_piece_rate
+                            WHEN (p.carton_qty * p.pack_qty) > 0 THEN p.purchase_rate / (p.carton_qty * p.pack_qty)
+                            WHEN p.carton_qty > 0 THEN p.purchase_rate / p.carton_qty
+                            ELSE p.purchase_rate
+                        END
+                    )
+                ), 0) as cogs
+                FROM sales_invoice_items sii
+                JOIN sales_invoices si ON si.id = sii.invoice_id
+                JOIN products p ON p.id = sii.product_id
+                WHERE si.invoice_date BETWEEN ? AND ? AND si.status != 'cancelled'
+            ", [$fromDate, $toDate]);
+            $cogs       = (float)($cogsRow['cogs'] ?? 0);
+            $grossProf  = round($netSales - $cogs, 2);
+            $expenses   = (float)($expAgg['total_expenses'] ?? 0);
+            $netProfit  = round($grossProf - $expenses, 2);
+
+            json_success('Executive reports loaded', [
+                'from_date' => $fromDate,
+                'to_date'   => $toDate,
+                'pending_approvals' => [
+                    'handovers'       => $pendingHandovers,
+                    'recoveries'      => $pendingRecoveries,
+                    'handovers_count' => count($pendingHandovers),
+                    'recoveries_count'=> count($pendingRecoveries),
+                    'total_count'     => count($pendingHandovers) + count($pendingRecoveries),
+                ],
+                'daily_closing' => [
+                    'invoices_count'  => (int)($invAgg['invoices_count'] ?? 0),
+                    'net_sales'       => (float)($invAgg['net_sales'] ?? 0),
+                    'invoice_cash'    => (float)($invAgg['invoice_cash'] ?? 0),
+                    'receipts_cash'   => (float)($receiptAgg['total_receipts'] ?? 0),
+                    'credit_given'    => (float)($invAgg['invoice_credit'] ?? 0),
+                    'returns_value'   => $returns,
+                    'expenses'        => $expenses,
+                    'cash_bank_total' => $totalCashBank,
+                    'liquid_accounts' => $liquidAccs,
+                ],
+                'booker_performance' => $bookersPerf,
+                'sales_trend'        => array_map(fn($r) => [
+                    'date'        => $r['dt'],
+                    'label'       => date('d M', strtotime($r['dt'])),
+                    'bills_count' => (int)$r['bills_count'],
+                    'net_sales'   => (float)$r['net_sales'],
+                ], $salesTrend),
+                'market_credit' => [
+                    'total_receivables' => $totalReceivables,
+                    'aging' => [
+                        '0_15'    => (float)($agingInv['bucket_0_15'] ?? 0),
+                        '16_30'   => (float)($agingInv['bucket_16_30'] ?? 0),
+                        '31_60'   => (float)($agingInv['bucket_31_60'] ?? 0),
+                        '60_plus' => (float)($agingInv['bucket_60_plus'] ?? 0),
+                    ],
+                    'top_debtors' => $topDebtors,
+                ],
+                'stock_summary' => [
+                    'active_skus'       => (int)($stockAgg['active_skus'] ?? 0),
+                    'saleable_pieces'   => (float)($stockAgg['saleable_pieces'] ?? 0),
+                    'damaged_pieces'    => (float)($stockAgg['damaged_pieces'] ?? 0),
+                    'total_valuation'   => (float)($stockAgg['total_valuation'] ?? 0),
+                    'low_stock_count'   => count($lowStockItems),
+                    'low_stock_items'   => $lowStockItems,
+                ],
+                'profit_loss' => [
+                    'gross_sales'  => $grossSales,
+                    'discounts'    => $discounts,
+                    'returns'      => $returns,
+                    'net_sales'    => $netSales,
+                    'cogs'         => $cogs,
+                    'gross_profit' => $grossProf,
+                    'expenses'     => $expenses,
+                    'net_profit'   => $netProfit,
+                ],
+            ]);
+            break;
+
+        // -------------------------------------------------------------
+        // 13. DAILY SUMMARY KPIS
         // -------------------------------------------------------------
         case 'daily_summary':
             $salesmanId = isset($_GET['salesman_id']) ? (int)$_GET['salesman_id'] : 0;
@@ -1068,7 +1765,7 @@ try {
             $date = isset($_GET['date']) ? clean_input($_GET['date']) : date('Y-m-d');
 
             // Orders booked today
-            $ordSql = "SELECT COUNT(*) as cnt, COALESCE(SUM(net_amount), 0) as total FROM orders WHERE order_date = ?";
+            $ordSql = "SELECT COUNT(*) as cnt, COALESCE(SUM(net_amount), 0) as total FROM orders WHERE order_date = ? AND status != 'cancelled'";
             $ordParams = [$date];
             if ($bookerId > 0) {
                 $ordSql .= " AND booker_id = ?";
@@ -1087,6 +1784,7 @@ try {
                     COUNT(drb.id) as total_bills,
                     SUM(CASE WHEN drb.delivery_status = 'delivered' THEN 1 ELSE 0 END) as delivered_bills,
                     COALESCE(SUM(drb.cash_collected), 0) as cash_collected,
+                    COALESCE(SUM(drb.excess_collected), 0) as excess_collected,
                     COALESCE(SUM(drb.credit_given), 0) as credit_given,
                     COALESCE(SUM(drb.return_value), 0) as return_value
                 FROM delivery_runs dr
@@ -1117,17 +1815,58 @@ try {
             }
             $retRes = db_fetch_one($retSql, $retParams);
 
+            // Field Recoveries summary (for Recovery Officer & Salesman)
+            $recSql = "
+                SELECT
+                    COUNT(*) as count_all,
+                    COALESCE(SUM(amount), 0) as amount_all,
+                    SUM(CASE WHEN status = 'pending_approval' THEN 1 ELSE 0 END) as pending_cnt,
+                    COALESCE(SUM(CASE WHEN status = 'pending_approval' THEN amount ELSE 0 END), 0) as pending_amt
+                FROM field_recoveries
+                WHERE recovery_date = ?
+            ";
+            $recParams = [$date];
+            if (!$canSwitchMobileStaff && !can_review_field_approvals()) {
+                $recSql .= " AND collected_by_user_id = ?";
+                $recParams[] = current_user_id();
+            }
+            $recRes = db_fetch_one($recSql, $recParams);
+
+            // Booker Market Credit (Udhaar under this booker's shops, or total company receivables for managers)
+            $mktSql = "SELECT COALESCE(SUM(CASE WHEN current_balance > 0 THEN current_balance ELSE 0 END), 0) FROM customers WHERE is_deleted = 0";
+            $mktParams = [];
+            if ($bookerId > 0 && !$canSwitchMobileStaff) {
+                $mktSql .= " AND booker_id = ?";
+                $mktParams[] = $bookerId;
+            }
+            $marketCredit = (float)db_fetch_val($mktSql, $mktParams);
+
+            // Pending approvals count for Super Admin / Head Office reviewers
+            $pendingApprovalsCount = 0;
+            if (can_review_field_approvals()) {
+                $pRuns = (int)db_fetch_val("SELECT COUNT(*) FROM delivery_runs WHERE handover_status = 'pending_approval' AND status != 'completed'");
+                $pRecs = (int)db_fetch_val("SELECT COUNT(*) FROM field_recoveries WHERE status = 'pending_approval'");
+                $pendingApprovalsCount = $pRuns + $pRecs;
+            }
+
             json_success('Daily summary KPIs', [
-                'orders_count'     => (int)($ordRes['cnt'] ?? 0),
-                'orders_amount'    => (float)($ordRes['total'] ?? 0),
-                'runs_count'       => (int)($delRes['runs_count'] ?? 0),
-                'total_bills'      => (int)($delRes['total_bills'] ?? 0),
-                'delivered_bills'  => (int)($delRes['delivered_bills'] ?? 0),
-                'cash_collected'   => (float)($delRes['cash_collected'] ?? 0),
-                'credit_given'     => (float)($delRes['credit_given'] ?? 0),
-                'returns_value'    => (float)($delRes['return_value'] ?? 0),
-                'pending_returns'  => (int)($retRes['pending_items'] ?? 0),
-                'verified_returns' => (int)($retRes['verified_items'] ?? 0)
+                'orders_count'            => (int)($ordRes['cnt'] ?? 0),
+                'orders_amount'           => (float)($ordRes['total'] ?? 0),
+                'runs_count'              => (int)($delRes['runs_count'] ?? 0),
+                'total_bills'             => (int)($delRes['total_bills'] ?? 0),
+                'delivered_bills'         => (int)($delRes['delivered_bills'] ?? 0),
+                'cash_collected'          => (float)($delRes['cash_collected'] ?? 0),
+                'excess_collected'        => (float)($delRes['excess_collected'] ?? 0),
+                'credit_given'            => (float)($delRes['credit_given'] ?? 0),
+                'returns_value'           => (float)($delRes['return_value'] ?? 0),
+                'pending_returns'         => (int)($retRes['pending_items'] ?? 0),
+                'verified_returns'        => (int)($retRes['verified_items'] ?? 0),
+                'recovery_count'          => (int)($recRes['count_all'] ?? 0),
+                'recovery_amount'         => (float)($recRes['amount_all'] ?? 0),
+                'recovery_pending_count'  => (int)($recRes['pending_cnt'] ?? 0),
+                'recovery_pending_amount' => (float)($recRes['pending_amt'] ?? 0),
+                'market_credit'           => $marketCredit,
+                'pending_approvals_count' => $pendingApprovalsCount,
             ]);
             break;
 

@@ -41,32 +41,44 @@ if (!can_access_mobile_app()) {
 $pageTitle = 'Field Sales & Delivery Mobile App';
 $activeUser = current_user();
 
-$mobCanHomeKpis       = has_permission('mobile_home_kpis');
-$mobCanOrderBook      = has_permission('mobile_order_book');
-$mobCanPricingMode    = has_permission('mobile_order_pricing_mode');
-$mobCanFreeLoose      = has_permission('mobile_order_free_loose');
-$mobCanDeliveryView   = has_permission('mobile_delivery_view');
-$mobCanDeliveryUpdate = has_permission('mobile_delivery_update');
-$mobCanReturnsView    = has_any_permission(['mobile_returns_view', 'mobile_returns_create']);
-$mobCanReturnsCreate  = has_permission('mobile_returns_create');
-$mobCanVerifyWh       = has_permission('mobile_verify_warehouse');
-$mobCanVerifyCashier  = has_permission('mobile_verify_cashier');
-$mobCanVerify         = $mobCanVerifyWh || $mobCanVerifyCashier;
-$mobCanSwitchStaff    = has_permission('mobile_switch_staff') || can_access_erp();
+$mobCanHomeKpis         = has_permission('mobile_home_kpis');
+$mobCanOrderBook        = has_permission('mobile_order_book');
+$mobCanPricingMode      = has_permission('mobile_order_pricing_mode');
+$mobCanFreeLoose        = has_permission('mobile_order_free_loose');
+$mobCanBookerAnalytics  = has_permission('mobile_booker_analytics');
+$mobCanDeliveryView     = has_permission('mobile_delivery_view');
+$mobCanDeliveryUpdate   = has_permission('mobile_delivery_update');
+$mobCanDeliveryHandover = has_permission('mobile_delivery_handover');
+$mobCanRecoveryView     = has_any_permission(['mobile_recovery_view', 'mobile_recovery_collect']);
+$mobCanRecoveryCollect  = has_permission('mobile_recovery_collect');
+$mobCanReturnsView      = has_any_permission(['mobile_returns_view', 'mobile_returns_create']);
+$mobCanReturnsCreate    = has_permission('mobile_returns_create');
+$mobCanVerifyWh         = has_permission('mobile_verify_warehouse');
+$mobCanVerifyCashier    = has_permission('mobile_verify_cashier');
+$mobCanReportsView      = has_permission('mobile_reports_view');
+$mobCanReviewApprovals  = has_any_permission(['mobile_verify_cashier', 'mobile_reports_view', 'settlements_create', 'payments_manage']);
+$mobCanVerify           = $mobCanVerifyWh || $mobCanVerifyCashier || $mobCanReviewApprovals;
+$mobCanSwitchStaff      = has_permission('mobile_switch_staff') || can_access_erp();
 
 $mobilePermissionsPayload = [
-    'home_kpis'        => $mobCanHomeKpis,
-    'order_book'       => $mobCanOrderBook,
-    'order_pricing'    => $mobCanPricingMode,
-    'order_free_loose' => $mobCanFreeLoose,
-    'delivery_view'    => $mobCanDeliveryView,
-    'delivery_update'  => $mobCanDeliveryUpdate,
-    'returns_view'     => $mobCanReturnsView,
-    'returns_create'   => $mobCanReturnsCreate,
-    'verify_warehouse' => $mobCanVerifyWh,
-    'verify_cashier'   => $mobCanVerifyCashier,
-    'verify_any'       => $mobCanVerify,
-    'switch_staff'     => $mobCanSwitchStaff,
+    'home_kpis'         => $mobCanHomeKpis,
+    'order_book'        => $mobCanOrderBook,
+    'order_pricing'     => $mobCanPricingMode,
+    'order_free_loose'  => $mobCanFreeLoose,
+    'booker_analytics'  => $mobCanBookerAnalytics,
+    'delivery_view'     => $mobCanDeliveryView,
+    'delivery_update'   => $mobCanDeliveryUpdate,
+    'delivery_handover' => $mobCanDeliveryHandover,
+    'recovery_view'     => $mobCanRecoveryView,
+    'recovery_collect'  => $mobCanRecoveryCollect,
+    'returns_view'      => $mobCanReturnsView,
+    'returns_create'    => $mobCanReturnsCreate,
+    'verify_warehouse'  => $mobCanVerifyWh,
+    'verify_cashier'    => $mobCanVerifyCashier,
+    'reports_view'      => $mobCanReportsView,
+    'review_approvals'  => $mobCanReviewApprovals,
+    'verify_any'        => $mobCanVerify,
+    'switch_staff'      => $mobCanSwitchStaff,
 ];
 ?>
 <!DOCTYPE html>
@@ -550,7 +562,10 @@ $mobilePermissionsPayload = [
             box-shadow: 0 -2px 10px rgba(0,0,0,0.04);
             max-width: 600px;
             margin: 0 auto;
+            overflow-x: auto;
+            scrollbar-width: none;
         }
+        .app-bottom-nav::-webkit-scrollbar { display: none; }
 
         .nav-item-btn {
             display: flex;
@@ -559,20 +574,63 @@ $mobilePermissionsPayload = [
             justify-content: center;
             color: #64748b;
             text-decoration: none;
-            font-size: 11px;
+            font-size: 10px;
             font-weight: 600;
-            flex: 1;
-            min-width: 0;
+            flex: 1 0 auto;
+            min-width: 62px;
+            padding: 0 6px;
+            white-space: nowrap;
             height: 100%;
             border: none;
             background: transparent;
             cursor: pointer;
             transition: color 0.15s ease;
+            position: relative;
+        }
+
+        .nav-badge-count {
+            position: absolute;
+            top: 6px;
+            right: 10px;
+            background: #ef4444;
+            color: #fff;
+            font-size: 9px;
+            font-weight: 700;
+            border-radius: 99px;
+            padding: 1px 5px;
+            line-height: 1.2;
+        }
+
+        .chart-svg-wrap {
+            width: 100%;
+            overflow-x: auto;
+            background: #f8fafc;
+            border: 1px solid var(--app-border);
+            border-radius: 12px;
+            padding: 10px 8px 6px;
         }
 
         .nav-item-btn i {
             font-size: 20px;
             margin-bottom: 2px;
+        }
+
+        .app-bottom-nav.nav-dense {
+            justify-content: space-between;
+            padding: 0 2px;
+        }
+        .app-bottom-nav.nav-dense .nav-item-btn {
+            flex: 1 1 0;
+            min-width: 0;
+            padding: 0 2px;
+            font-size: 9px;
+        }
+        .app-bottom-nav.nav-dense .nav-item-btn i {
+            font-size: 16px;
+        }
+        .app-bottom-nav.nav-dense .nav-badge-count {
+            top: 4px;
+            right: 4px;
         }
 
         .nav-item-btn.active {
@@ -781,9 +839,12 @@ $mobilePermissionsPayload = [
         <?php if ($mobCanHomeKpis): ?>
         <?php
         $statCardCount = ($mobCanOrderBook ? 1 : 0)
+            + ($mobCanBookerAnalytics ? 1 : 0)
             + (($mobCanDeliveryView || $mobCanVerifyCashier) ? 1 : 0)
             + ($mobCanDeliveryView ? 1 : 0)
-            + (($mobCanReturnsView || $mobCanVerifyWh) ? 1 : 0);
+            + ($mobCanRecoveryView ? 1 : 0)
+            + (($mobCanReturnsView || $mobCanVerifyWh) ? 1 : 0)
+            + ($mobCanReviewApprovals ? 1 : 0);
         $statIndex = 0;
         ?>
         <!-- Stat Counters (Filtered by Enabled Modules) -->
@@ -801,6 +862,19 @@ $mobilePermissionsPayload = [
             </div>
             <?php endif; ?>
 
+            <?php if ($mobCanBookerAnalytics): $statIndex++; ?>
+            <div class="app-stat-card <?= ($statCardCount > 1 && $statCardCount % 2 === 1 && $statIndex === $statCardCount) ? 'span-full' : '' ?>" onclick="switchTab('bookerstats')" style="cursor:pointer;">
+                <div class="app-stat-icon bg-danger bg-opacity-10 text-danger">
+                    <i class="bi bi-wallet2"></i>
+                </div>
+                <div class="min-w-0">
+                    <div class="text-muted" style="font-size: 11px;">Market Udhaar</div>
+                    <div class="fw-bold fs-6 text-danger" id="statMarketCredit">Rs. 0</div>
+                    <small class="text-muted fw-bold">Tap for Analytics</small>
+                </div>
+            </div>
+            <?php endif; ?>
+
             <?php if ($mobCanDeliveryView || $mobCanVerifyCashier): $statIndex++; ?>
             <div class="app-stat-card <?= ($statCardCount > 1 && $statCardCount % 2 === 1 && $statIndex === $statCardCount) ? 'span-full' : '' ?>">
                 <div class="app-stat-icon bg-success bg-opacity-10 text-success">
@@ -809,7 +883,7 @@ $mobilePermissionsPayload = [
                 <div class="min-w-0">
                     <div class="text-muted" style="font-size: 11px;">Cash Collected</div>
                     <div class="fw-bold fs-6" id="statCashColl">Rs. 0</div>
-                    <small class="text-success fw-bold">Cash in Hand</small>
+                    <small class="text-success fw-bold" id="statExcessSub">Cash in Hand</small>
                 </div>
             </div>
             <?php endif; ?>
@@ -827,6 +901,19 @@ $mobilePermissionsPayload = [
             </div>
             <?php endif; ?>
 
+            <?php if ($mobCanRecoveryView): $statIndex++; ?>
+            <div class="app-stat-card <?= ($statCardCount > 1 && $statCardCount % 2 === 1 && $statIndex === $statCardCount) ? 'span-full' : '' ?>" onclick="switchTab('recovery')" style="cursor:pointer;">
+                <div class="app-stat-icon bg-success bg-opacity-10 text-success">
+                    <i class="bi bi-cash-coin"></i>
+                </div>
+                <div class="min-w-0">
+                    <div class="text-muted" style="font-size: 11px;">Today Recoveries</div>
+                    <div class="fw-bold fs-6" id="statRecoveryAmt">Rs. 0</div>
+                    <small class="text-warning fw-bold" id="statRecoveryPending">0 Pending Approval</small>
+                </div>
+            </div>
+            <?php endif; ?>
+
             <?php if ($mobCanReturnsView || $mobCanVerifyWh): $statIndex++; ?>
             <div class="app-stat-card <?= ($statCardCount > 1 && $statCardCount % 2 === 1 && $statIndex === $statCardCount) ? 'span-full' : '' ?>">
                 <div class="app-stat-icon bg-warning bg-opacity-10 text-warning">
@@ -839,15 +926,31 @@ $mobilePermissionsPayload = [
                 </div>
             </div>
             <?php endif; ?>
+
+            <?php if ($mobCanReviewApprovals): $statIndex++; ?>
+            <div class="app-stat-card <?= ($statCardCount > 1 && $statCardCount % 2 === 1 && $statIndex === $statCardCount) ? 'span-full' : '' ?>" onclick="switchTab('verify'); switchVerifySubTab('approvals');" style="cursor:pointer;">
+                <div class="app-stat-icon bg-warning bg-opacity-10 text-warning">
+                    <i class="bi bi-hourglass-split"></i>
+                </div>
+                <div class="min-w-0">
+                    <div class="text-muted" style="font-size: 11px;">Head Office Queue</div>
+                    <div class="fw-bold fs-6 text-danger" id="statPendingApprovals">0 Pending</div>
+                    <small class="text-primary fw-bold">Tap to Approve</small>
+                </div>
+            </div>
+            <?php endif; ?>
         </div>
         <?php endif; ?>
 
         <!-- Quick Action Buttons -->
         <?php
         $actionCount = ($mobCanOrderBook ? 1 : 0)
+            + ($mobCanBookerAnalytics ? 1 : 0)
             + ($mobCanDeliveryView ? 1 : 0)
+            + ($mobCanRecoveryView ? 1 : 0)
             + ($mobCanReturnsView ? 1 : 0)
-            + ($mobCanVerify ? 1 : 0);
+            + ($mobCanVerify ? 1 : 0)
+            + ($mobCanReportsView ? 1 : 0);
         $actionIdx = 0;
         ?>
         <h6 class="fw-bold mb-2 text-navy"><i class="bi bi-lightning-charge me-1 text-warning"></i> Quick Actions</h6>
@@ -864,6 +967,18 @@ $mobilePermissionsPayload = [
             </div>
             <?php endif; ?>
 
+            <?php if ($mobCanBookerAnalytics): $actionIdx++; ?>
+            <div class="action-btn <?= ($actionCount === 1 || ($actionCount % 2 === 1 && $actionIdx === $actionCount)) ? 'span-full' : '' ?>" onclick="switchTab('bookerstats')">
+                <div class="action-icon bg-info bg-opacity-10 text-info">
+                    <i class="bi bi-graph-up-arrow"></i>
+                </div>
+                <div>
+                    <span class="d-block">My Performance</span>
+                    <small class="text-muted fw-normal" style="font-size: 10px;">Charts &amp; Market Credit</small>
+                </div>
+            </div>
+            <?php endif; ?>
+
             <?php if ($mobCanDeliveryView): $actionIdx++; ?>
             <div class="action-btn <?= ($actionCount === 1 || ($actionCount % 2 === 1 && $actionIdx === $actionCount)) ? 'span-full' : '' ?>" onclick="switchTab('delivery')">
                 <div class="action-icon bg-success bg-opacity-10 text-success">
@@ -871,7 +986,19 @@ $mobilePermissionsPayload = [
                 </div>
                 <div>
                     <span class="d-block">Delivery Sheet</span>
-                    <small class="text-muted fw-normal" style="font-size: 10px;">Field Run &amp; Recoveries</small>
+                    <small class="text-muted fw-normal" style="font-size: 10px;">Field Run &amp; Handover</small>
+                </div>
+            </div>
+            <?php endif; ?>
+
+            <?php if ($mobCanRecoveryView): $actionIdx++; ?>
+            <div class="action-btn <?= ($actionCount === 1 || ($actionCount % 2 === 1 && $actionIdx === $actionCount)) ? 'span-full' : '' ?>" onclick="switchTab('recovery')">
+                <div class="action-icon bg-success bg-opacity-10 text-success">
+                    <i class="bi bi-currency-exchange"></i>
+                </div>
+                <div>
+                    <span class="d-block">Field Recovery</span>
+                    <small class="text-muted fw-normal" style="font-size: 10px;">Collect Customer Cash</small>
                 </div>
             </div>
             <?php endif; ?>
@@ -894,16 +1021,26 @@ $mobilePermissionsPayload = [
                     <i class="bi bi-shield-check"></i>
                 </div>
                 <div>
-                    <span class="d-block">Verify &amp; Settle</span>
-                    <small class="text-muted fw-normal" style="font-size: 10px;">
-                        <?= ($mobCanVerifyWh && $mobCanVerifyCashier) ? 'Warehouse &amp; Cashier' : ($mobCanVerifyWh ? 'Warehouse Stock' : 'Cashier Handover') ?>
-                    </small>
+                    <span class="d-block">Verify &amp; Approve</span>
+                    <small class="text-muted fw-normal" style="font-size: 10px;">Handovers, Recoveries &amp; Stock</small>
+                </div>
+            </div>
+            <?php endif; ?>
+
+            <?php if ($mobCanReportsView): $actionIdx++; ?>
+            <div class="action-btn <?= ($actionCount === 1 || ($actionCount % 2 === 1 && $actionIdx === $actionCount)) ? 'span-full' : '' ?>" onclick="switchTab('reports')">
+                <div class="action-icon bg-primary bg-opacity-10 text-primary">
+                    <i class="bi bi-bar-chart-line"></i>
+                </div>
+                <div>
+                    <span class="d-block">Executive Reports</span>
+                    <small class="text-muted fw-normal" style="font-size: 10px;">Closing, Credit, Stock &amp; P&amp;L</small>
                 </div>
             </div>
             <?php endif; ?>
         </div>
 
-        <?php if (!$mobCanOrderBook && !$mobCanDeliveryView && !$mobCanReturnsView && !$mobCanVerify): ?>
+        <?php if (!$mobCanOrderBook && !$mobCanBookerAnalytics && !$mobCanDeliveryView && !$mobCanRecoveryView && !$mobCanReturnsView && !$mobCanVerify && !$mobCanReportsView): ?>
         <div class="app-card text-center text-muted small">
             No mobile operations are enabled for your role yet. Ask your administrator to enable Mobile App tabs in Roles &amp; Permissions.
         </div>
@@ -1026,7 +1163,7 @@ $mobilePermissionsPayload = [
             </select>
         </div>
 
-        <!-- Progress Overview -->
+        <!-- Progress Overview + Handover Approval Status -->
         <div class="app-card mb-2" id="runProgressCard" style="display: none;">
             <div class="d-flex justify-content-between align-items-center mb-1">
                 <span class="small fw-bold">Route Progress:</span>
@@ -1035,10 +1172,27 @@ $mobilePermissionsPayload = [
             <div class="progress mb-2" style="height: 8px;">
                 <div class="progress-bar bg-success" id="runProgressBar" style="width: 0%"></div>
             </div>
-            <div class="d-flex justify-content-between text-muted" style="font-size: 11px;">
-                <span>Total Bills: <strong class="text-dark" id="runTotalAmount">Rs. 0</strong></span>
-                <span>Collected: <strong class="text-success" id="runTotalCash">Rs. 0</strong></span>
-                <span>Returns: <strong class="text-warning" id="runTotalReturn">Rs. 0</strong></span>
+            <div class="d-flex justify-content-between text-muted mb-2" style="font-size: 11px;">
+                <span>Bills: <strong class="text-dark" id="runTotalAmount">Rs. 0</strong></span>
+                <span>Cash: <strong class="text-success" id="runTotalCash">Rs. 0</strong></span>
+                <span>Excess Ledger: <strong class="text-primary" id="runTotalExcess">Rs. 0</strong></span>
+                <span>Ret: <strong class="text-warning" id="runTotalReturn">Rs. 0</strong></span>
+            </div>
+            <div id="runHandoverBanner"></div>
+            <div id="runHandoverSubmitBox" class="mt-2 pt-2 border-top" style="display: none;">
+                <div class="row g-2 align-items-center">
+                    <div class="col-5">
+                        <label class="form-label mb-0 text-muted" style="font-size:10px;">Cash Handed Over</label>
+                        <input type="number" step="0.01" class="form-control form-control-sm fw-bold text-success" id="handoverCashDeclaredInput" placeholder="0.00">
+                    </div>
+                    <div class="col-7">
+                        <label class="form-label mb-0 text-muted" style="font-size:10px;">Handover Note</label>
+                        <input type="text" class="form-control form-control-sm" id="handoverNotesInput" placeholder="Evening cash handed over">
+                    </div>
+                </div>
+                <button class="btn btn-sm btn-success w-100 fw-bold mt-2" onclick="submitDeliveryHandover()">
+                    <i class="bi bi-send-check me-1"></i> Submit Cash Handover for Head Office Approval
+                </button>
             </div>
         </div>
 
@@ -1073,31 +1227,52 @@ $mobilePermissionsPayload = [
     <?php endif; ?>
 
     <!-- ================================================================= -->
-    <!-- TAB 5: WAREHOUSE & CASHIER VERIFICATION                           -->
+    <!-- TAB 5: WAREHOUSE, CASHIER & HEAD OFFICE APPROVALS                 -->
     <!-- ================================================================= -->
     <?php if ($mobCanVerify): ?>
     <div class="tab-pane" id="tab-verify">
         <div class="app-card mb-3">
-            <ul class="nav nav-pills nav-fill mb-3" id="verifyTabs">
+            <ul class="nav nav-pills nav-fill mb-3" id="verifyTabs" style="font-size:12px;">
+                <?php if ($mobCanReviewApprovals): ?>
+                <li class="nav-item">
+                    <button class="nav-link active py-2 fw-bold" id="btnTabApprovals" onclick="switchVerifySubTab('approvals')">
+                        <i class="bi bi-hourglass-split me-1"></i> Approvals <span class="badge bg-danger ms-1" id="verifyApprovalsBadge" style="display:none;">0</span>
+                    </button>
+                </li>
+                <?php endif; ?>
                 <?php if ($mobCanVerifyWh): ?>
                 <li class="nav-item">
-                    <button class="nav-link active py-2 fw-bold" id="btnTabWh" onclick="switchVerifySubTab('wh')">
-                        <i class="bi bi-box-seam me-1"></i> Warehouse Stock
+                    <button class="nav-link <?= !$mobCanReviewApprovals ? 'active' : '' ?> py-2 fw-bold" id="btnTabWh" onclick="switchVerifySubTab('wh')">
+                        <i class="bi bi-box-seam me-1"></i> Warehouse
                     </button>
                 </li>
                 <?php endif; ?>
                 <?php if ($mobCanVerifyCashier): ?>
                 <li class="nav-item">
-                    <button class="nav-link <?= !$mobCanVerifyWh ? 'active' : '' ?> py-2 fw-bold" id="btnTabCashier" onclick="switchVerifySubTab('cashier')">
-                        <i class="bi bi-cash-coin me-1"></i> Cashier Handover
+                    <button class="nav-link <?= (!$mobCanReviewApprovals && !$mobCanVerifyWh) ? 'active' : '' ?> py-2 fw-bold" id="btnTabCashier" onclick="switchVerifySubTab('cashier')">
+                        <i class="bi bi-cash-coin me-1"></i> Cashier
                     </button>
                 </li>
                 <?php endif; ?>
             </ul>
 
+            <?php if ($mobCanReviewApprovals): ?>
+            <!-- SUB-TAB 0: HEAD OFFICE PENDING APPROVALS QUEUE -->
+            <div id="subtab-approvals">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <span class="small fw-bold text-navy">Pending Handovers &amp; Field Recoveries</span>
+                    <button class="btn btn-xs btn-outline-primary rounded-pill" onclick="loadPendingApprovalsQueue()">
+                        <i class="bi bi-arrow-clockwise"></i> Refresh
+                    </button>
+                </div>
+                <div id="pendingHandoversQueue" class="mb-3"></div>
+                <div id="pendingRecoveriesQueue"></div>
+            </div>
+            <?php endif; ?>
+
             <?php if ($mobCanVerifyWh): ?>
             <!-- SUB-TAB 1: WAREHOUSE VERIFICATION -->
-            <div id="subtab-wh">
+            <div id="subtab-wh" style="display: <?= !$mobCanReviewApprovals ? 'block' : 'none' ?>;">
                 <div class="alert alert-info py-2 px-3 small mb-3">
                     <i class="bi bi-info-circle me-1"></i> <strong>Warehouse Incharge:</strong> Inspect the returned stock brought back by the delivery salesman and confirm items into warehouse inventory.
                 </div>
@@ -1114,7 +1289,7 @@ $mobilePermissionsPayload = [
 
             <?php if ($mobCanVerifyCashier): ?>
             <!-- SUB-TAB 2: CASHIER HANDOVER & SETTLEMENT -->
-            <div id="subtab-cashier" style="display: <?= !$mobCanVerifyWh ? 'block' : 'none' ?>;">
+            <div id="subtab-cashier" style="display: <?= (!$mobCanReviewApprovals && !$mobCanVerifyWh) ? 'block' : 'none' ?>;">
                 <div class="alert alert-warning py-2 px-3 small mb-3">
                     <i class="bi bi-shield-check me-1"></i> <strong>Cashier:</strong> Verify physical cash handed over by salesman against delivery collections to reconcile and close route.
                 </div>
@@ -1132,8 +1307,12 @@ $mobilePermissionsPayload = [
                         <strong id="cTotBills">Rs. 0</strong>
                     </div>
                     <div class="d-flex justify-content-between mb-1 text-success">
-                        <span>Salesman Collected Cash:</span>
+                        <span>Salesman Collected Cash (Incl. Excess):</span>
                         <strong id="cTotCash">Rs. 0</strong>
+                    </div>
+                    <div class="d-flex justify-content-between mb-1 text-primary">
+                        <span>Excess Saved to Customer Ledger:</span>
+                        <strong id="cTotExcess">Rs. 0</strong>
                     </div>
                     <div class="d-flex justify-content-between mb-1 text-primary">
                         <span>Credit Allowed:</span>
@@ -1155,12 +1334,217 @@ $mobilePermissionsPayload = [
                     <label class="form-label small fw-bold">Remarks / Settlement Notes:</label>
                     <input type="text" class="app-input" id="cashierRemarks" placeholder="e.g., Full cash verified and received...">
                     <button class="btn-app-primary" onclick="submitCashierHandover()">
-                        <i class="bi bi-check-circle me-1"></i> Confirm Cash Handover & Close Route
+                        <i class="bi bi-check-circle me-1"></i> Approve Cash Handover &amp; Close Route
                     </button>
                 </div>
             </div>
             <?php endif; ?>
         </div>
+    </div>
+    <?php endif; ?>
+
+    <!-- ================================================================= -->
+    <!-- TAB 6: ORDER BOOKER PERFORMANCE & MARKET CREDIT ANALYTICS         -->
+    <!-- ================================================================= -->
+    <?php if ($mobCanBookerAnalytics): ?>
+    <div class="tab-pane" id="tab-bookerstats">
+        <div class="app-card mb-2">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <h6 class="fw-bold mb-0"><i class="bi bi-graph-up-arrow text-primary me-1"></i> Booker Performance &amp; Udhaar</h6>
+                <div class="d-flex gap-1">
+                    <button class="btn btn-xs btn-outline-primary rounded-pill" onclick="setBookerPreset('7d')">7D</button>
+                    <button class="btn btn-xs btn-outline-primary rounded-pill" onclick="setBookerPreset('14d')">14D</button>
+                    <button class="btn btn-xs btn-outline-primary rounded-pill" onclick="setBookerPreset('month')">Month</button>
+                </div>
+            </div>
+            <div class="row g-2 align-items-end">
+                <div class="col-5">
+                    <label class="form-label mb-0 text-muted" style="font-size:10px;">From Date</label>
+                    <input type="date" class="form-control form-control-sm" id="bkFromDate" value="<?= date('Y-m-d', strtotime('-13 days')) ?>" onchange="loadBookerDashboard()">
+                </div>
+                <div class="col-5">
+                    <label class="form-label mb-0 text-muted" style="font-size:10px;">To Date</label>
+                    <input type="date" class="form-control form-control-sm" id="bkToDate" value="<?= date('Y-m-d') ?>" onchange="loadBookerDashboard()">
+                </div>
+                <div class="col-2">
+                    <button class="btn btn-sm btn-primary w-100 px-1" onclick="loadBookerDashboard()" title="Apply Filter"><i class="bi bi-funnel"></i></button>
+                </div>
+            </div>
+            <?php if ($mobCanSwitchStaff): ?>
+            <div class="mt-2">
+                <select class="form-select form-select-sm" id="bkStaffFilter" onchange="loadBookerDashboard()">
+                    <option value="0">-- All Order Bookers --</option>
+                </select>
+            </div>
+            <?php endif; ?>
+        </div>
+
+        <div class="app-stat-grid mb-2">
+            <div class="app-stat-card">
+                <div class="app-stat-icon bg-primary bg-opacity-10 text-primary"><i class="bi bi-receipt"></i></div>
+                <div>
+                    <div class="text-muted" style="font-size:11px;">Orders Booked</div>
+                    <div class="fw-bold fs-6" id="bkKpiCount">0</div>
+                    <small class="text-primary fw-bold" id="bkKpiCartons">0 Ctns</small>
+                </div>
+            </div>
+            <div class="app-stat-card">
+                <div class="app-stat-icon bg-success bg-opacity-10 text-success"><i class="bi bi-cash"></i></div>
+                <div>
+                    <div class="text-muted" style="font-size:11px;">Booking Value</div>
+                    <div class="fw-bold fs-6 text-success" id="bkKpiValue">Rs. 0</div>
+                    <small class="text-muted" id="bkKpiAvg">Avg: Rs. 0</small>
+                </div>
+            </div>
+            <div class="app-stat-card span-full">
+                <div class="app-stat-icon bg-danger bg-opacity-10 text-danger"><i class="bi bi-wallet2"></i></div>
+                <div class="d-flex justify-content-between align-items-center w-100">
+                    <div>
+                        <div class="text-muted" style="font-size:11px;">Company Money in Market (Assigned Udhaar)</div>
+                        <div class="fw-bold fs-5 text-danger" id="bkKpiMarketCredit">Rs. 0</div>
+                    </div>
+                    <span class="badge bg-danger-subtle text-danger" id="bkKpiDebtorShops">0 Shops</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Daily Chart -->
+        <div class="app-card mb-2">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <span class="small fw-bold text-navy"><i class="bi bi-bar-chart-fill text-primary me-1"></i> Daily Booking Trend</span>
+                <span class="small text-muted" id="bkChartRangeLabel">Last 14 Days</span>
+            </div>
+            <div class="chart-svg-wrap" id="bkChartContainer">
+                <div class="text-center text-muted small py-3">Loading chart...</div>
+            </div>
+            <div class="d-flex flex-wrap gap-1 mt-2" id="bkStatusChips"></div>
+        </div>
+
+        <!-- Orders vs Debtor Shops Sub-Tabs -->
+        <div class="app-card">
+            <ul class="nav nav-pills nav-fill mb-2" style="font-size:12px;">
+                <li class="nav-item">
+                    <button class="nav-link active py-1 fw-bold" id="btnBkSubOrders" onclick="switchBookerSubTab('orders')">Booked Orders</button>
+                </li>
+                <li class="nav-item">
+                    <button class="nav-link py-1 fw-bold" id="btnBkSubDebtors" onclick="switchBookerSubTab('debtors')">Market Udhaar Shops</button>
+                </li>
+            </ul>
+            <div id="bkSubOrdersPane">
+                <select class="form-select form-select-sm mb-2" id="bkOrderStatusFilter" onchange="loadBookerDashboard()">
+                    <option value="">All Statuses</option>
+                    <option value="confirmed">Confirmed</option>
+                    <option value="loaded">Loaded / Van</option>
+                    <option value="delivered">Delivered</option>
+                    <option value="draft">Draft</option>
+                    <option value="cancelled">Cancelled</option>
+                </select>
+                <div id="bkOrdersList"><div class="text-center text-muted small py-3">Loading orders...</div></div>
+            </div>
+            <div id="bkSubDebtorsPane" style="display:none;">
+                <div id="bkDebtorsList"><div class="text-center text-muted small py-3">Loading market debtors...</div></div>
+            </div>
+        </div>
+    </div>
+    <?php endif; ?>
+
+    <!-- ================================================================= -->
+    <!-- TAB 7: FIELD RECOVERY & EXTRA CUSTOMER PAYMENTS                   -->
+    <!-- ================================================================= -->
+    <?php if ($mobCanRecoveryView): ?>
+    <div class="tab-pane" id="tab-recovery">
+        <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
+            <div>
+                <h6 class="fw-bold mb-0"><i class="bi bi-currency-exchange text-success me-1"></i> Field Recovery</h6>
+                <small class="text-muted">Collect customer udhaar &amp; extra payments</small>
+            </div>
+            <?php if ($mobCanRecoveryCollect): ?>
+            <button class="btn btn-sm btn-success fw-bold rounded-pill px-3" onclick="openRecoveryModal()">
+                <i class="bi bi-plus-circle me-1"></i> Collect Cash
+            </button>
+            <?php endif; ?>
+        </div>
+
+        <div class="app-card mb-2">
+            <ul class="nav nav-pills nav-fill mb-2" style="font-size:12px;">
+                <li class="nav-item">
+                    <button class="nav-link active py-1 fw-bold" id="btnRecSubDebtors" onclick="switchRecoverySubTab('debtors')">Market Debtors</button>
+                </li>
+                <li class="nav-item">
+                    <button class="nav-link py-1 fw-bold" id="btnRecSubHistory" onclick="switchRecoverySubTab('history')">Submissions &amp; Status</button>
+                </li>
+            </ul>
+
+            <div id="recSubDebtorsPane">
+                <div class="row g-2 mb-2">
+                    <div class="col-7">
+                        <input type="text" class="form-control form-control-sm" id="recDebtorSearch" placeholder="Search shop, phone..." oninput="filterDebtorCustomers()">
+                    </div>
+                    <div class="col-5">
+                        <select class="form-select form-select-sm" id="recAreaFilter" onchange="loadDebtorCustomers()">
+                            <option value="0">All Routes</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="form-check form-switch mb-2" style="font-size:12px;">
+                    <input class="form-check-input" type="checkbox" id="recDebtorsOnlyToggle" checked onchange="loadDebtorCustomers()">
+                    <label class="form-check-label text-muted" for="recDebtorsOnlyToggle">Show only shops with Udhaar balance &gt; 0</label>
+                </div>
+                <div id="recDebtorsList"><div class="text-center text-muted small py-3">Loading market debtors...</div></div>
+            </div>
+
+            <div id="recSubHistoryPane" style="display:none;">
+                <select class="form-select form-select-sm mb-2" id="recStatusFilter" onchange="loadFieldRecoveries()">
+                    <option value="">All Statuses</option>
+                    <option value="pending_approval">Pending Head Office Approval</option>
+                    <option value="approved">Approved &amp; Posted</option>
+                    <option value="rejected">Rejected</option>
+                </select>
+                <div id="recHistoryList"><div class="text-center text-muted small py-3">Loading recovery submissions...</div></div>
+            </div>
+        </div>
+    </div>
+    <?php endif; ?>
+
+    <!-- ================================================================= -->
+    <!-- TAB 8: SUPER ADMIN EXECUTIVE MOBILE REPORTS                       -->
+    <!-- ================================================================= -->
+    <?php if ($mobCanReportsView): ?>
+    <div class="tab-pane" id="tab-reports">
+        <div class="app-card mb-2">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <h6 class="fw-bold mb-0"><i class="bi bi-bar-chart-line text-primary me-1"></i> Executive Mobile Reports</h6>
+                <div class="d-flex gap-1">
+                    <button class="btn btn-xs btn-outline-primary rounded-pill" onclick="setReportPreset('today')">Today</button>
+                    <button class="btn btn-xs btn-outline-primary rounded-pill" onclick="setReportPreset('7d')">7D</button>
+                    <button class="btn btn-xs btn-outline-primary rounded-pill" onclick="setReportPreset('month')">Month</button>
+                </div>
+            </div>
+            <div class="row g-2 align-items-end mb-2">
+                <div class="col-5">
+                    <label class="form-label mb-0 text-muted" style="font-size:10px;">From Date</label>
+                    <input type="date" class="form-control form-control-sm" id="rptFromDate" value="<?= date('Y-m-01') ?>" onchange="loadAdminReports()">
+                </div>
+                <div class="col-5">
+                    <label class="form-label mb-0 text-muted" style="font-size:10px;">To Date</label>
+                    <input type="date" class="form-control form-control-sm" id="rptToDate" value="<?= date('Y-m-d') ?>" onchange="loadAdminReports()">
+                </div>
+                <div class="col-2">
+                    <button class="btn btn-sm btn-primary w-100 px-1" onclick="loadAdminReports()"><i class="bi bi-funnel"></i></button>
+                </div>
+            </div>
+            <ul class="nav nav-pills nav-fill" style="font-size:11px;">
+                <li class="nav-item"><button class="nav-link active py-1 fw-bold" id="btnRptClosing" onclick="switchReportSubTab('closing')">Closing</button></li>
+                <li class="nav-item"><button class="nav-link py-1 fw-bold" id="btnRptBookers" onclick="switchReportSubTab('bookers')">Bookers</button></li>
+                <li class="nav-item"><button class="nav-link py-1 fw-bold" id="btnRptCredit" onclick="switchReportSubTab('credit')">Credit</button></li>
+                <li class="nav-item"><button class="nav-link py-1 fw-bold" id="btnRptStock" onclick="switchReportSubTab('stock')">Stock &amp; P&amp;L</button></li>
+            </ul>
+        </div>
+
+        <div id="rptSubClosing"></div>
+        <div id="rptSubBookers" style="display:none;"></div>
+        <div id="rptSubCredit" style="display:none;"></div>
+        <div id="rptSubStock" style="display:none;"></div>
     </div>
     <?php endif; ?>
 
@@ -1179,8 +1563,13 @@ $mobilePermissionsPayload = [
 </div>
 <?php endif; ?>
 
+<?php
+$navCount = 1 + ($mobCanOrderBook ? 1 : 0) + ($mobCanBookerAnalytics ? 1 : 0)
+    + ($mobCanDeliveryView ? 1 : 0) + ($mobCanRecoveryView ? 1 : 0)
+    + ($mobCanReturnsView ? 1 : 0) + ($mobCanVerify ? 1 : 0) + ($mobCanReportsView ? 1 : 0);
+?>
 <!-- Bottom Navigation Bar -->
-<nav class="app-bottom-nav">
+<nav class="app-bottom-nav <?= $navCount >= 6 ? 'nav-dense' : '' ?>">
     <button class="nav-item-btn active" id="btnNavHome" onclick="switchTab('home')">
         <i class="bi bi-house-door"></i>
         <span>Home</span>
@@ -1191,10 +1580,22 @@ $mobilePermissionsPayload = [
         <span>Book Order</span>
     </button>
     <?php endif; ?>
+    <?php if ($mobCanBookerAnalytics): ?>
+    <button class="nav-item-btn" id="btnNavBookerstats" onclick="switchTab('bookerstats')">
+        <i class="bi bi-graph-up-arrow"></i>
+        <span>Progress</span>
+    </button>
+    <?php endif; ?>
     <?php if ($mobCanDeliveryView): ?>
     <button class="nav-item-btn" id="btnNavDelivery" onclick="switchTab('delivery')">
         <i class="bi bi-truck"></i>
         <span>Delivery</span>
+    </button>
+    <?php endif; ?>
+    <?php if ($mobCanRecoveryView): ?>
+    <button class="nav-item-btn" id="btnNavRecovery" onclick="switchTab('recovery')">
+        <i class="bi bi-currency-exchange"></i>
+        <span>Recovery</span>
     </button>
     <?php endif; ?>
     <?php if ($mobCanReturnsView): ?>
@@ -1206,7 +1607,14 @@ $mobilePermissionsPayload = [
     <?php if ($mobCanVerify): ?>
     <button class="nav-item-btn" id="btnNavVerify" onclick="switchTab('verify')">
         <i class="bi bi-shield-check"></i>
-        <span>Verify</span>
+        <span><?= $mobCanReviewApprovals ? 'Approvals' : 'Verify' ?></span>
+        <span class="nav-badge-count" id="navApprovalsBadge" style="display:none;">0</span>
+    </button>
+    <?php endif; ?>
+    <?php if ($mobCanReportsView): ?>
+    <button class="nav-item-btn" id="btnNavReports" onclick="switchTab('reports')">
+        <i class="bi bi-bar-chart-line"></i>
+        <span>Reports</span>
     </button>
     <?php endif; ?>
 </nav>
@@ -1345,6 +1753,9 @@ $mobilePermissionsPayload = [
         <div class="mb-2">
             <label class="form-label small fw-bold text-success">Cash Received:</label>
             <input type="number" step="0.01" class="app-input fs-5 fw-bold text-success" id="entryCashInput" placeholder="0.00" oninput="calculateRemainingCredit()">
+            <div class="alert alert-success py-1 px-2 small mb-0 d-none" id="entryExcessBox" style="font-size:11px;">
+                <i class="bi bi-piggy-bank me-1"></i> <span id="entryExcessText"></span>
+            </div>
         </div>
 
         <div class="mb-2">
@@ -1396,6 +1807,13 @@ $mobilePermissionsPayload = [
             <button type="button" class="btn-close" onclick="closeReturnPickerModal()"></button>
         </div>
 
+        <div class="mb-2 d-none" id="retBillSelectWrap">
+            <label class="form-label small fw-bold">Select Delivery Bill / Shop:</label>
+            <select class="form-select form-select-sm" id="retBillSelect">
+                <option value="">Select Delivery Bill...</option>
+            </select>
+        </div>
+
         <div class="mb-2">
             <label class="form-label small fw-bold">Select Product:</label>
             <select class="form-select form-select-sm" id="retProductSelect" onchange="onReturnProductChanged()">
@@ -1444,6 +1862,84 @@ $mobilePermissionsPayload = [
     </div>
 </div>
 
+<!-- ================================================================= -->
+<!-- MODAL 5: RECORD FIELD RECOVERY / EXTRA PAYMENT                    -->
+<!-- ================================================================= -->
+<div class="modal-sheet" id="modalRecoverySheet">
+    <div class="sheet-container">
+        <div class="sheet-handle"></div>
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <h6 class="fw-bold mb-0"><i class="bi bi-currency-exchange text-success me-1"></i> Collect Customer Payment</h6>
+            <button type="button" class="btn-close" onclick="closeRecoveryModal()"></button>
+        </div>
+
+        <div class="mb-2">
+            <label class="form-label small fw-bold">Select Customer / Shop:</label>
+            <select class="form-select form-select-sm" id="recModalCustomerId" onchange="onRecoveryCustomerChanged()">
+                <option value="">Select Customer...</option>
+            </select>
+        </div>
+
+        <div class="bg-light p-2 rounded-3 mb-2 d-flex justify-content-between align-items-center" style="font-size:12px;">
+            <span>Current Udhaar Balance:</span>
+            <strong class="text-danger fs-6" id="recModalCurrentBal">Rs. 0</strong>
+        </div>
+
+        <div class="row g-2 mb-2">
+            <div class="col-7">
+                <label class="form-label small fw-bold text-success">Amount Collected (Rs.):</label>
+                <input type="number" step="0.01" min="0" class="form-control form-control-sm fs-5 fw-bold text-success" id="recModalAmount" placeholder="0.00" oninput="updateRecoveryPreview()">
+            </div>
+            <div class="col-5">
+                <label class="form-label small fw-bold text-muted">Discount (Rs.):</label>
+                <input type="number" step="0.01" min="0" class="form-control form-control-sm" id="recModalDiscount" value="0" oninput="updateRecoveryPreview()">
+            </div>
+        </div>
+
+        <div class="row g-2 mb-2">
+            <div class="col-6">
+                <label class="form-label small fw-bold">Payment Mode:</label>
+                <select class="form-select form-select-sm" id="recModalMode">
+                    <option value="cash">Cash</option>
+                    <option value="bank_transfer">Bank Transfer</option>
+                    <option value="online">Online / Wallet</option>
+                    <option value="cheque">Cheque</option>
+                </select>
+            </div>
+            <div class="col-6">
+                <label class="form-label small fw-bold">Collection Date:</label>
+                <input type="date" class="form-control form-control-sm" id="recModalDate" value="<?= date('Y-m-d') ?>">
+            </div>
+        </div>
+
+        <div class="row g-2 mb-2">
+            <div class="col-6">
+                <label class="form-label small">Reference / Slip #:</label>
+                <input type="text" class="form-control form-control-sm" id="recModalRefNo" placeholder="Optional slip #">
+            </div>
+            <div class="col-6" id="recModalAccWrap" style="display:none;">
+                <label class="form-label small">Deposit Account:</label>
+                <select class="form-select form-select-sm" id="recModalAccountId">
+                    <option value="0">Default Cash/Bank</option>
+                </select>
+            </div>
+        </div>
+
+        <div class="mb-2">
+            <label class="form-label small">Remarks / Notes:</label>
+            <input type="text" class="app-input mb-1" id="recModalNotes" placeholder="e.g., Old market recovery received...">
+        </div>
+
+        <div class="alert alert-info py-1 px-2 small mb-2" id="recModalPreviewText" style="font-size:11px;">
+            Expected Balance After Head Office Approval: <strong>Rs. 0</strong>
+        </div>
+
+        <button class="btn-app-success" onclick="submitFieldRecovery()">
+            <i class="bi bi-send-check me-1"></i> Submit Recovery for Approval
+        </button>
+    </div>
+</div>
+
 <script>
 /**
  * DMS Mobile App JavaScript Controller (English)
@@ -1461,9 +1957,13 @@ let APP_STATE = {
     salesmen: [],
     bookers: [],
     areas: [],
+    accounts: [],
     categories: [],
     products: [],
     customers: [],
+    debtorCustomers: [],
+    fieldRecoveries: [],
+    pendingApprovals: { handovers: [], recoveries: [] },
     activeSalesmanId: 0,
     activeBookerId: 0,
     selectedCustomerId: 0,
@@ -1480,6 +1980,14 @@ let APP_STATE = {
     tempReturnItems: []
 };
 
+function escHtml(val) {
+    return String(val ?? '').replace(/[&<>"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
+}
+
+function fmtRs(val) {
+    return 'Rs. ' + Number(val || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
 // Initialize App on DOM Load
 document.addEventListener('DOMContentLoaded', async () => {
     const P = APP_CONFIG.permissions || {};
@@ -1487,6 +1995,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (P.home_kpis) await loadDailySummary();
     if (P.delivery_view || P.verify_cashier) await loadDeliveryRuns();
     if (P.returns_view) await loadFieldReturns();
+    if (P.booker_analytics) await loadBookerDashboard();
+    if (P.recovery_view) await loadDebtorCustomers();
+    if (P.review_approvals) await loadPendingApprovalsQueue();
+    if (P.reports_view) await loadAdminReports();
 });
 
 // Toast Helper
@@ -1516,7 +2028,6 @@ function switchTab(tabId) {
     const btnNav = document.getElementById('btnNav' + capitalizeFirst(tabId));
     if (btnNav) btnNav.classList.add('active');
 
-    // Scroll to top
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
     if (tabId === 'delivery') {
@@ -1525,6 +2036,13 @@ function switchTab(tabId) {
         loadFieldReturns();
     } else if (tabId === 'verify') {
         loadVerifyData();
+    } else if (tabId === 'bookerstats') {
+        loadBookerDashboard();
+    } else if (tabId === 'recovery') {
+        loadDebtorCustomers();
+        loadFieldRecoveries();
+    } else if (tabId === 'reports') {
+        loadAdminReports();
     }
 }
 
@@ -1543,6 +2061,7 @@ async function fetchInitialData() {
             APP_STATE.salesmen   = json.data.salesmen || [];
             APP_STATE.bookers    = json.data.bookers || [];
             APP_STATE.areas      = json.data.areas || [];
+            APP_STATE.accounts   = json.data.accounts || [];
             APP_STATE.categories = json.data.categories || [];
             APP_STATE.products   = json.data.products || [];
 
@@ -1554,6 +2073,20 @@ async function fetchInitialData() {
             }
             if (document.getElementById('loggedStaffRole')) {
                 document.getElementById('loggedStaffRole').textContent = json.data.staff_role || 'Field Staff';
+            }
+
+            // Populate route area dropdown & booker dropdown & liquid accounts dropdown
+            const areaSel = document.getElementById('recAreaFilter');
+            if (areaSel && APP_STATE.areas.length) {
+                areaSel.innerHTML = '<option value="0">All Routes</option>' + APP_STATE.areas.map(a => `<option value="${a.id}">${escHtml(a.area_name)}</option>`).join('');
+            }
+            const bkSel = document.getElementById('bkStaffFilter');
+            if (bkSel && APP_STATE.bookers.length) {
+                bkSel.innerHTML = '<option value="0">-- All Order Bookers --</option>' + APP_STATE.bookers.map(b => `<option value="${b.id}">${escHtml(b.booker_name)}</option>`).join('');
+            }
+            const recAccSel = document.getElementById('recModalAccountId');
+            if (recAccSel && APP_STATE.accounts.length) {
+                recAccSel.innerHTML = '<option value="0">Auto (Cash/Bank)</option>' + APP_STATE.accounts.map(ac => `<option value="${ac.id}">${escHtml(ac.account_code + ' - ' + ac.account_name)}</option>`).join('');
             }
 
             updateSalesmanDisplay(json.data.staff_name, json.data.staff_vehicle);
@@ -1597,6 +2130,24 @@ async function loadDailySummary() {
             const pct = d.total_bills > 0 ? Math.round((d.delivered_bills / d.total_bills) * 100) : 0;
             if (document.getElementById('statDeliveredPct')) document.getElementById('statDeliveredPct').textContent = pct + '% Completed';
             if (document.getElementById('statPendingReturns')) document.getElementById('statPendingReturns').textContent = `${retCnt} ${retCnt === 1 ? 'Item' : 'Items'}`;
+            if (document.getElementById('statMarketCredit')) document.getElementById('statMarketCredit').textContent = fmtRs(d.market_credit);
+            if (document.getElementById('statExcessSub') && Number(d.excess_collected) > 0) {
+                document.getElementById('statExcessSub').textContent = `Incl. ${fmtRs(d.excess_collected)} Ledger Recovery`;
+            }
+            if (document.getElementById('statRecoveryAmt')) document.getElementById('statRecoveryAmt').textContent = fmtRs(d.recovery_amount);
+            if (document.getElementById('statRecoveryPending')) {
+                const pc = parseInt(d.recovery_pending_count) || 0;
+                document.getElementById('statRecoveryPending').textContent = `${pc} Pending Approval`;
+            }
+            const paCnt = parseInt(d.pending_approvals_count) || 0;
+            if (document.getElementById('statPendingApprovals')) document.getElementById('statPendingApprovals').textContent = `${paCnt} Pending`;
+            ['navApprovalsBadge', 'verifyApprovalsBadge'].forEach(bid => {
+                const el = document.getElementById(bid);
+                if (el) {
+                    el.textContent = paCnt;
+                    el.style.display = paCnt > 0 ? 'inline-block' : 'none';
+                }
+            });
         }
     } catch (err) {
         console.error(err);
@@ -1623,8 +2174,11 @@ async function fetchCustomers() {
 }
 
 function openCustomerModal() {
+    const searchInput = document.getElementById('custSearchInput');
+    if (searchInput) searchInput.value = '';
+    renderCustomerList(APP_STATE.customers || []);
     document.getElementById('modalCustomerSheet').classList.add('show');
-    document.getElementById('custSearchInput').focus();
+    if (searchInput) searchInput.focus();
 }
 
 function closeCustomerModal() {
@@ -1632,10 +2186,12 @@ function closeCustomerModal() {
 }
 
 function filterCustomerList() {
-    const q = document.getElementById('custSearchInput').value.toLowerCase();
-    const filtered = APP_STATE.customers.filter(c => 
+    const q = (document.getElementById('custSearchInput').value || '').trim().toLowerCase();
+    const filtered = (APP_STATE.customers || []).filter(c => 
         (c.shop_name && c.shop_name.toLowerCase().includes(q)) ||
         (c.owner_name && c.owner_name.toLowerCase().includes(q)) ||
+        (c.area_name && c.area_name.toLowerCase().includes(q)) ||
+        (c.customer_code && c.customer_code.toLowerCase().includes(q)) ||
         (c.phone && c.phone.includes(q))
     );
     renderCustomerList(filtered);
@@ -2376,15 +2932,49 @@ function renderSelectedRunBills() {
         const pct = total > 0 ? Math.round((delivered / total) * 100) : 0;
         document.getElementById('runProgressText').textContent = `${delivered} / ${total} Completed (${pct}%)`;
         document.getElementById('runProgressBar').style.width = pct + '%';
-        document.getElementById('runTotalAmount').textContent = 'Rs. ' + Number(run.total_amount).toLocaleString();
-        document.getElementById('runTotalCash').textContent = 'Rs. ' + Number(run.total_cash_collected).toLocaleString();
-        document.getElementById('runTotalReturn').textContent = 'Rs. ' + Number(run.total_returns_value).toLocaleString();
+        document.getElementById('runTotalAmount').textContent = fmtRs(run.total_amount);
+        document.getElementById('runTotalCash').textContent = fmtRs(run.total_cash_collected);
+        if (document.getElementById('runTotalExcess')) {
+            document.getElementById('runTotalExcess').textContent = fmtRs(run.total_excess_collected || 0);
+        }
+        document.getElementById('runTotalReturn').textContent = fmtRs(run.total_returns_value);
+
+        const bannerEl = document.getElementById('runHandoverBanner');
+        const submitBox = document.getElementById('runHandoverSubmitBox');
+        const hoStatus = (run.status === 'completed' || run.handover_status === 'approved') ? 'approved' : (run.handover_status || 'not_submitted');
+        const canHo = APP_CONFIG.permissions && (APP_CONFIG.permissions.delivery_handover || APP_CONFIG.permissions.delivery_update);
+
+        if (bannerEl) {
+            if (hoStatus === 'pending_approval') {
+                bannerEl.innerHTML = `<div class="alert alert-warning py-2 px-2 small mb-0"><i class="bi bi-hourglass-split me-1"></i><strong>Waiting for Head Office Approval:</strong> Handover declared ${fmtRs(run.handover_cash_declared)}. Route stops are locked until Cashier/ERP approves.</div>`;
+                if (submitBox) submitBox.style.display = 'none';
+            } else if (hoStatus === 'approved') {
+                bannerEl.innerHTML = `<div class="alert alert-success py-2 px-2 small mb-0"><i class="bi bi-check2-all me-1"></i><strong>Approved &amp; Settled by Head Office</strong>${run.handover_reviewer_name ? ' (' + escHtml(run.handover_reviewer_name) + ')' : ''}.</div>`;
+                if (submitBox) submitBox.style.display = 'none';
+            } else if (hoStatus === 'rejected') {
+                bannerEl.innerHTML = `<div class="alert alert-danger py-2 px-2 small mb-2"><i class="bi bi-x-octagon me-1"></i><strong>Returned for Correction:</strong> ${escHtml(run.handover_notes || 'Please verify amounts and re-submit handover.')}</div>`;
+                if (submitBox) {
+                    submitBox.style.display = canHo ? 'block' : 'none';
+                    const cashIn = document.getElementById('handoverCashDeclaredInput');
+                    if (cashIn) cashIn.value = Number(run.total_cash_collected || 0).toFixed(2);
+                }
+            } else {
+                bannerEl.innerHTML = '';
+                if (submitBox) {
+                    submitBox.style.display = canHo ? 'block' : 'none';
+                    const cashIn = document.getElementById('handoverCashDeclaredInput');
+                    if (cashIn) cashIn.value = Number(run.total_cash_collected || 0).toFixed(2);
+                }
+            }
+        }
     }
 
     if (run.bills.length === 0) {
         container.innerHTML = '<div class="text-center py-4 text-muted">No invoices or bills found in this delivery run.</div>';
         return;
     }
+
+    const isRunLocked = (run.status === 'completed' || run.handover_status === 'approved' || run.handover_status === 'pending_approval');
 
     container.innerHTML = run.bills.map((b, idx) => {
         let statusBadge = '<span class="badge bg-secondary">Pending</span>';
@@ -2405,8 +2995,8 @@ function renderSelectedRunBills() {
                 <div class="d-flex justify-content-between align-items-start mb-1">
                     <div>
                         <span class="badge bg-light text-dark border me-1">#${idx + 1}</span>
-                        <strong class="fs-6">${b.shop_name}</strong>
-                        <div class="text-muted small">${b.area_name || ''}</div>
+                        <strong class="fs-6">${escHtml(b.shop_name)}</strong>
+                        <div class="text-muted small">${escHtml(b.area_name || '')} • ${escHtml(b.invoice_number || '')}</div>
                     </div>
                     <div>${statusBadge}</div>
                 </div>
@@ -2414,26 +3004,31 @@ function renderSelectedRunBills() {
                 <div class="row g-1 my-2 py-1 border-top border-bottom text-center" style="font-size: 11px;">
                     <div class="col-4">
                         <div class="text-muted">Bill Amount</div>
-                        <strong class="text-primary">Rs. ${Number(b.bill_amount).toLocaleString()}</strong>
+                        <strong class="text-primary">${fmtRs(b.bill_amount)}</strong>
                     </div>
                     <div class="col-4">
                         <div class="text-muted">Prev Balance</div>
-                        <strong class="text-danger">Rs. ${Number(b.customer_current_balance).toLocaleString()}</strong>
+                        <strong class="text-danger">${fmtRs(b.customer_current_balance)}</strong>
                     </div>
                     <div class="col-4">
                         <div class="text-muted">Total Due</div>
-                        <strong class="text-dark">Rs. ${Number(b.total_due).toLocaleString()}</strong>
+                        <strong class="text-dark">${fmtRs(b.total_due)}</strong>
                     </div>
                 </div>
 
-                <div class="d-flex justify-content-between align-items-center mt-2">
-                    <div style="font-size: 12px;">
-                        ${b.cash_collected > 0 ? `<span class="badge bg-success me-1">Cash: Rs. ${Number(b.cash_collected).toLocaleString()}</span>` : ''}
-                        ${b.return_value > 0 ? `<span class="badge bg-warning text-dark me-1">Ret: Rs. ${Number(b.return_value).toLocaleString()}</span>` : ''}
+                <div class="d-flex justify-content-between align-items-center mt-2 flex-wrap gap-1">
+                    <div style="font-size: 11px;">
+                        ${b.cash_collected > 0 ? `<span class="badge bg-success me-1">Cash: ${fmtRs(b.cash_collected)}</span>` : ''}
+                        ${b.excess_collected > 0 ? `<span class="badge bg-primary me-1">Excess -> Bal: ${fmtRs(b.excess_collected)}</span>` : ''}
+                        ${b.return_value > 0 ? `<span class="badge bg-warning text-dark me-1">Ret: ${fmtRs(b.return_value)}</span>` : ''}
                     </div>
                     <div class="d-flex gap-1">
-                        ${b.customer_phone ? `<a href="tel:${b.customer_phone}" class="btn btn-sm btn-outline-secondary py-1 px-2"><i class="bi bi-telephone"></i></a>` : ''}
-                        ${(APP_CONFIG.permissions && APP_CONFIG.permissions.delivery_update) ? `
+                        ${b.customer_phone ? `<a href="tel:${escHtml(b.customer_phone)}" class="btn btn-sm btn-outline-secondary py-1 px-2"><i class="bi bi-telephone"></i></a>` : ''}
+                        ${(APP_CONFIG.permissions && APP_CONFIG.permissions.recovery_collect && b.customer_id) ? `
+                        <button class="btn btn-sm btn-outline-success py-1 px-2" title="Collect Extra Payment" onclick="openRecoveryModal(${b.customer_id})">
+                            <i class="bi bi-cash-coin"></i>
+                        </button>` : ''}
+                        ${(!isRunLocked && APP_CONFIG.permissions && APP_CONFIG.permissions.delivery_update) ? `
                         <button class="btn btn-sm btn-primary py-1 px-3 fw-bold" onclick="openDeliveryEntryModal(${b.run_bill_id})">
                             <i class="bi bi-pencil-square me-1"></i> Record
                         </button>` : ''}
@@ -2484,12 +3079,57 @@ function closeDeliveryEntryModal() {
 
 function calculateRemainingCredit() {
     if (!ACTIVE_BILL) return;
-    const billAmt = parseFloat(ACTIVE_BILL.bill_amount) || 0;
+    const billAmt = ACTIVE_BILL.invoice_id ? (parseFloat(ACTIVE_BILL.bill_amount) || 0) : 0;
     const cash = parseFloat(document.getElementById('entryCashInput').value) || 0;
     const ret  = parseFloat(document.getElementById('entryReturnInput').value) || 0;
 
-    const remaining = Math.max(0, billAmt - (cash + ret));
+    const billClearCap = Math.max(0, billAmt - ret);
+    const excess = Math.max(0, cash - billClearCap);
+    const remaining = Math.max(0, billClearCap - Math.min(cash, billClearCap));
     document.getElementById('entryCreditInput').value = remaining.toFixed(2);
+
+    const exBox = document.getElementById('entryExcessBox');
+    const exTxt = document.getElementById('entryExcessText');
+    if (exBox && exTxt) {
+        if (excess > 0.01) {
+            exBox.classList.remove('d-none');
+            exTxt.innerHTML = ACTIVE_BILL.invoice_id
+                ? `<strong>${fmtRs(billClearCap)}</strong> clears bill &amp; extra <strong>${fmtRs(excess)}</strong> will reduce / save to customer balance on approval!`
+                : `<strong>${fmtRs(excess)}</strong> recovery will be credited to customer balance on approval!`;
+        } else {
+            exBox.classList.add('d-none');
+        }
+    }
+}
+
+async function submitDeliveryHandover() {
+    const runId = parseInt(document.getElementById('deliveryRunSelect')?.value || 0);
+    if (!runId) return showToast('Select a delivery run first.');
+    const cashDeclared = parseFloat(document.getElementById('handoverCashDeclaredInput')?.value || 0);
+    const notes = document.getElementById('handoverNotesInput')?.value || '';
+
+    if (!confirm('Submit this route cash handover to Head Office for approval? Route stops will be locked pending approval.')) {
+        return;
+    }
+
+    try {
+        const res = await fetch(APP_CONFIG.apiUrl + '?action=submit_delivery_handover', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ delivery_run_id: runId, cash_declared: cashDeclared, notes: notes })
+        });
+        const json = await res.json();
+        if (json.success) {
+            showToast(json.message);
+            await loadDeliveryRuns();
+            await loadDailySummary();
+        } else {
+            showToast('Error: ' + json.message);
+        }
+    } catch (err) {
+        console.error(err);
+        showToast('Network error submitting handover.');
+    }
 }
 
 async function saveDeliveryBillEntry() {
@@ -2539,6 +3179,25 @@ function openBillReturnPicker() {
 }
 
 function openNewReturnModal(preBill = null) {
+    const billWrap = document.getElementById('retBillSelectWrap');
+    const billSel  = document.getElementById('retBillSelect');
+    if (billSel) {
+        billSel.innerHTML = '<option value="">Select Delivery Bill...</option>';
+        if (!preBill) {
+            (APP_STATE.deliveryRuns || []).forEach(run => {
+                (run.bills || []).forEach(b => {
+                    const opt = document.createElement('option');
+                    opt.value = b.run_bill_id;
+                    opt.textContent = `${b.shop_name || 'Shop'} — #${b.invoice_number || ''} (${run.run_number})`;
+                    billSel.appendChild(opt);
+                });
+            });
+            if (billWrap) billWrap.classList.remove('d-none');
+        } else {
+            if (billWrap) billWrap.classList.add('d-none');
+        }
+    }
+
     const select = document.getElementById('retProductSelect');
     select.innerHTML = '<option value="">Select Product...</option>';
     APP_STATE.products.forEach(p => {
@@ -2552,6 +3211,10 @@ function openNewReturnModal(preBill = null) {
     document.getElementById('retPackQty').value = 0;
     document.getElementById('retPcsQty').value = 0;
     document.getElementById('retItemAmount').value = '0.00';
+    const condEl = document.getElementById('retCondition');
+    if (condEl) condEl.value = 'saleable';
+    const reasonEl = document.getElementById('retReason');
+    if (reasonEl) reasonEl.value = '';
     document.getElementById('modalReturnPickerSheet').classList.add('show');
 }
 
@@ -2605,10 +3268,14 @@ async function commitReturnItem() {
     const condition = document.getElementById('retCondition').value;
     const reason = document.getElementById('retReason').value || 'Customer Return';
 
-    // If active bill exists, save directly to server
-    if (ACTIVE_BILL) {
+    const targetRunBillId = ACTIVE_BILL
+        ? parseInt(ACTIVE_BILL.run_bill_id, 10)
+        : (parseInt(document.getElementById('retBillSelect')?.value || 0, 10));
+
+    // If active or selected bill exists, save directly to server
+    if (targetRunBillId > 0) {
         const payload = {
-            run_bill_id: ACTIVE_BILL.run_bill_id,
+            run_bill_id: targetRunBillId,
             items: [{
                 product_id: pid,
                 carton_qty: ctn,
@@ -2629,8 +3296,10 @@ async function commitReturnItem() {
             const json = await res.json();
             if (json.success) {
                 showToast("Field return saved successfully!");
-                document.getElementById('entryReturnInput').value = json.data.new_return_value;
-                calculateRemainingCredit();
+                if (ACTIVE_BILL) {
+                    document.getElementById('entryReturnInput').value = json.data.new_return_value;
+                    calculateRemainingCredit();
+                }
                 closeReturnPickerModal();
                 await loadDeliveryRuns();
                 await loadFieldReturns();
@@ -2641,7 +3310,7 @@ async function commitReturnItem() {
             console.error(err);
         }
     } else {
-        showToast("Please open a delivery bill first.");
+        showToast("Please select a delivery bill first.");
     }
 }
 
@@ -2693,29 +3362,25 @@ function renderFieldReturnsList() {
 // 8. WAREHOUSE & CASHIER VERIFICATION
 // -----------------------------------------------------------------
 function switchVerifySubTab(subTab) {
-    const whDiv = document.getElementById('subtab-wh');
-    const cDiv  = document.getElementById('subtab-cashier');
-    const btnWh = document.getElementById('btnTabWh');
-    const btnC  = document.getElementById('btnTabCashier');
-
-    if (subTab === 'wh' && whDiv) {
-        whDiv.style.display = 'block';
-        if (cDiv) cDiv.style.display = 'none';
-        if (btnWh) btnWh.classList.add('active');
-        if (btnC) btnC.classList.remove('active');
-    } else if (cDiv) {
-        if (whDiv) whDiv.style.display = 'none';
-        cDiv.style.display = 'block';
-        if (btnWh) btnWh.classList.remove('active');
-        if (btnC) btnC.classList.add('active');
-    }
+    const panels = { approvals: 'subtab-approvals', wh: 'subtab-wh', cashier: 'subtab-cashier' };
+    const btns   = { approvals: 'btnTabApprovals', wh: 'btnTabWh', cashier: 'btnTabCashier' };
+    Object.keys(panels).forEach(k => {
+        const p = document.getElementById(panels[k]);
+        const b = document.getElementById(btns[k]);
+        if (p) p.style.display = (k === subTab) ? 'block' : 'none';
+        if (b) b.classList.toggle('active', k === subTab);
+    });
 }
 
 async function loadVerifyData() {
-    if (APP_CONFIG.permissions && APP_CONFIG.permissions.verify_warehouse) {
+    const P = APP_CONFIG.permissions || {};
+    if (P.review_approvals) {
+        await loadPendingApprovalsQueue();
+    }
+    if (P.verify_warehouse) {
         await loadWarehousePendingReturns();
     }
-    if (APP_CONFIG.permissions && APP_CONFIG.permissions.verify_cashier && APP_STATE.deliveryRuns.length === 0) {
+    if (P.verify_cashier && APP_STATE.deliveryRuns.length === 0) {
         await loadDeliveryRuns();
     }
 }
@@ -2795,24 +3460,27 @@ function renderCashierSummary() {
         return;
     }
 
-    const totBills = parseFloat(run.total_amount) || 0;
-    const totCash  = parseFloat(run.total_cash_collected) || 0;
-    const totCred  = parseFloat(run.total_credit_given) || 0;
-    const totRet   = parseFloat(run.total_returns_value) || 0;
-    const diff     = (totBills - (totCash + totCred + totRet)).toFixed(2);
+    const totBills  = parseFloat(run.total_amount) || 0;
+    const totCash   = parseFloat(run.total_cash_collected) || 0;
+    const totExcess = parseFloat(run.total_excess_collected) || 0;
+    const totCred   = parseFloat(run.total_credit_given) || 0;
+    const totRet    = parseFloat(run.total_returns_value) || 0;
+    const billCash  = Math.max(0, totCash - totExcess);
+    const diff      = (totBills - (billCash + totCred + totRet)).toFixed(2);
 
-    document.getElementById('cTotBills').textContent = 'Rs. ' + totBills.toLocaleString();
-    document.getElementById('cTotCash').textContent = 'Rs. ' + totCash.toLocaleString();
-    document.getElementById('cTotCredit').textContent = 'Rs. ' + totCred.toLocaleString();
-    document.getElementById('cTotReturn').textContent = 'Rs. ' + totRet.toLocaleString();
+    document.getElementById('cTotBills').textContent = fmtRs(totBills);
+    document.getElementById('cTotCash').textContent = fmtRs(totCash);
+    if (document.getElementById('cTotExcess')) document.getElementById('cTotExcess').textContent = fmtRs(totExcess);
+    document.getElementById('cTotCredit').textContent = fmtRs(totCred);
+    document.getElementById('cTotReturn').textContent = fmtRs(totRet);
 
     const diffEl = document.getElementById('cDiff');
-    diffEl.textContent = 'Rs. ' + diff;
+    diffEl.textContent = fmtRs(diff);
     diffEl.className = Math.abs(parseFloat(diff)) < 1 ? 'text-success fw-bold' : 'text-danger fw-bold';
 
     document.getElementById('cashierPhysicalCash').value = totCash;
     summaryCard.style.display = 'block';
-    actionBox.style.display = 'block';
+    actionBox.style.display = (run.status === 'completed') ? 'none' : 'block';
 }
 
 async function submitCashierHandover() {
@@ -2820,9 +3488,9 @@ async function submitCashierHandover() {
     if (!runId) return;
 
     const cashReceived = parseFloat(document.getElementById('cashierPhysicalCash').value) || 0;
-    const remarks = document.getElementById('cashierRemarks').value || 'Cashier Handover Verified';
+    const remarks = document.getElementById('cashierRemarks').value || 'Cashier Handover Approved';
 
-    if (!confirm("Are you sure you have counted this physical cash and want to close this route?")) {
+    if (!confirm("Approve cash handover, settle route bills, post excess collections to customer balances, and close this route?")) {
         return;
     }
 
@@ -2838,13 +3506,650 @@ async function submitCashierHandover() {
         });
         const json = await res.json();
         if (json.success) {
-            showToast("Cashier verification completed and route closed!");
+            showToast(json.message || "Cashier verification completed and route closed!");
             await loadDeliveryRuns();
             await loadDailySummary();
+            await loadPendingApprovalsQueue();
             renderCashierSummary();
         } else {
             showToast("Error: " + json.message);
         }
+    } catch (err) {
+        console.error(err);
+    }
+}
+
+// -----------------------------------------------------------------
+// 9. LIGHTWEIGHT INLINE SVG CHARTS (ZERO EXTERNAL CDN)
+// -----------------------------------------------------------------
+function renderSvgBarChart(containerId, items, valueKey, labelKey, countKey = null, color = '#0d6efd') {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+    if (!items || items.length === 0) {
+        el.innerHTML = '<div class="text-center text-muted small py-3">No chart data available for selected period.</div>';
+        return;
+    }
+    const vals = items.map(it => Number(it[valueKey] || 0));
+    const maxVal = Math.max(1, ...vals);
+    const barW = items.length > 14 ? 20 : 28;
+    const gap = items.length > 14 ? 8 : 12;
+    const padL = 12, padR = 12, padT = 20, padB = 26;
+    const chartH = 110;
+    const svgW = Math.max(300, padL + padR + items.length * (barW + gap));
+    const svgH = chartH + padT + padB;
+
+    let barsSvg = '';
+    items.forEach((it, idx) => {
+        const v = Number(it[valueKey] || 0);
+        const h = Math.max(v > 0 ? 4 : 1, Math.round((v / maxVal) * chartH));
+        const x = padL + idx * (barW + gap);
+        const y = padT + (chartH - h);
+        const shortVal = v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 0 : 1) + 'k' : (v > 0 ? Math.round(v) : '');
+        const cntTxt = countKey && it[countKey] ? ` (${it[countKey]})` : '';
+        barsSvg += `
+            <g>
+                <title>${escHtml(it[labelKey])}: ${fmtRs(v)}${escHtml(cntTxt)}</title>
+                <rect x="${x}" y="${y}" width="${barW}" height="${h}" rx="4" fill="${v > 0 ? color : '#e2e8f0'}"></rect>
+                ${shortVal ? `<text x="${x + barW / 2}" y="${y - 4}" font-size="9" font-weight="700" text-anchor="middle" fill="#334155">${shortVal}</text>` : ''}
+                <text x="${x + barW / 2}" y="${padT + chartH + 15}" font-size="9" text-anchor="middle" fill="#64748b">${escHtml(it[labelKey])}</text>
+            </g>
+        `;
+    });
+
+    el.innerHTML = `<svg viewBox="0 0 ${svgW} ${svgH}" width="${svgW}" height="${svgH}" style="min-width:100%; height:auto; display:block;">
+        <line x1="${padL}" y1="${padT + chartH}" x2="${svgW - padR}" y2="${padT + chartH}" stroke="#cbd5e1" stroke-width="1"/>
+        ${barsSvg}
+    </svg>`;
+}
+
+// -----------------------------------------------------------------
+// 10. ORDER BOOKER ANALYTICS & MARKET CREDIT
+// -----------------------------------------------------------------
+function setBookerPreset(preset) {
+    const today = new Date();
+    const toStr = today.toISOString().slice(0, 10);
+    let from = new Date(today);
+    if (preset === '7d') from.setDate(today.getDate() - 6);
+    else if (preset === '14d') from.setDate(today.getDate() - 13);
+    else if (preset === 'month') from = new Date(today.getFullYear(), today.getMonth(), 1);
+    document.getElementById('bkFromDate').value = from.toISOString().slice(0, 10);
+    document.getElementById('bkToDate').value = toStr;
+    loadBookerDashboard();
+}
+
+function switchBookerSubTab(sub) {
+    document.getElementById('bkSubOrdersPane').style.display = sub === 'orders' ? 'block' : 'none';
+    document.getElementById('bkSubDebtorsPane').style.display = sub === 'debtors' ? 'block' : 'none';
+    document.getElementById('btnBkSubOrders').classList.toggle('active', sub === 'orders');
+    document.getElementById('btnBkSubDebtors').classList.toggle('active', sub === 'debtors');
+}
+
+async function loadBookerDashboard() {
+    const fromEl = document.getElementById('bkFromDate');
+    if (!fromEl) return;
+    const fromDate = fromEl.value;
+    const toDate   = document.getElementById('bkToDate').value;
+    const status   = document.getElementById('bkOrderStatusFilter')?.value || '';
+    const bkSel    = document.getElementById('bkStaffFilter');
+    const bookerId = bkSel ? (parseInt(bkSel.value) || 0) : APP_STATE.activeBookerId;
+
+    try {
+        const qs = new URLSearchParams({ action: 'booker_dashboard', from_date: fromDate, to_date: toDate, status, booker_id: bookerId });
+        const res = await fetch(`${APP_CONFIG.apiUrl}?${qs.toString()}`);
+        const json = await res.json();
+        if (!json.success) return;
+
+        const d = json.data;
+        const k = d.kpis || {};
+        document.getElementById('bkKpiCount').textContent = `${k.total_orders || 0} Orders`;
+        document.getElementById('bkKpiCartons').textContent = `${Number(k.total_cartons || 0).toLocaleString()} Ctns`;
+        document.getElementById('bkKpiValue').textContent = fmtRs(k.net_amount);
+        document.getElementById('bkKpiAvg').textContent = `Avg: ${fmtRs(k.avg_order_value)}`;
+        document.getElementById('bkKpiMarketCredit').textContent = fmtRs(k.market_credit);
+        document.getElementById('bkKpiDebtorShops').textContent = `${k.debtor_shops_count || 0} Debtor Shops`;
+        document.getElementById('bkChartRangeLabel').textContent = `${d.from_date} to ${d.to_date}`;
+
+        renderSvgBarChart('bkChartContainer', d.chart_series || [], 'net_amount', 'label', 'orders_count', '#0d6efd');
+
+        const sc = k.status_counts || {};
+        document.getElementById('bkStatusChips').innerHTML = [
+            `<span class="badge bg-primary-subtle text-primary border">Confirmed: ${sc.confirmed || 0}</span>`,
+            `<span class="badge bg-info-subtle text-info border">Loaded/Van: ${sc.loaded || 0}</span>`,
+            `<span class="badge bg-success-subtle text-success border">Delivered: ${sc.delivered || 0}</span>`,
+            `<span class="badge bg-secondary-subtle text-secondary border">Draft: ${sc.draft || 0}</span>`,
+            `<span class="badge bg-danger-subtle text-danger border">Cancelled: ${sc.cancelled || 0}</span>`
+        ].join('');
+
+        const ordEl = document.getElementById('bkOrdersList');
+        const orders = d.orders || [];
+        ordEl.innerHTML = orders.length ? orders.map(o => {
+            const stColors = { delivered:'success', confirmed:'primary', loaded:'info', partially_loaded:'info', dispatched:'info', draft:'secondary', cancelled:'danger' };
+            const col = stColors[o.status] || 'secondary';
+            return `
+                <div class="p-2 border rounded-3 mb-2 bg-light">
+                    <div class="d-flex justify-content-between align-items-start">
+                        <div>
+                            <strong class="text-dark">${escHtml(o.shop_name)}</strong>
+                            <div class="text-muted" style="font-size:11px;">${escHtml(o.order_number)} • ${escHtml(o.order_date)} • ${escHtml(o.area_name || '-')}</div>
+                        </div>
+                        <span class="badge bg-${col} text-uppercase">${escHtml(o.status)}</span>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center mt-1 pt-1 border-top" style="font-size:12px;">
+                        <span class="text-muted">${o.items_count} items • ${Number(o.total_cartons || 0)} Ctn</span>
+                        <strong class="text-success">${fmtRs(o.net_amount)}</strong>
+                    </div>
+                </div>
+            `;
+        }).join('') : '<div class="text-center text-muted small py-3">No orders booked in this period.</div>';
+
+        const debEl = document.getElementById('bkDebtorsList');
+        const debtors = d.debtor_shops || [];
+        debEl.innerHTML = debtors.length ? debtors.map(c => `
+            <div class="p-2 border rounded-3 mb-2 d-flex justify-content-between align-items-center">
+                <div class="min-w-0">
+                    <strong class="d-block text-truncate">${escHtml(c.shop_name)}</strong>
+                    <small class="text-muted">${escHtml(c.area_name || '-')} • ${escHtml(c.customer_code || '')}</small>
+                </div>
+                <div class="text-end flex-shrink-0 ms-2">
+                    <strong class="text-danger d-block">${fmtRs(c.current_balance)}</strong>
+                    ${c.phone ? `<a href="tel:${escHtml(c.phone)}" class="badge bg-light text-dark border text-decoration-none"><i class="bi bi-telephone"></i> Call</a>` : ''}
+                </div>
+            </div>
+        `).join('') : '<div class="text-center text-muted small py-3">Zero outstanding udhaar under your shops!</div>';
+    } catch (err) {
+        console.error(err);
+    }
+}
+
+// -----------------------------------------------------------------
+// 11. RECOVERY OFFICER & EXTRA CUSTOMER PAYMENTS
+// -----------------------------------------------------------------
+function switchRecoverySubTab(sub) {
+    document.getElementById('recSubDebtorsPane').style.display = sub === 'debtors' ? 'block' : 'none';
+    document.getElementById('recSubHistoryPane').style.display = sub === 'history' ? 'block' : 'none';
+    document.getElementById('btnRecSubDebtors').classList.toggle('active', sub === 'debtors');
+    document.getElementById('btnRecSubHistory').classList.toggle('active', sub === 'history');
+    if (sub === 'history') loadFieldRecoveries();
+}
+
+async function loadDebtorCustomers() {
+    if (!document.getElementById('recDebtorsList')) return;
+    const areaId = document.getElementById('recAreaFilter')?.value || 0;
+    const debtorsOnly = document.getElementById('recDebtorsOnlyToggle')?.checked ? 1 : 0;
+    try {
+        const res = await fetch(`${APP_CONFIG.apiUrl}?action=debtor_customers&area_id=${areaId}&debtors_only=${debtorsOnly}`);
+        const json = await res.json();
+        if (json.success) {
+            APP_STATE.debtorCustomers = json.data || [];
+            filterDebtorCustomers();
+        }
+    } catch (err) {
+        console.error(err);
+    }
+}
+
+function filterDebtorCustomers() {
+    const q = (document.getElementById('recDebtorSearch')?.value || '').toLowerCase().trim();
+    const list = (APP_STATE.debtorCustomers || []).filter(c => {
+        if (!q) return true;
+        return (c.shop_name || '').toLowerCase().includes(q)
+            || (c.phone || '').toLowerCase().includes(q)
+            || (c.area_name || '').toLowerCase().includes(q);
+    });
+    const el = document.getElementById('recDebtorsList');
+    if (!el) return;
+    const canCollect = APP_CONFIG.permissions && APP_CONFIG.permissions.recovery_collect;
+    el.innerHTML = list.length ? list.map(c => `
+        <div class="p-2 border rounded-3 mb-2 d-flex justify-content-between align-items-center bg-white">
+            <div class="min-w-0">
+                <strong class="d-block text-truncate">${escHtml(c.shop_name)}</strong>
+                <small class="text-muted">${escHtml(c.area_name || '-')} • ${escHtml(c.booker_name || 'Unassigned')}</small>
+                <div class="fw-bold ${Number(c.current_balance) > 0 ? 'text-danger' : 'text-success'}" style="font-size:12px;">
+                    Bal: ${fmtRs(c.current_balance)}
+                </div>
+            </div>
+            <div class="d-flex gap-1 flex-shrink-0 ms-2">
+                ${c.phone ? `<a href="tel:${escHtml(c.phone)}" class="btn btn-sm btn-outline-secondary py-1 px-2"><i class="bi bi-telephone"></i></a>` : ''}
+                ${canCollect ? `<button class="btn btn-sm btn-success fw-bold py-1 px-2" onclick="openRecoveryModal(${c.id})"><i class="bi bi-cash-coin me-1"></i>Collect</button>` : ''}
+            </div>
+        </div>
+    `).join('') : '<div class="text-center text-muted small py-3">No customers match this filter.</div>';
+}
+
+async function openRecoveryModal(preCustomerId = 0) {
+    const sel = document.getElementById('recModalCustomerId');
+    if (!sel) return;
+    if (APP_STATE.debtorCustomers.length === 0 && APP_STATE.customers.length === 0) {
+        try {
+            const res = await fetch(`${APP_CONFIG.apiUrl}?action=debtor_customers&debtors_only=0`);
+            const json = await res.json();
+            if (json.success) APP_STATE.debtorCustomers = json.data || [];
+        } catch (e) {}
+    }
+    const pool = APP_STATE.debtorCustomers.length ? APP_STATE.debtorCustomers : APP_STATE.customers;
+    sel.innerHTML = '<option value="">Select Customer / Shop...</option>' + pool.map(c =>
+        `<option value="${c.id}" data-bal="${c.current_balance}">${escHtml(c.shop_name)} (${fmtRs(c.current_balance)})</option>`
+    ).join('');
+    if (preCustomerId > 0) sel.value = String(preCustomerId);
+    document.getElementById('recModalAmount').value = '';
+    document.getElementById('recModalDiscount').value = '0';
+    document.getElementById('recModalRefNo').value = '';
+    document.getElementById('recModalNotes').value = '';
+    const accWrap = document.getElementById('recModalAccWrap');
+    if (accWrap) accWrap.style.display = (APP_STATE.accounts && APP_STATE.accounts.length) ? 'block' : 'none';
+    onRecoveryCustomerChanged();
+    document.getElementById('modalRecoverySheet').classList.add('show');
+}
+
+function closeRecoveryModal() {
+    document.getElementById('modalRecoverySheet')?.classList.remove('show');
+}
+
+function onRecoveryCustomerChanged() {
+    const sel = document.getElementById('recModalCustomerId');
+    const opt = sel?.options[sel.selectedIndex];
+    const bal = opt && opt.dataset.bal ? parseFloat(opt.dataset.bal) : 0;
+    document.getElementById('recModalCurrentBal').textContent = fmtRs(bal);
+    updateRecoveryPreview();
+}
+
+function updateRecoveryPreview() {
+    const sel = document.getElementById('recModalCustomerId');
+    const opt = sel?.options[sel.selectedIndex];
+    const bal = opt && opt.dataset.bal ? parseFloat(opt.dataset.bal) : 0;
+    const amt = parseFloat(document.getElementById('recModalAmount')?.value || 0);
+    const disc = parseFloat(document.getElementById('recModalDiscount')?.value || 0);
+    const exp = bal - (amt + disc);
+    document.getElementById('recModalPreviewText').innerHTML = `Expected Balance After Head Office Approval: <strong class="${exp < 0 ? 'text-success' : 'text-dark'}">${fmtRs(exp)}${exp < 0 ? ' (Advance Credit)' : ''}</strong>`;
+}
+
+async function submitFieldRecovery() {
+    const cid = parseInt(document.getElementById('recModalCustomerId')?.value || 0);
+    const amt = parseFloat(document.getElementById('recModalAmount')?.value || 0);
+    const disc = parseFloat(document.getElementById('recModalDiscount')?.value || 0);
+    const mode = document.getElementById('recModalMode')?.value || 'cash';
+    const dt   = document.getElementById('recModalDate')?.value || '';
+    const ref  = document.getElementById('recModalRefNo')?.value || '';
+    const acc  = parseInt(document.getElementById('recModalAccountId')?.value || 0);
+    const notes = document.getElementById('recModalNotes')?.value || '';
+
+    if (!cid) return showToast('Please select a customer.');
+    if (amt <= 0) return showToast('Enter a positive collected amount.');
+
+    try {
+        const res = await fetch(`${APP_CONFIG.apiUrl}?action=submit_field_recovery`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                customer_id: cid, amount: amt, discount_amount: disc,
+                payment_mode: mode, recovery_date: dt, reference_no: ref,
+                account_id: acc || null, notes: notes
+            })
+        });
+        const json = await res.json();
+        if (json.success) {
+            showToast(json.message);
+            closeRecoveryModal();
+            switchRecoverySubTab('history');
+            await loadDailySummary();
+            await loadPendingApprovalsQueue();
+        } else {
+            showToast('Error: ' + json.message);
+        }
+    } catch (err) {
+        console.error(err);
+        showToast('Network error submitting recovery.');
+    }
+}
+
+async function loadFieldRecoveries() {
+    const el = document.getElementById('recHistoryList');
+    if (!el) return;
+    const st = document.getElementById('recStatusFilter')?.value || '';
+    try {
+        const res = await fetch(`${APP_CONFIG.apiUrl}?action=get_field_recoveries&status=${encodeURIComponent(st)}`);
+        const json = await res.json();
+        if (!json.success) return;
+        const rows = json.data || [];
+        el.innerHTML = rows.length ? rows.map(r => {
+            const badges = {
+                pending_approval: '<span class="badge bg-warning text-dark">Pending Approval</span>',
+                approved: '<span class="badge bg-success">Approved & Posted</span>',
+                rejected: '<span class="badge bg-danger">Rejected</span>'
+            };
+            return `
+                <div class="p-2 border rounded-3 mb-2 bg-white">
+                    <div class="d-flex justify-content-between align-items-start">
+                        <div>
+                            <strong>${escHtml(r.shop_name)}</strong>
+                            <div class="text-muted" style="font-size:11px;">${escHtml(r.receipt_ref)} • ${escHtml(r.recovery_date)} • ${escHtml(r.payment_mode.toUpperCase())}</div>
+                        </div>
+                        ${badges[r.status] || ''}
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center mt-1 pt-1 border-top" style="font-size:12px;">
+                        <span class="text-muted">${r.payment_number ? 'Receipt: #' + escHtml(r.payment_number) : (r.review_notes ? escHtml(r.review_notes) : escHtml(r.notes || 'Awaiting Head Office review'))}</span>
+                        <strong class="text-success fs-6">${fmtRs(r.amount)}</strong>
+                    </div>
+                </div>
+            `;
+        }).join('') : '<div class="text-center text-muted small py-3">No field recoveries recorded yet.</div>';
+    } catch (err) {
+        console.error(err);
+    }
+}
+
+// -----------------------------------------------------------------
+// 12. HEAD OFFICE APPROVALS QUEUE (HANDOVERS & RECOVERIES)
+// -----------------------------------------------------------------
+async function loadPendingApprovalsQueue() {
+    const hoEl = document.getElementById('pendingHandoversQueue');
+    const frEl = document.getElementById('pendingRecoveriesQueue');
+    if (!hoEl && !frEl) return;
+    try {
+        const [resRuns, resRecs] = await Promise.all([
+            fetch(`${APP_CONFIG.apiUrl}?action=delivery_runs&pending_approvals=1`),
+            fetch(`${APP_CONFIG.apiUrl}?action=get_field_recoveries&status=pending_approval`)
+        ]);
+        const runsJson = await resRuns.json();
+        const recsJson = await resRecs.json();
+        const runs = runsJson.success ? (runsJson.data || []) : [];
+        const recs = recsJson.success ? (recsJson.data || []) : [];
+
+        const totalPending = runs.length + recs.length;
+        ['navApprovalsBadge', 'verifyApprovalsBadge'].forEach(bid => {
+            const b = document.getElementById(bid);
+            if (b) {
+                b.textContent = totalPending;
+                b.style.display = totalPending > 0 ? 'inline-block' : 'none';
+            }
+        });
+
+        if (hoEl) {
+            hoEl.innerHTML = `<h6 class="small fw-bold text-primary mb-2"><i class="bi bi-truck me-1"></i> Salesman Cash Handovers (${runs.length})</h6>` +
+                (runs.length ? runs.map(r => `
+                    <div class="p-2 border rounded-3 mb-2 bg-light">
+                        <div class="d-flex justify-content-between align-items-start mb-1">
+                            <div>
+                                <strong>${escHtml(r.run_number)} — ${escHtml(r.salesman_name)}</strong>
+                                <div class="text-muted" style="font-size:11px;">${escHtml(r.run_date)} • ${r.total_bills} Bills</div>
+                            </div>
+                            <span class="badge bg-warning text-dark">Pending</span>
+                        </div>
+                        <div class="small mb-2">
+                            Declared: <strong class="text-success">${fmtRs(r.handover_cash_declared || r.total_cash_collected)}</strong>
+                            • Collect Total: <strong>${fmtRs(r.total_cash_collected)}</strong>
+                            ${Number(r.total_excess_collected) > 0 ? `<div class="text-primary fw-bold">Excess -> Customer Balance: ${fmtRs(r.total_excess_collected)}</div>` : ''}
+                        </div>
+                        <div class="d-flex gap-2">
+                            <button class="btn btn-sm btn-success flex-grow-1 fw-bold" onclick="approveHandoverRun(${r.id}, ${Number(r.handover_cash_declared || r.total_cash_collected)})"><i class="bi bi-check-circle me-1"></i>Approve &amp; Settle</button>
+                            <button class="btn btn-sm btn-outline-danger" onclick="rejectHandoverRun(${r.id})">Reject</button>
+                        </div>
+                    </div>
+                `).join('') : '<div class="text-muted small py-2 mb-2">No pending cash handovers.</div>');
+        }
+
+        if (frEl) {
+            frEl.innerHTML = `<h6 class="small fw-bold text-success mb-2"><i class="bi bi-currency-exchange me-1"></i> Field Customer Recoveries (${recs.length})</h6>` +
+                (recs.length ? recs.map(r => `
+                    <div class="p-2 border rounded-3 mb-2 bg-light">
+                        <div class="d-flex justify-content-between align-items-start mb-1">
+                            <div>
+                                <strong>${escHtml(r.shop_name)}</strong>
+                                <div class="text-muted" style="font-size:11px;">${escHtml(r.receipt_ref)} • By ${escHtml(r.collector_name || '-')} • ${escHtml(r.payment_mode)}</div>
+                            </div>
+                            <strong class="text-success">${fmtRs(r.amount)}</strong>
+                        </div>
+                        <div class="d-flex gap-2 mt-2">
+                            <button class="btn btn-sm btn-success flex-grow-1 fw-bold" onclick="approveFieldRecoveryItem(${r.id})"><i class="bi bi-check-circle me-1"></i>Approve &amp; Post Ledger</button>
+                            <button class="btn btn-sm btn-outline-danger" onclick="rejectFieldRecoveryItem(${r.id})">Reject</button>
+                        </div>
+                    </div>
+                `).join('') : '<div class="text-muted small py-2">No pending field recoveries.</div>');
+        }
+    } catch (err) {
+        console.error(err);
+    }
+}
+
+async function approveHandoverRun(runId, cashReceived) {
+    if (!confirm('Approve salesman cash handover, finalize route invoices, and update customer balances?')) return;
+    try {
+        const res = await fetch(`${APP_CONFIG.apiUrl}?action=approve_handover`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ delivery_run_id: runId, cash_received: cashReceived, remarks: 'Approved by Head Office Reviewer' })
+        });
+        const json = await res.json();
+        showToast(json.success ? json.message : ('Error: ' + json.message));
+        if (json.success) {
+            await Promise.all([loadPendingApprovalsQueue(), loadDeliveryRuns(), loadDailySummary()]);
+        }
+    } catch (e) { console.error(e); }
+}
+
+async function rejectHandoverRun(runId) {
+    const reason = prompt('Reason for returning handover to salesman:', 'Cash count mismatch / verify stop entries');
+    if (reason === null) return;
+    try {
+        const res = await fetch(`${APP_CONFIG.apiUrl}?action=reject_handover`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ delivery_run_id: runId, reason })
+        });
+        const json = await res.json();
+        showToast(json.success ? json.message : ('Error: ' + json.message));
+        if (json.success) {
+            await Promise.all([loadPendingApprovalsQueue(), loadDeliveryRuns(), loadDailySummary()]);
+        }
+    } catch (e) { console.error(e); }
+}
+
+async function approveFieldRecoveryItem(recoveryId) {
+    if (!confirm('Approve recovery receipt and post to customer ledger + cash/bank account?')) return;
+    try {
+        const res = await fetch(`${APP_CONFIG.apiUrl}?action=approve_field_recovery`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ recovery_id: recoveryId, review_notes: 'Approved via Mobile Approvals' })
+        });
+        const json = await res.json();
+        showToast(json.success ? json.message : ('Error: ' + json.message));
+        if (json.success) {
+            await Promise.all([loadPendingApprovalsQueue(), loadFieldRecoveries(), loadDailySummary(), loadDebtorCustomers()]);
+        }
+    } catch (e) { console.error(e); }
+}
+
+async function rejectFieldRecoveryItem(recoveryId) {
+    const reason = prompt('Reason for rejecting recovery:', 'Payment not verified');
+    if (reason === null) return;
+    try {
+        const res = await fetch(`${APP_CONFIG.apiUrl}?action=reject_field_recovery`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ recovery_id: recoveryId, review_notes: reason })
+        });
+        const json = await res.json();
+        showToast(json.success ? json.message : ('Error: ' + json.message));
+        if (json.success) {
+            await Promise.all([loadPendingApprovalsQueue(), loadFieldRecoveries(), loadDailySummary()]);
+        }
+    } catch (e) { console.error(e); }
+}
+
+// -----------------------------------------------------------------
+// 13. SUPER ADMIN EXECUTIVE MOBILE REPORTS
+// -----------------------------------------------------------------
+function setReportPreset(preset) {
+    const today = new Date();
+    const toStr = today.toISOString().slice(0, 10);
+    let from = new Date(today);
+    if (preset === '7d') from.setDate(today.getDate() - 6);
+    else if (preset === 'month') from = new Date(today.getFullYear(), today.getMonth(), 1);
+    document.getElementById('rptFromDate').value = from.toISOString().slice(0, 10);
+    document.getElementById('rptToDate').value = toStr;
+    loadAdminReports();
+}
+
+function switchReportSubTab(sub) {
+    const map = { closing: 'rptSubClosing', bookers: 'rptSubBookers', credit: 'rptSubCredit', stock: 'rptSubStock' };
+    const btns = { closing: 'btnRptClosing', bookers: 'btnRptBookers', credit: 'btnRptCredit', stock: 'btnRptStock' };
+    Object.keys(map).forEach(k => {
+        const p = document.getElementById(map[k]);
+        const b = document.getElementById(btns[k]);
+        if (p) p.style.display = (k === sub) ? 'block' : 'none';
+        if (b) b.classList.toggle('active', k === sub);
+    });
+}
+
+async function loadAdminReports() {
+    const fromEl = document.getElementById('rptFromDate');
+    if (!fromEl) return;
+    const fromDate = fromEl.value;
+    const toDate   = document.getElementById('rptToDate').value;
+    try {
+        const res = await fetch(`${APP_CONFIG.apiUrl}?action=admin_reports&from_date=${encodeURIComponent(fromDate)}&to_date=${encodeURIComponent(toDate)}`);
+        const json = await res.json();
+        if (!json.success) return;
+        const d = json.data;
+        const dc = d.daily_closing || {};
+        const mc = d.market_credit || {};
+        const ag = mc.aging || {};
+        const st = d.stock_summary || {};
+        const pl = d.profit_loss || {};
+        const pa = d.pending_approvals || {};
+
+        // 1. Overview & Closing
+        document.getElementById('rptSubClosing').innerHTML = `
+            ${pa.total_count > 0 ? `
+                <div class="alert alert-warning py-2 px-3 small mb-2 d-flex justify-content-between align-items-center" onclick="switchTab('verify'); switchVerifySubTab('approvals');" style="cursor:pointer;">
+                    <span><i class="bi bi-hourglass-split me-1"></i><strong>${pa.total_count} Pending Approvals</strong> (${pa.handovers_count} Handovers, ${pa.recoveries_count} Recoveries)</span>
+                    <span class="badge bg-dark">Review</span>
+                </div>
+            ` : ''}
+            <div class="app-stat-grid mb-2">
+                <div class="app-stat-card"><div><div class="text-muted" style="font-size:11px;">Net Invoiced Sales</div><strong class="text-primary fs-6">${fmtRs(dc.net_sales)}</strong><small class="d-block text-muted">${dc.invoices_count || 0} Bills</small></div></div>
+                <div class="app-stat-card"><div><div class="text-muted" style="font-size:11px;">Receipts Collected</div><strong class="text-success fs-6">${fmtRs(dc.receipts_cash)}</strong><small class="d-block text-muted">Bill Cash: ${fmtRs(dc.invoice_cash)}</small></div></div>
+                <div class="app-stat-card"><div><div class="text-muted" style="font-size:11px;">Sales Returns</div><strong class="text-warning fs-6">${fmtRs(dc.returns_value)}</strong></div></div>
+                <div class="app-stat-card"><div><div class="text-muted" style="font-size:11px;">Expenses</div><strong class="text-danger fs-6">${fmtRs(dc.expenses)}</strong></div></div>
+                <div class="app-stat-card span-full">
+                    <div class="d-flex justify-content-between align-items-center w-100">
+                        <div><div class="text-muted" style="font-size:11px;">Total Cash, Banks &amp; Wallets Balance</div><strong class="text-success fs-5">${fmtRs(dc.cash_bank_total)}</strong></div>
+                        <i class="bi bi-bank fs-3 text-success opacity-50"></i>
+                    </div>
+                </div>
+            </div>
+            <div class="app-card mb-2">
+                <h6 class="small fw-bold text-navy mb-2"><i class="bi bi-graph-up me-1 text-primary"></i> Daily Sales Trend (${escHtml(d.from_date)} - ${escHtml(d.to_date)})</h6>
+                <div class="chart-svg-wrap" id="rptSalesChart"></div>
+            </div>
+            <div class="app-card">
+                <h6 class="small fw-bold text-navy mb-2">Liquid Cash &amp; Bank Accounts</h6>
+                ${(dc.liquid_accounts || []).map(ac => `
+                    <div class="d-flex justify-content-between py-1 border-bottom small">
+                        <span>${escHtml(ac.account_code)} - ${escHtml(ac.account_name)}</span>
+                        <strong class="text-success">${fmtRs(ac.current_balance)}</strong>
+                    </div>
+                `).join('')}
+            </div>
+        `;
+        renderSvgBarChart('rptSalesChart', d.sales_trend || [], 'net_sales', 'label', 'bills_count', '#10b981');
+
+        // 2. Booker Performance
+        const bp = d.booker_performance || [];
+        document.getElementById('rptSubBookers').innerHTML = `
+            <div class="app-card mb-2">
+                <h6 class="small fw-bold text-navy mb-2"><i class="bi bi-bar-chart me-1 text-primary"></i> Booker Orders Comparison</h6>
+                <div class="chart-svg-wrap" id="rptBookersChart"></div>
+            </div>
+            <div class="app-card">
+                <h6 class="small fw-bold text-navy mb-2">Order Bookers Summary</h6>
+                ${bp.map(b => `
+                    <div class="p-2 border rounded-3 mb-2 bg-light">
+                        <div class="d-flex justify-content-between">
+                            <strong>${escHtml(b.booker_name)}</strong>
+                            <span class="badge bg-primary-subtle text-primary">${b.orders_count} Orders</span>
+                        </div>
+                        <div class="d-flex justify-content-between small mt-1">
+                            <span>Booked: <strong class="text-success">${fmtRs(b.orders_value)}</strong></span>
+                            <span>Billed: <strong>${fmtRs(b.net_sales)}</strong></span>
+                            <span>Udhaar: <strong class="text-danger">${fmtRs(b.market_credit)}</strong></span>
+                        </div>
+                    </div>
+                `).join('')}
+            </div>
+        `;
+        renderSvgBarChart('rptBookersChart', bp.map(b => ({ name: (b.booker_name || '').split(' ')[0], val: b.orders_value, cnt: b.orders_count })), 'val', 'name', 'cnt', '#0d6efd');
+
+        // 3. Market Credit & Aging
+        const totalAg = Math.max(1, (ag['0_15'] || 0) + (ag['16_30'] || 0) + (ag['31_60'] || 0) + (ag['60_plus'] || 0));
+        const agRow = (lbl, val, cls) => `
+            <div class="mb-2">
+                <div class="d-flex justify-content-between small mb-1"><span>${lbl}</span><strong>${fmtRs(val)}</strong></div>
+                <div class="progress" style="height:8px;"><div class="progress-bar ${cls}" style="width:${Math.round((val / totalAg) * 100)}%"></div></div>
+            </div>
+        `;
+        document.getElementById('rptSubCredit').innerHTML = `
+            <div class="app-card mb-2">
+                <div class="text-muted small">Total Market Receivables (Udhaar)</div>
+                <div class="fs-4 fw-bold text-danger mb-2">${fmtRs(mc.total_receivables)}</div>
+                ${agRow('0 - 15 Days (Current)', ag['0_15'] || 0, 'bg-success')}
+                ${agRow('16 - 30 Days', ag['16_30'] || 0, 'bg-info')}
+                ${agRow('31 - 60 Days', ag['31_60'] || 0, 'bg-warning')}
+                ${agRow('60+ Days Overdue', ag['60_plus'] || 0, 'bg-danger')}
+            </div>
+            <div class="app-card">
+                <h6 class="small fw-bold text-navy mb-2">Top Debtor Shops</h6>
+                ${(mc.top_debtors || []).map(c => `
+                    <div class="d-flex justify-content-between align-items-center py-2 border-bottom">
+                        <div class="min-w-0">
+                            <strong class="d-block text-truncate small">${escHtml(c.shop_name)}</strong>
+                            <small class="text-muted">${escHtml(c.area_name || '-')} • ${escHtml(c.booker_name || '-')}</small>
+                        </div>
+                        <div class="text-end flex-shrink-0 ms-2">
+                            <strong class="text-danger small d-block">${fmtRs(c.current_balance)}</strong>
+                            ${c.phone ? `<a href="tel:${escHtml(c.phone)}" class="badge bg-light text-dark border text-decoration-none">Call</a>` : ''}
+                        </div>
+                    </div>
+                `).join('')}
+            </div>
+        `;
+
+        // 4. Stock Valuation & P&L
+        document.getElementById('rptSubStock').innerHTML = `
+            <div class="app-card mb-2">
+                <h6 class="small fw-bold text-navy mb-2"><i class="bi bi-boxes me-1 text-info"></i> Inventory &amp; Stock Valuation</h6>
+                <div class="row g-2 text-center mb-2">
+                    <div class="col-4"><div class="p-2 bg-light rounded-3"><small class="text-muted d-block">Active SKUs</small><strong>${st.active_skus || 0}</strong></div></div>
+                    <div class="col-4"><div class="p-2 bg-light rounded-3"><small class="text-muted d-block">Saleable Pcs</small><strong>${Number(st.saleable_pieces || 0).toLocaleString()}</strong></div></div>
+                    <div class="col-4"><div class="p-2 bg-light rounded-3"><small class="text-muted d-block">Low Stock</small><strong class="text-danger">${st.low_stock_count || 0}</strong></div></div>
+                </div>
+                <div class="p-2 bg-success bg-opacity-10 rounded-3 d-flex justify-content-between align-items-center mb-2">
+                    <span class="small fw-bold text-success">Total Stock Cost Valuation</span>
+                    <strong class="text-success fs-6">${fmtRs(st.total_valuation)}</strong>
+                </div>
+                ${(st.low_stock_items || []).length ? `<div class="small fw-bold text-danger mt-2 mb-1">Low Stock Alerts:</div>` + st.low_stock_items.map(ls => `
+                    <div class="d-flex justify-content-between py-1 border-bottom small">
+                        <span class="text-truncate">${escHtml(ls.product_name)}</span>
+                        <span class="badge bg-danger-subtle text-danger">${Number(ls.stock_qty)} / Min ${Number(ls.min_stock_level)}</span>
+                    </div>
+                `).join('') : ''}
+            </div>
+            <div class="app-card">
+                <h6 class="small fw-bold text-navy mb-2"><i class="bi bi-calculator me-1 text-primary"></i> Profit &amp; Loss (${escHtml(d.from_date)} - ${escHtml(d.to_date)})</h6>
+                <div class="d-flex justify-content-between py-1 border-bottom small"><span>Gross Sales</span><strong>${fmtRs(pl.gross_sales)}</strong></div>
+                <div class="d-flex justify-content-between py-1 border-bottom small text-danger"><span>Less: Discounts</span><span>- ${fmtRs(pl.discounts)}</span></div>
+                <div class="d-flex justify-content-between py-1 border-bottom small text-warning"><span>Less: Sales Returns</span><span>- ${fmtRs(pl.returns)}</span></div>
+                <div class="d-flex justify-content-between py-1 border-bottom small fw-bold"><span>Net Sales</span><span>${fmtRs(pl.net_sales)}</span></div>
+                <div class="d-flex justify-content-between py-1 border-bottom small text-muted"><span>Less: COGS</span><span>- ${fmtRs(pl.cogs)}</span></div>
+                <div class="d-flex justify-content-between py-1 border-bottom small fw-bold text-primary"><span>Gross Profit</span><span>${fmtRs(pl.gross_profit)}</span></div>
+                <div class="d-flex justify-content-between py-1 border-bottom small text-danger"><span>Less: Operating Expenses</span><span>- ${fmtRs(pl.expenses)}</span></div>
+                <div class="d-flex justify-content-between pt-2 fs-6 fw-bold ${Number(pl.net_profit) >= 0 ? 'text-success' : 'text-danger'}">
+                    <span>Net Profit / Loss</span>
+                    <span>${fmtRs(pl.net_profit)}</span>
+                </div>
+            </div>
+        `;
     } catch (err) {
         console.error(err);
     }

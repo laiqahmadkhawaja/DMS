@@ -43,7 +43,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'create_user') {
         $username   = strtolower(trim(clean_input($_POST['username'] ?? '')));
         $fullName   = trim(clean_input($_POST['full_name'] ?? ''));
-        $email      = trim(clean_input($_POST['email'] ?? ''));
+        $rawEmail   = trim(clean_input($_POST['email'] ?? ''));
+        $email      = $rawEmail !== '' ? $rawEmail : null;
         $phone      = trim(clean_input($_POST['phone'] ?? ''));
         $roleIds    = array_values(array_unique(array_filter(array_map('intval', $_POST['role_ids'] ?? []), fn($v) => $v > 0)));
         if (empty($roleIds) && !empty($_POST['role_id'])) {
@@ -60,6 +61,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (empty($fullName)) {
             $errors[] = "Full Name is required.";
         }
+        if ($email !== null) {
+            $dupEmail = db_fetch_one("SELECT id FROM users WHERE email = ? AND id != ? AND is_deleted = 0", [$email, $userId]);
+            if ($dupEmail) {
+                $errors[] = "Email address '{$email}' is already registered to another user.";
+            }
+        }
         if (empty($roleIds)) {
             $errors[] = "Please select at least one role.";
         }
@@ -71,6 +78,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $existing = db_fetch_one("SELECT id FROM users WHERE username = ? AND is_deleted = 0", [$username]);
             if ($existing) {
                 $errors[] = "Username '{$username}' is already in use.";
+            }
+            if ($email !== null) {
+                $dupEmail = db_fetch_one("SELECT id FROM users WHERE email = ? AND is_deleted = 0", [$email]);
+                if ($dupEmail) {
+                    $errors[] = "Email address '{$email}' is already registered to another user.";
+                }
             }
         }
 
@@ -98,7 +111,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 db()->commit();
-                set_flash('success', "User '<strong>" . e($username) . "</strong>' created successfully.");
+                set_flash('success', "User '{$username}' created successfully.");
                 redirect(APP_URL . '/modules/users/index.php');
             } catch (Exception $e) {
                 if (db()->inTransaction()) db()->rollBack();
@@ -109,7 +122,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'edit_user') {
         $userId     = (int)($_POST['user_id'] ?? 0);
         $fullName   = trim(clean_input($_POST['full_name'] ?? ''));
-        $email      = trim(clean_input($_POST['email'] ?? ''));
+        $rawEmail   = trim(clean_input($_POST['email'] ?? ''));
+        $email      = $rawEmail !== '' ? $rawEmail : null;
         $phone      = trim(clean_input($_POST['phone'] ?? ''));
         $roleIds    = array_values(array_unique(array_filter(array_map('intval', $_POST['role_ids'] ?? []), fn($v) => $v > 0)));
         $status     = in_array($_POST['status'] ?? 'active', ['active', 'inactive'], true) ? $_POST['status'] : 'active';
@@ -122,6 +136,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if (empty($fullName)) {
             $errors[] = "Full Name is required.";
+        }
+        if ($email !== null) {
+            $dupEmail = db_fetch_one("SELECT id FROM users WHERE email = ? AND id != ? AND is_deleted = 0", [$email, $userId]);
+            if ($dupEmail) {
+                $errors[] = "Email address '{$email}' is already registered to another user.";
+            }
         }
         if (empty($roleIds)) {
             $errors[] = "Please assign at least one role.";
@@ -159,7 +179,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 db()->commit();
                 sync_current_user_rbac(true);
-                set_flash('success', "Updated account & roles for <strong>" . e($fullName) . "</strong>. Effective immediately.");
+                set_flash('success', "Updated account & roles for {$fullName}. Effective immediately.");
                 redirect(APP_URL . '/modules/users/index.php');
             } catch (Exception $e) {
                 if (db()->inTransaction()) db()->rollBack();
@@ -378,7 +398,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         </span>
                                     <?php endif; ?>
                                 </td>
-                                <td class="small text-muted">
+                                <td class="small text-muted text-nowrap">
                                     <?= !empty($u['last_login_at']) ? date('d-m-Y H:i', strtotime($u['last_login_at'])) : 'Never' ?>
                                 </td>
                                 <td class="text-end text-nowrap">

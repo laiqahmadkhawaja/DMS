@@ -318,9 +318,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             if (!empty($runsToComplete)) {
-                $stmtCloseRun = db()->prepare("UPDATE delivery_runs SET status = 'completed', updated_at = NOW() WHERE id = ?");
+                $stmtCloseRun = db()->prepare("UPDATE delivery_runs SET status = 'completed', handover_status = 'approved', handover_reviewed_by = ?, handover_reviewed_at = NOW(), updated_at = NOW() WHERE id = ?");
                 foreach (array_keys($runsToComplete) as $rId) {
-                    $stmtCloseRun->execute([$rId]);
+                    $stmtCloseRun->execute([$userId, $rId]);
                 }
             }
             if (!empty($loadSheetsToClose)) {
