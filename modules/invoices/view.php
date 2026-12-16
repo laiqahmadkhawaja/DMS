@@ -128,6 +128,14 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <span class="badge bg-warning text-dark ms-1"><?= (int)($invoice['edit_count'] ?? 0) ?>/2</span>
                         <?php endif; ?>
                     </a>
+                    <?php elseif (!$viewEditLock['editable'] && has_permission('invoices_reopen')): ?>
+                        <?php $viewReopenSt = get_invoice_reopen_status($invoice); ?>
+                        <?php if ($viewReopenSt['reopenable']): ?>
+                        <a href="action.php?action=reopen&id=<?= $invoice['id'] ?>" class="btn btn-outline-warning btn-sm shadow-sm fw-bold"
+                           onclick="return confirm('Reopen settled bill #<?= htmlspecialchars(addslashes($invoice['invoice_number'])) ?> for editing? Its Direct Credit Settlement entry will be reversed cleanly until you re-settle.');">
+                            <i class="bi bi-unlock me-1"></i> Reopen Bill for Edit
+                        </a>
+                        <?php endif; ?>
                     <?php endif; ?>
                     <?php if (!empty($pendingReturnRow)): ?>
                         <a href="../returns/create.php?settlement_id=<?= (int)($pendingReturnRow['settlement_id'] ?? 0) ?>&invoice_id=<?= $invoice['id'] ?>&customer_id=<?= $invoice['customer_id'] ?>&amount=<?= (float)$pendingReturnRow['total_amount'] ?>"

@@ -38,6 +38,7 @@ function get_granular_permission_catalog(): array {
         ['loading', 'loading_edit', 'Edit Load Sheet', 'Modify draft or pending van loading sheets', ['loading_create']],
         ['loading', 'loading_print', 'Print Load Sheet', 'Print warehouse loading and dispatch sheets', ['loading_view']],
         ['invoices', 'invoices_edit', 'Edit Sales Invoice', 'Modify sales invoice items, rates, or customer details', ['invoices_create']],
+        ['invoices', 'invoices_reopen', 'Reopen Settled Invoice', 'Safely unsettle a direct-settled credit invoice (without cash receipts/returns) back to finalized for editing', ['invoices_edit']],
         ['invoices', 'invoices_direct_recovery', 'Direct Sales Recovery', 'Access Direct Sales Recovery sheet and receive cash on direct bills', ['invoices_create', 'payments_manage']],
         ['delivery', 'delivery_print', 'Print Credit Sheet', 'Print route delivery and credit recovery sheets', ['delivery_view']],
         ['settlements', 'settlements_edit', 'Edit Route Settlement', 'Modify existing route settlement entries before or during reconciliation', ['settlements_create']],
@@ -162,8 +163,8 @@ function ensure_granular_rbac_schema(bool $forceReseed = false): void {
             ");
         }
 
-        // 4. One-time granular permission catalog & role backfill (v3 adds Mobile v2 role & permissions)
-        $alreadySeeded = !$forceReseed && get_setting('rbac_granular_v3_seeded', '0') === '1';
+        // 4. One-time granular permission catalog & role backfill (v4 adds invoices_reopen)
+        $alreadySeeded = !$forceReseed && get_setting('rbac_granular_v4_seeded', '0') === '1';
         if ($alreadySeeded) {
             return;
         }
@@ -287,6 +288,7 @@ function ensure_granular_rbac_schema(bool $forceReseed = false): void {
 
         update_setting('rbac_granular_v2_seeded', '1', 'security');
         update_setting('rbac_granular_v3_seeded', '1', 'security');
+        update_setting('rbac_granular_v4_seeded', '1', 'security');
     } catch (\Throwable $e) {
         error_log('RBAC schema check warning: ' . $e->getMessage());
     }

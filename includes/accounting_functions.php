@@ -1841,6 +1841,55 @@ function ensure_sales_invoices_edit_count_column(): void {
  *
  * @return array{editable: bool, reason: string, lock_code: string}
  */
+/**
+ * Find active (non-cancelled) Credit Sheet run number linked directly or via load sheet / order.
+ */
+function find_invoice_active_credit_sheet_run(array $invoice): string {
+    $invId       = (int)($invoice['id'] ?? 0);
+    $loadSheetId = !empty($invoice['load_sheet_id']) ? (int)$invoice['load_sheet_id'] : 0;
+    $orderId     = !empty($invoice['order_id']) ? (int)$invoice['order_id'] : 0;
+
+    if ($invId > 0) {
+        $runNumber = (string)db_fetch_val("
+            SELECT dr.run_number
+            FROM delivery_run_bills drb
+            JOIN delivery_runs dr ON dr.id = drb.delivery_run_id
+            WHERE drb.invoice_id = ? AND dr.status != 'cancelled'
+            ORDER BY dr.id DESC LIMIT 1
+        ", [$invId]);
+        if ($runNumber !== '') {
+            return $runNumber;
+        }
+    }
+
+    if ($loadSheetId > 0) {
+        $runNumber = (string)db_fetch_val("
+            SELECT dr.run_number
+            FROM delivery_runs dr
+            WHERE dr.load_sheet_id = ? AND dr.status != 'cancelled'
+            ORDER BY dr.id DESC LIMIT 1
+        ", [$loadSheetId]);
+        if ($runNumber !== '') {
+            return $runNumber;
+        }
+    }
+
+    if ($orderId > 0) {
+        $runNumber = (string)db_fetch_val("
+            SELECT dr.run_number
+            FROM delivery_runs dr
+            JOIN load_sheet_orders lso ON lso.load_sheet_id = dr.load_sheet_id
+            WHERE lso.order_id = ? AND dr.status != 'cancelled'
+            ORDER BY dr.id DESC LIMIT 1
+        ", [$orderId]);
+        if ($runNumber !== '') {
+            return $runNumber;
+        }
+    }
+
+    return '';
+}
+
 function get_invoice_edit_lock_status(array $invoice, ?int $settledItemCount = null, ?bool $hasActiveCreditSheet = null): array {
     if (($invoice['status'] ?? '') === 'cancelled') {
         return [
@@ -1864,47 +1913,8 @@ function get_invoice_edit_lock_status(array $invoice, ?int $settledItemCount = n
     if ($hasActiveCreditSheet !== null) {
         $inCreditSheet = $hasActiveCreditSheet;
     } else {
-        $invId = (int)($invoice['id'] ?? 0);
-        $loadSheetId = !empty($invoice['load_sheet_id']) ? (int)$invoice['load_sheet_id'] : 0;
-        $orderId = !empty($invoice['order_id']) ? (int)$invoice['order_id'] : 0;
-
-        if ($invId > 0) {
-            $runNumber = (string)db_fetch_val("
-                SELECT dr.run_number
-                FROM delivery_run_bills drb
-                JOIN delivery_runs dr ON dr.id = drb.delivery_run_id
-                WHERE drb.invoice_id = ? AND dr.status != 'cancelled'
-                ORDER BY dr.id DESC LIMIT 1
-            ", [$invId]);
-            if ($runNumber !== '') {
-                $inCreditSheet = true;
-            }
-        }
-
-        if (!$inCreditSheet && $loadSheetId > 0) {
-            $runNumber = (string)db_fetch_val("
-                SELECT dr.run_number
-                FROM delivery_runs dr
-                WHERE dr.load_sheet_id = ? AND dr.status != 'cancelled'
-                ORDER BY dr.id DESC LIMIT 1
-            ", [$loadSheetId]);
-            if ($runNumber !== '') {
-                $inCreditSheet = true;
-            }
-        }
-
-        if (!$inCreditSheet && $orderId > 0) {
-            $runNumber = (string)db_fetch_val("
-                SELECT dr.run_number
-                FROM delivery_runs dr
-                JOIN load_sheet_orders lso ON lso.load_sheet_id = dr.load_sheet_id
-                WHERE lso.order_id = ? AND dr.status != 'cancelled'
-                ORDER BY dr.id DESC LIMIT 1
-            ", [$orderId]);
-            if ($runNumber !== '') {
-                $inCreditSheet = true;
-            }
-        }
+        $runNumber = find_invoice_active_credit_sheet_run($invoice);
+        $inCreditSheet = ($runNumber !== '');
     }
 
     if ($inCreditSheet) {
@@ -1931,6 +1941,200 @@ function get_invoice_edit_lock_status(array $invoice, ?int $settledItemCount = n
         'reason'    => '',
         'lock_code' => '',
     ];
+}
+
+/**
+ * Determine whether a settled invoice can be safely reopened to finalized for editing.
+ * Reopenable only when settled via Direct Credit Settlement without Route Settlement,
+ * active Credit Sheet, cash/payment receipts, or sales returns.
+ */
+function get_invoice_reopen_status(
+    array $invoice,
+    ?int $settledItemCount = null,
+    ?bool $hasActiveCreditSheet = null,
+    ?int $salesReturnCount = null,
+    bool $skipExtraQueries = false
+): array {
+    $status = (string)($invoice['status'] ?? '');
+    if ($status === 'cancelled') {
+        return ['reopenable' => false, 'reason' => 'Cancelled invoices cannot be reopened.'];
+    }
+    if (!is_invoice_settled($invoice, $settledItemCount)) {
+        return ['reopenable' => false, 'reason' => 'Invoice is not currently settled.'];
+    }
+
+    $invId = (int)($invoice['id'] ?? 0);
+    $paidAmt = round((float)($invoice['paid_amount'] ?? 0), 2);
+    $retAmt  = round((float)($invoice['return_amount'] ?? 0), 2);
+    $discAmt = round((float)($invoice['settlement_discount'] ?? 0), 2);
+
+    if ($paidAmt > 0.009 || $discAmt > 0.009) {
+        return ['reopenable' => false, 'reason' => 'Cash payment or settlement discount has been recorded on this invoice. Reverse the receipt first.'];
+    }
+    if ($retAmt > 0.009) {
+        return ['reopenable' => false, 'reason' => 'Sales return amount is recorded on this invoice. Reverse the return voucher first.'];
+    }
+
+    if ($settledItemCount === null && $invId > 0 && !$skipExtraQueries) {
+        $settledItemCount = (int)db_fetch_val("SELECT COUNT(*) FROM settlement_items WHERE invoice_id = ?", [$invId]);
+    }
+    if ((int)($settledItemCount ?? 0) > 0) {
+        return ['reopenable' => false, 'reason' => 'Bill was settled via Route Settlement. Edit or reverse the Route Settlement instead.'];
+    }
+
+    if ($hasActiveCreditSheet === null && $invId > 0 && !$skipExtraQueries) {
+        $hasActiveCreditSheet = (find_invoice_active_credit_sheet_run($invoice) !== '');
+    }
+    if (!empty($hasActiveCreditSheet)) {
+        return ['reopenable' => false, 'reason' => 'Bill is attached to an active Credit Sheet and cannot be reopened.'];
+    }
+
+    if ($salesReturnCount === null && $invId > 0 && !$skipExtraQueries) {
+        $salesReturnCount = (int)db_fetch_val("SELECT COUNT(*) FROM sales_returns WHERE invoice_id = ? AND status != 'cancelled'", [$invId]);
+    }
+    if ((int)($salesReturnCount ?? 0) > 0) {
+        return ['reopenable' => false, 'reason' => 'Non-cancelled sales return voucher(s) exist for this bill.'];
+    }
+
+    if (!$skipExtraQueries && !empty($invoice['invoice_number'])) {
+        $cpCount = (int)db_fetch_val("SELECT COUNT(*) FROM customer_payments WHERE reference_no = ?", [(string)$invoice['invoice_number']]);
+        if ($cpCount > 0) {
+            return ['reopenable' => false, 'reason' => 'Customer payment receipt(s) reference this invoice number.'];
+        }
+    }
+
+    if (empty($invoice['order_id']) && (int)($invoice['edit_count'] ?? 0) >= 2) {
+        return ['reopenable' => false, 'reason' => 'Direct sales invoices (without order booking) have reached the maximum 2 edits limit.'];
+    }
+
+    return ['reopenable' => true, 'reason' => ''];
+}
+
+/**
+ * Safely reopen a direct-settled credit invoice back to finalized status so it can be edited.
+ * - For Load-Sheet invoices: deletes Direct Settlement Sales Realization JE, resets credit_amount to 0, reopens returned_closed load sheet to issued.
+ * - For Direct invoices (load_sheet_id IS NULL): keeps creation Sales/AR JE intact and keeps credit_amount = net_amount for edit delta sync.
+ *
+ * @throws Exception on validation or database error
+ */
+function reopen_settled_invoice(int $invoiceId, int $userId, string $reason = ''): array {
+    if ($invoiceId <= 0) {
+        throw new Exception('Invalid invoice ID.');
+    }
+
+    $startedTx = false;
+    if (!db()->inTransaction()) {
+        db()->beginTransaction();
+        $startedTx = true;
+    }
+
+    try {
+        $stmt = db()->prepare("SELECT * FROM sales_invoices WHERE id = ? FOR UPDATE");
+        $stmt->execute([$invoiceId]);
+        $inv = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$inv) {
+            throw new Exception('Invoice not found.');
+        }
+
+        $reopenSt = get_invoice_reopen_status($inv);
+        if (!$reopenSt['reopenable']) {
+            throw new Exception($reopenSt['reason']);
+        }
+
+        $customerId = (int)$inv['customer_id'];
+        $hasLoadSheet = !empty($inv['load_sheet_id']);
+        $deletedJeCount = 0;
+
+        if ($hasLoadSheet) {
+            // Direct Settlement on a Load-Sheet invoice posted Sales Realization JE at settlement time; delete it safely
+            $invNumPattern = "%#{$inv['invoice_number']}%";
+            $jes = db_fetch_all("
+                SELECT id FROM journal_entries
+                WHERE reference_id = ?
+                  AND (
+                      reference_type IN ('invoice', 'sales_invoice')
+                      OR ((reference_type = '' OR reference_type IS NULL) AND narration LIKE ?)
+                  )
+            ", [$invoiceId, $invNumPattern]);
+
+            $affectedAccs = [];
+            foreach ($jes as $jeRow) {
+                $jeLines = db_fetch_all("SELECT DISTINCT account_id FROM journal_entry_lines WHERE journal_entry_id = ?", [(int)$jeRow['id']]);
+                foreach ($jeLines as $lr) {
+                    $affectedAccs[(int)$lr['account_id']] = true;
+                }
+                db()->prepare("DELETE FROM journal_entries WHERE id = ?")->execute([(int)$jeRow['id']]);
+                $deletedJeCount++;
+            }
+
+            foreach (array_keys($affectedAccs) as $accId) {
+                recalculate_account_balance((int)$accId);
+            }
+
+            // Reset invoice to unsettled finalized state (matching load-sheet generated bills)
+            db()->prepare("
+                UPDATE sales_invoices
+                SET status = 'finalized',
+                    reconciliation_status = 'pending',
+                    payment_status = 'unpaid',
+                    paid_amount = 0.00,
+                    credit_amount = 0.00,
+                    return_amount = 0.00,
+                    settlement_discount = 0.00,
+                    updated_at = NOW()
+                WHERE id = ?
+            ")->execute([$invoiceId]);
+
+            // Reopen load sheet if it was closed upon direct settlement
+            db()->prepare("
+                UPDATE load_sheets
+                SET status = 'issued', updated_at = NOW()
+                WHERE id = ? AND status = 'returned_closed'
+            ")->execute([(int)$inv['load_sheet_id']]);
+        } else {
+            // Direct bill (no load sheet) retains its original Sales/AR JE created at billing time
+            $netAmt = round((float)$inv['net_amount'], 2);
+            db()->prepare("
+                UPDATE sales_invoices
+                SET status = 'finalized',
+                    reconciliation_status = 'pending',
+                    payment_status = 'unpaid',
+                    paid_amount = 0.00,
+                    credit_amount = ?,
+                    return_amount = 0.00,
+                    settlement_discount = 0.00,
+                    updated_at = NOW()
+                WHERE id = ?
+            ")->execute([$netAmt, $invoiceId]);
+        }
+
+        if ($customerId > 0) {
+            recalculate_customer_balance($customerId);
+        }
+
+        $note = "Reopened settled invoice #{$inv['invoice_number']} for editing"
+              . ($hasLoadSheet ? " (Load Sheet #{$inv['load_sheet_id']} reopened, deleted {$deletedJeCount} settlement JE)" : " (Direct credit bill)")
+              . ($reason !== '' ? " | Reason: {$reason}" : '');
+        if (function_exists('log_audit')) {
+            log_audit('reopen_invoice', 'invoices', (string)$invoiceId, $note);
+        }
+
+        if ($startedTx) {
+            db()->commit();
+        }
+
+        return [
+            'invoice_id'     => $invoiceId,
+            'invoice_number' => $inv['invoice_number'],
+            'had_load_sheet' => $hasLoadSheet,
+            'deleted_jes'    => $deletedJeCount,
+        ];
+    } catch (Throwable $e) {
+        if ($startedTx && db()->inTransaction()) {
+            db()->rollBack();
+        }
+        throw $e;
+    }
 }
 
 /**

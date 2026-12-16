@@ -504,6 +504,14 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                     <a href="edit.php?id=<?= $inv['id'] ?>" class="btn btn-outline-warning" title="<?= htmlspecialchars($editTitle) ?>">
                                                         <i class="bi bi-pencil"></i>
                                                     </a>
+                                                    <?php elseif (!$invEditLock['editable'] && has_permission('invoices_reopen')): ?>
+                                                        <?php $invReopenSt = get_invoice_reopen_status($inv, (int)($inv['settled_item_cnt'] ?? 0), !empty($inv['has_active_credit_sheet']), (int)($inv['sr_total_cnt'] ?? 0), true); ?>
+                                                        <?php if ($invReopenSt['reopenable']): ?>
+                                                        <a href="action.php?action=reopen&id=<?= $inv['id'] ?>" class="btn btn-outline-warning" title="Reopen Settled Credit Bill for Editing"
+                                                           onclick="return confirm('Reopen settled bill #<?= htmlspecialchars(addslashes($inv['invoice_number'])) ?> for editing?');">
+                                                            <i class="bi bi-unlock"></i>
+                                                        </a>
+                                                        <?php endif; ?>
                                                     <?php endif; ?>
                                                     <a href="print.php?id=<?= $inv['id'] ?>" target="_blank" class="btn btn-outline-secondary" title="Print Customer Memo">
                                                         <i class="bi bi-printer"></i>

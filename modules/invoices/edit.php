@@ -230,12 +230,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $oldPaid = (float)$invoice['paid_amount'];
             $oldReturn = (float)$invoice['return_amount'];
 
-            // Snapshot prior items & stock movements before replacing items
-            $oldItemRows = db_fetch_all("SELECT product_id, quantity FROM sales_invoice_items WHERE invoice_id = ?", [$id]);
-            $oldItemsQtyByProd = [];
+            // Snapshot prior items & amounts before replacing items
+            $oldItemRows = db_fetch_all("SELECT product_id, quantity, line_total FROM sales_invoice_items WHERE invoice_id = ?", [$id]);
+            $oldItemsQtyByProd  = [];
+            $oldItemsCostByProd = [];
             foreach ($oldItemRows as $oir) {
                 $pKey = (int)$oir['product_id'];
-                $oldItemsQtyByProd[$pKey] = ($oldItemsQtyByProd[$pKey] ?? 0.0) + (float)$oir['quantity'];
+                $oldItemsQtyByProd[$pKey]  = ($oldItemsQtyByProd[$pKey] ?? 0.0) + (float)$oir['quantity'];
+                $oldItemsCostByProd[$pKey] = ($oldItemsCostByProd[$pKey] ?? 0.0) + (float)$oir['line_total'];
             }
 
             // Update invoice items
@@ -264,7 +266,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $newCostByProd[$pKey] = ($newCostByProd[$pKey] ?? 0.0) + (float)$vi['line_total'];
             }
 
-            // Synchronize Warehouse 1 stock movements for direct invoices (load_sheet_id IS NULL)
+            // Synchronize Warehouse stock movements for BOTH direct invoices and load-sheet invoices
             if (empty($invoice['load_sheet_id'])) {
                 $movRows = db_fetch_all("
                     SELECT product_id, COALESCE(SUM(qty_out - qty_in), 0) as net_out
@@ -282,49 +284,59 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $actualMovByProd[(int)$mr['product_id']] = (float)$mr['net_out'];
                 }
                 $baselineByProd = !empty($actualMovByProd) ? $actualMovByProd : $oldItemsQtyByProd;
+                $targetWarehouseId = 1;
+            } else {
+                // For load-sheet invoices, initial dispatch lives on load_sheet; prior invoice_items reflects initial + prior edit deltas
+                $baselineByProd = $oldItemsQtyByProd;
+                $lsWh = (int)db_fetch_val("SELECT warehouse_id FROM load_sheets WHERE id = ? LIMIT 1", [(int)$invoice['load_sheet_id']]);
+                $targetWarehouseId = $lsWh > 0 ? $lsWh : 1;
+            }
 
-                $allPids = array_unique(array_merge(array_keys($baselineByProd), array_keys($newQtyByProd)));
-                foreach ($allPids as $pid) {
-                    $prevOut = (float)($baselineByProd[$pid] ?? 0.0);
-                    $newOut  = (float)($newQtyByProd[$pid] ?? 0.0);
-                    $delta   = round($newOut - $prevOut, 2);
+            $allPids = array_unique(array_merge(array_keys($baselineByProd), array_keys($newQtyByProd)));
+            foreach ($allPids as $pid) {
+                $prevOut = (float)($baselineByProd[$pid] ?? 0.0);
+                $newOut  = (float)($newQtyByProd[$pid] ?? 0.0);
+                $delta   = round($newOut - $prevOut, 4);
 
-                    if ($delta > 0.001) {
-                        $unitPrice = $newOut > 0 ? round(($newCostByProd[$pid] ?? 0.0) / $newOut, 6) : 0.0;
-                        record_stock_movement([
-                            'product_id'     => $pid,
-                            'warehouse_id'   => 1,
-                            'movement_type'  => 'sales_dispatch',
-                            'reference_type' => 'invoice',
-                            'reference_id'   => $id,
-                            'qty_in'         => 0,
-                            'qty_out'        => $delta,
-                            'unit_cost'      => $unitPrice,
-                            'total_cost'     => round($delta * $unitPrice, 2),
-                            'remarks'        => "Additional stock dispatch on edited Invoice #{$invoice['invoice_number']}",
-                            'condition_type' => 'saleable'
-                        ]);
-                    } elseif ($delta < -0.001) {
-                        $revQty = abs($delta);
-                        $unitPrice = $newOut > 0 ? round(($newCostByProd[$pid] ?? 0.0) / $newOut, 6) : 0.0;
-                        record_stock_movement([
-                            'product_id'     => $pid,
-                            'warehouse_id'   => 1,
-                            'movement_type'  => 'stock_adjustment_add',
-                            'reference_type' => 'adjustment',
-                            'reference_id'   => $id,
-                            'qty_in'         => $revQty,
-                            'qty_out'        => 0,
-                            'unit_cost'      => $unitPrice,
-                            'total_cost'     => round($revQty * $unitPrice, 2),
-                            'remarks'        => "Stock adjustment (qty reduced) on edited Invoice #{$invoice['invoice_number']}",
-                            'condition_type' => 'saleable'
-                        ]);
-                    }
+                if ($delta > 0.001) {
+                    $unitPrice = $newOut > 0
+                        ? round(($newCostByProd[$pid] ?? 0.0) / $newOut, 6)
+                        : ($prevOut > 0 ? round(($oldItemsCostByProd[$pid] ?? 0.0) / $prevOut, 6) : 0.0);
+                    record_stock_movement([
+                        'product_id'     => $pid,
+                        'warehouse_id'   => $targetWarehouseId,
+                        'movement_type'  => 'sales_dispatch',
+                        'reference_type' => 'invoice',
+                        'reference_id'   => $id,
+                        'qty_in'         => 0,
+                        'qty_out'        => $delta,
+                        'unit_cost'      => $unitPrice,
+                        'total_cost'     => round($delta * $unitPrice, 2),
+                        'remarks'        => "Additional stock dispatch on edited Invoice #{$invoice['invoice_number']}",
+                        'condition_type' => 'saleable'
+                    ]);
+                } elseif ($delta < -0.001) {
+                    $revQty = abs($delta);
+                    $unitPrice = $newOut > 0
+                        ? round(($newCostByProd[$pid] ?? 0.0) / $newOut, 6)
+                        : ($prevOut > 0 ? round(($oldItemsCostByProd[$pid] ?? 0.0) / $prevOut, 6) : 0.0);
+                    record_stock_movement([
+                        'product_id'     => $pid,
+                        'warehouse_id'   => $targetWarehouseId,
+                        'movement_type'  => 'stock_adjustment_add',
+                        'reference_type' => 'adjustment',
+                        'reference_id'   => $id,
+                        'qty_in'         => $revQty,
+                        'qty_out'        => 0,
+                        'unit_cost'      => $unitPrice,
+                        'total_cost'     => round($revQty * $unitPrice, 2),
+                        'remarks'        => "Stock adjustment (qty reduced/removed) on edited Invoice #{$invoice['invoice_number']}",
+                        'condition_type' => 'saleable'
+                    ]);
                 }
             }
 
-            // Adjust Customer Balance / Credit / Paid amounts
+            // Adjust Customer Balance / Credit / Paid amounts (load-sheet unsettled bills keep credit_amount = 0 until settlement)
             $isDirectSpotCash = empty($invoice['load_sheet_id'])
                 && ($invoice['payment_status'] ?? '') === 'paid'
                 && $oldCredit <= 0.001
@@ -334,7 +346,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($isDirectSpotCash) {
                 db()->prepare("UPDATE sales_invoices SET paid_amount = ?, credit_amount = 0.00, payment_status = 'paid' WHERE id = ?")
                     ->execute([$netTotal, $id]);
-            } elseif ($oldCredit > 0 || in_array(($invoice['payment_status'] ?? ''), ['unpaid', 'partial'], true)) {
+            } elseif (empty($invoice['load_sheet_id']) && ($oldCredit > 0 || in_array(($invoice['payment_status'] ?? ''), ['unpaid', 'partial'], true))) {
                 $newCredit = max(0.0, round($netTotal - $oldPaid - $oldReturn, 2));
                 $creditDelta = round($newCredit - $oldCredit, 2);
                 if (abs($creditDelta) > 0.001) {

@@ -130,6 +130,23 @@ if ($action === 'cancel') {
         redirect(APP_URL . '/modules/invoices/view.php?id=' . $id);
     }
 
+} elseif ($action === 'reopen') {
+    require_permission('invoices_reopen');
+
+    try {
+        $reason = sanitize_input($_GET['reason'] ?? $_POST['reason'] ?? 'Reopened from ERP');
+        $res = reopen_settled_invoice($id, current_user_id(), $reason);
+
+        set_flash('success', "Invoice <strong>" . htmlspecialchars($res['invoice_number']) . "</strong> reopened cleanly! Edit your items/rates below, then re-settle the bill.");
+        if (has_permission('invoices_edit')) {
+            redirect(APP_URL . '/modules/invoices/edit.php?id=' . $id);
+        }
+        redirect(APP_URL . '/modules/invoices/view.php?id=' . $id);
+    } catch (Throwable $e) {
+        set_flash('danger', "Cannot reopen invoice: " . $e->getMessage());
+        redirect(APP_URL . '/modules/invoices/view.php?id=' . $id);
+    }
+
 } elseif ($action === 'finalize') {
     require_permission('invoices_finalize');
 
