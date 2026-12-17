@@ -253,6 +253,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             SELECT settlement_id, total_amount
             FROM sales_returns
             WHERE invoice_id = ? AND stock_settled = 0 AND status != 'cancelled'
+            ORDER BY id DESC
             LIMIT 1
         ", [$invoiceId]);
         if ($pendingRetRow) {
@@ -377,6 +378,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $existingReturnId = db_fetch_val("
                     SELECT id FROM sales_returns 
                     WHERE invoice_id = ? AND stock_settled = 0 AND status != 'cancelled'
+                    ORDER BY id DESC
                     LIMIT 1
                 ", [$invoiceId]);
             }
@@ -486,6 +488,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $alreadyCreditedInSettlement = true;
                 }
             }
+            if (!$alreadyCreditedInSettlement && !empty($existingReturnId)) {
+                $hasReturnJe = (bool)db_fetch_val("
+                    SELECT id FROM journal_entries
+                    WHERE reference_type = 'sales_return' AND reference_id = ? AND is_posted = 1
+                    LIMIT 1
+                ", [(int)$existingReturnId]);
+                if ($hasReturnJe) {
+                    $alreadyCreditedInSettlement = true;
+                }
+            }
 
             if (!$alreadyCreditedInSettlement && $status === 'processed') {
                 update_customer_balance($customerId, $totalAmount, 'decrease');
@@ -507,7 +519,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             // 4. Update Sales Invoice & Linked Load Sheet / Delivery Runs
             if ($invoiceId > 0 && $status === 'processed') {
-                $invFin = db_fetch_one("SELECT net_amount, paid_amount FROM sales_invoices WHERE id = ?", [$invoiceId]);
+                $invFin = db_fetch_one("SELECT net_amount, paid_amount, COALESCE(settlement_discount, 0) as settlement_discount FROM sales_invoices WHERE id = ?", [$invoiceId]);
                 if ($invFin) {
                     $sumReturns = round((float)db_fetch_val("
                         SELECT COALESCE(SUM(total_amount), 0)
@@ -516,9 +528,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ", [$invoiceId]), 2);
                     $invNet  = (float)$invFin['net_amount'];
                     $invPaid = (float)$invFin['paid_amount'];
-                    $newCreditAmt = max(0.0, round($invNet - $invPaid - $sumReturns, 2));
-                    $covered      = round($invPaid + $sumReturns, 2);
-                    $newPayStatus = ($covered >= $invNet) ? 'paid' : ($covered > 0 ? 'partial' : 'unpaid');
+                    $invDisc = (float)$invFin['settlement_discount'];
+                    $newCreditAmt = max(0.0, round($invNet - $invPaid - $sumReturns - $invDisc, 2));
+                    $covered      = round($invPaid + $sumReturns + $invDisc, 2);
+                    $newPayStatus = ($newCreditAmt <= 0.009) ? 'paid' : ($covered > 0 ? 'partial' : 'unpaid');
 
                     db_execute("
                         UPDATE sales_invoices 

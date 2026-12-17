@@ -223,12 +223,13 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <thead>
                             <tr style="background-color: #d1b80d; color: #000;" class="yellow-header text-center small">
                                 <th style="width: 5%; border: 1px solid #000;">Sr.</th>
-                                <th style="width: 35%; border: 1px solid #000;" class="text-start ps-2">Shop Name</th>
-                                <th style="width: 12%; border: 1px solid #000;">Bill No.</th>
-                                <th style="width: 14%; border: 1px solid #000;">Total Amount</th>
-                                <th style="width: 11%; border: 1px solid #000;">Credit</th>
-                                <th style="width: 11%; border: 1px solid #000;">Return</th>
-                                <th style="width: 12%; border: 1px solid #000;">Cash</th>
+                                <th style="width: 32%; border: 1px solid #000;" class="text-start ps-2">Shop Name</th>
+                                <th style="width: 11%; border: 1px solid #000;">Bill No.</th>
+                                <th style="width: 12%; border: 1px solid #000;">Total Amount</th>
+                                <th style="width: 10%; border: 1px solid #000;">Credit</th>
+                                <th style="width: 10%; border: 1px solid #000;">Return</th>
+                                <th style="width: 10%; border: 1px solid #000;">Cash</th>
+                                <th style="width: 10%; border: 1px solid #000;">Discount</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -239,6 +240,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 $creditVal = (float)$item['credit_amount'];
                                 $returnVal = (float)$item['return_amount'];
                                 $cashVal = (float)$item['cash_amount'];
+                                $discVal = (float)($item['discount_amount'] ?? 0);
                             ?>
                                 <tr style="height: 30px;">
                                     <td class="text-center" style="border: 1px solid #000;"><?= $sr++ ?></td>
@@ -248,6 +250,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     <td class="text-center" style="border: 1px solid #000;"><?= $creditVal > 0 ? number_format($creditVal, 0) : '' ?></td>
                                     <td class="text-center" style="border: 1px solid #000;"><?= $returnVal > 0 ? number_format($returnVal, 0) : '' ?></td>
                                     <td class="text-center fw-bold" style="border: 1px solid #000;"><?= $cashVal > 0 ? number_format($cashVal, 0) : '' ?></td>
+                                    <td class="text-center text-info" style="border: 1px solid #000;"><?= $discVal > 0 ? number_format($discVal, 0) : '' ?></td>
                                 </tr>
                             <?php endforeach; ?>
                         </tbody>
@@ -258,6 +261,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <td class="text-center"><?= number_format((float)$settlement['total_credit_given'], 0) ?></td>
                                 <td class="text-center"><?= number_format((float)$settlement['total_returns_amount'], 0) ?></td>
                                 <td class="text-center"><?= number_format((float)$settlement['total_cash_received'], 0) ?></td>
+                                <td class="text-center"><?= number_format((float)($settlement['total_discount_allowed'] ?? 0), 0) ?></td>
                             </tr>
                         </tfoot>
                     </table>

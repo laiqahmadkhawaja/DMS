@@ -14,6 +14,7 @@ require_once INCLUDES_PATH . '/accounting_functions.php';
 
 require_login();
 require_permission('settlements_create');
+ensure_settlement_discount_columns();
 
 $pageTitle = 'Route Settlement & Daily Reconciliation';
 $breadcrumbs = [
@@ -60,24 +61,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $totalCash     = 0.0;
     $totalCredit   = 0.0;
     $totalReturns  = 0.0;
+    $totalDiscount = 0.0;
     $validItems    = [];
 
     foreach ($itemsData as $invId => $row) {
         $invoiceId = (int)$invId;
         $billAmount = (float)($row['bill_amount'] ?? 0);
-        $cash       = (float)($row['cash'] ?? 0);
-        $credit     = (float)($row['credit'] ?? 0);
-        $return     = (float)($row['return'] ?? 0);
+        $cash       = max(0.0, round((float)($row['cash'] ?? 0), 2));
+        $credit     = max(0.0, round((float)($row['credit'] ?? 0), 2));
+        $return     = max(0.0, round((float)($row['return'] ?? 0), 2));
+        $discount   = max(0.0, round((float)($row['discount'] ?? 0), 2));
         $remarksRow = sanitize_input($row['remarks'] ?? '');
 
         if ($invoiceId <= 0) continue;
 
-        $diff = round($billAmount - ($cash + $credit + $return), 2);
+        $diff = round($billAmount - ($cash + $credit + $return + $discount), 2);
 
         $totalInvoiced += $billAmount;
         $totalCash     += $cash;
         $totalCredit   += $credit;
         $totalReturns  += $return;
+        $totalDiscount += $discount;
 
         $validItems[] = [
             'invoice_id'        => $invoiceId,
@@ -86,13 +90,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'cash_amount'       => $cash,
             'credit_amount'     => $credit,
             'return_amount'     => $return,
+            'discount_amount'   => $discount,
             'difference_amount' => $diff,
             'return_items_json' => $row['return_items_json'] ?? '',
             'remarks'           => $remarksRow
         ];
     }
 
-    $netDifference = round($totalInvoiced - ($totalCash + $totalCredit + $totalReturns), 2);
+    $totalDiscount = round($totalDiscount, 2);
+    $netDifference = round($totalInvoiced - ($totalCash + $totalCredit + $totalReturns + $totalDiscount), 2);
 
     if (empty($validItems)) {
         $errors[] = "No valid bills submitted.";
@@ -109,17 +115,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmtSet = db()->prepare("
                 INSERT INTO settlements (
                     settlement_number, settlement_date, delivery_run_id, salesman_id, load_sheet_id, 
-                    total_invoices_amount, total_cash_received, total_credit_given, total_returns_amount, 
+                    total_invoices_amount, total_cash_received, total_credit_given, total_returns_amount, total_discount_allowed,
                     difference_amount, status, remarks, created_by, reconciled_by, finalized_at, created_at
                 ) VALUES (
                     ?, ?, ?, ?, ?, 
-                    ?, ?, ?, ?, 
+                    ?, ?, ?, ?, ?,
                     ?, ?, ?, ?, ?, NOW(), NOW()
                 )
             ");
             $stmtSet->execute([
                 $settlementNumber, $settlementDate, $deliveryRunId, $salesmanId, $loadSheetId,
-                $totalInvoiced, $totalCash, $totalCredit, $totalReturns,
+                $totalInvoiced, $totalCash, $totalCredit, $totalReturns, $totalDiscount,
                 $netDifference, $status, $remarks, $userId, $userId
             ]);
             $settlementId = (int)db()->lastInsertId();
@@ -128,16 +134,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmtItem = db()->prepare("
                 INSERT INTO settlement_items (
                     settlement_id, invoice_id, customer_id, bill_amount, 
-                    cash_amount, credit_amount, return_amount, difference_amount, remarks, created_at
+                    cash_amount, credit_amount, return_amount, discount_amount, difference_amount, remarks, created_at
                 ) VALUES (
                     ?, ?, ?, ?, 
-                    ?, ?, ?, ?, ?, NOW()
+                    ?, ?, ?, ?, ?, ?, NOW()
                 )
             ");
 
             $stmtUpdInv = db()->prepare("
                 UPDATE sales_invoices 
-                SET paid_amount = ?, credit_amount = ?, return_amount = ?, 
+                SET paid_amount = ?, credit_amount = ?, return_amount = ?, settlement_discount = ?,
                     status = 'settled', reconciliation_status = 'settled', payment_status = ?, updated_at = NOW()
                 WHERE id = ?
             ");
@@ -165,20 +171,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             foreach ($validItems as $vi) {
                 $stmtItem->execute([
                     $settlementId, $vi['invoice_id'], $vi['customer_id'], $vi['bill_amount'],
-                    $vi['cash_amount'], $vi['credit_amount'], $vi['return_amount'], $vi['difference_amount'],
-                    $vi['remarks']
+                    $vi['cash_amount'], $vi['credit_amount'], $vi['return_amount'], $vi['discount_amount'],
+                    $vi['difference_amount'], $vi['remarks']
                 ]);
 
                 // Determine payment status
                 $payStatus = 'unpaid';
-                if ($vi['cash_amount'] >= $vi['bill_amount']) {
+                $settledWithoutReturn = $vi['cash_amount'] + $vi['discount_amount'];
+                if ($vi['credit_amount'] <= 0.009 && $settledWithoutReturn > 0) {
                     $payStatus = 'paid';
-                } elseif ($vi['cash_amount'] > 0) {
+                } elseif ($settledWithoutReturn > 0) {
                     $payStatus = 'partial';
                 }
 
                 $stmtUpdInv->execute([
-                    $vi['cash_amount'], $vi['credit_amount'], $vi['return_amount'],
+                    $vi['cash_amount'], $vi['credit_amount'], $vi['return_amount'], $vi['discount_amount'],
                     $payStatus, $vi['invoice_id']
                 ]);
 
@@ -368,8 +375,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'description' => "Goods returns from route settlement #{$settlementNumber}"
                 ];
             }
+            if ($totalDiscount > 0) {
+                $journalLines[] = [
+                    'account_id'  => ACC_DISCOUNTS,
+                    'debit'       => $totalDiscount,
+                    'credit'      => 0.00,
+                    'party_type'  => null,
+                    'party_id'    => null,
+                    'description' => "Discounts allowed during route settlement #{$settlementNumber}"
+                ];
+            }
             // Balance difference or sales clearing
-            $creditedAmount = $totalCash + $totalCredit + $totalReturns;
+            $creditedAmount = round($totalCash + $totalCredit + $totalReturns + $totalDiscount, 2);
             $journalLines[] = [
                 'account_id'  => ACC_SALES,
                 'debit'       => 0.00,
@@ -384,7 +401,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'narration'      => "Daily Route Settlement #{$settlementNumber}"
             ], $journalLines);
 
-            log_audit('create_settlement', 'settlements', (string)$settlementId, "Finalized Route Settlement #{$settlementNumber} (Cash: {$totalCash}, Credit: {$totalCredit}, Return: {$totalReturns})");
+            log_audit('create_settlement', 'settlements', (string)$settlementId, "Finalized Route Settlement #{$settlementNumber} (Cash: {$totalCash}, Credit: {$totalCredit}, Return: {$totalReturns}, Discount: {$totalDiscount})");
 
             db()->commit();
             set_flash('success', "Route Settlement <strong>{$settlementNumber}</strong> successfully finalized and reconciled to the general ledger!");
@@ -536,18 +553,19 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <thead class="text-center small text-uppercase" style="background-color: #d1b80d; color: #000; font-weight: bold;">
                                 <tr>
                                     <th style="width: 45px;">Sr.</th>
-                                    <th style="width: 26%;" class="text-start ps-3">Shop Name</th>
-                                    <th style="width: 12%;">Bill No.</th>
-                                    <th style="width: 13%;">Total Amount</th>
-                                    <th style="width: 13%;">Credit</th>
+                                    <th style="width: 24%;" class="text-start ps-3">Shop Name</th>
+                                    <th style="width: 11%;">Bill No.</th>
+                                    <th style="width: 11%;">Total Amount</th>
+                                    <th style="width: 12%;">Credit</th>
                                     <th style="width: 13%;">Return</th>
-                                    <th style="width: 13%;">Cash</th>
-                                    <th style="width: 10%;">Difference</th>
+                                    <th style="width: 12%;">Cash</th>
+                                    <th style="width: 10%;">Discount</th>
+                                    <th style="width: 9%;">Difference</th>
                                 </tr>
                             </thead>
                             <tbody id="settleTbody">
                                 <tr>
-                                    <td colspan="8" class="text-center py-5 text-muted">
+                                    <td colspan="9" class="text-center py-5 text-muted">
                                         <i class="bi bi-info-circle fs-3 d-block mb-2"></i>
                                         Select a salesman and click "Load Route Dispatched Bills" to populate the daily recovery sheet.
                                     </td>
@@ -560,6 +578,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     <td class="text-center" id="footCredit">0.00</td>
                                     <td class="text-center" id="footReturn">0.00</td>
                                     <td class="text-center" id="footCash">0.00</td>
+                                    <td class="text-center" id="footDiscount">0.00</td>
                                     <td class="text-center" id="footDiff">0.00</td>
                                 </tr>
                             </tfoot>
@@ -769,7 +788,7 @@ function fetchRouteBills() {
         return;
     }
 
-    tbody.innerHTML = `<tr><td colspan="8" class="text-center py-4 text-muted"><i class="bi bi-hourglass-split me-1"></i> Loading route bills...</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="9" class="text-center py-4 text-muted"><i class="bi bi-hourglass-split me-1"></i> Loading route bills...</td></tr>`;
 
     let url = `../../ajax/settlements/get_dispatched_bills.php?salesman_id=${sm}&date=${encodeURIComponent(date)}`;
     if (runId > 0) {
@@ -783,19 +802,19 @@ function fetchRouteBills() {
                 loadedBills = data.data.bills || [];
                 renderSettlementTable();
             } else {
-                tbody.innerHTML = `<tr><td colspan="8" class="text-center py-4 text-danger">${data.message}</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="9" class="text-center py-4 text-danger">${data.message}</td></tr>`;
             }
         })
         .catch(err => {
             console.error(err);
-            tbody.innerHTML = `<tr><td colspan="8" class="text-center py-4 text-danger">Error communicating with server.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="9" class="text-center py-4 text-danger">Error communicating with server.</td></tr>`;
         });
 }
 
 function renderSettlementTable() {
     const tbody = document.getElementById('settleTbody');
     if (loadedBills.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="8" class="text-center py-4 text-muted">No dispatched bills found for this salesman on ${document.getElementById('settleDate').value}.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="9" class="text-center py-4 text-muted">No dispatched bills found for this salesman on ${document.getElementById('settleDate').value}.</td></tr>`;
         recalcTotals();
         return;
     }
@@ -805,9 +824,10 @@ function renderSettlementTable() {
         const sr = idx + 1;
         const billAmt = parseFloat(b.net_amount) || 0;
 
-        const initialCredit = parseFloat(b.field_credit) > 0 ? parseFloat(b.field_credit).toFixed(0) : '';
-        const initialReturn = parseFloat(b.field_return) > 0 ? parseFloat(b.field_return).toFixed(0) : '';
-        const initialCash   = parseFloat(b.field_cash) > 0 ? parseFloat(b.field_cash).toFixed(0) : '';
+        const initialCredit   = parseFloat(b.field_credit) > 0 ? parseFloat(b.field_credit).toFixed(0) : '';
+        const initialReturn   = parseFloat(b.field_return) > 0 ? parseFloat(b.field_return).toFixed(0) : '';
+        const initialCash     = parseFloat(b.field_cash) > 0 ? parseFloat(b.field_cash).toFixed(0) : '';
+        const initialDiscount = '';
         const returnJsonVal = escapeHtml(b.field_return_items_json || '');
         const hasReturnJson = returnJsonVal.length > 5;
         const initialDiff   = (billAmt - ((parseFloat(b.field_cash) || 0) + (parseFloat(b.field_credit) || 0) + (parseFloat(b.field_return) || 0))).toFixed(0);
@@ -844,6 +864,9 @@ function renderSettlementTable() {
                 <td>
                     <input type="number" name="items[${b.invoice_id}][cash]" class="form-control form-control-sm text-center cash-inp fw-bold text-success" step="0.01" min="0" placeholder="0" value="${initialCash}">
                 </td>
+                <td>
+                    <input type="number" name="items[${b.invoice_id}][discount]" class="form-control form-control-sm text-center discount-inp fw-semibold text-info" step="0.01" min="0" placeholder="0" value="${initialDiscount}">
+                </td>
                 <td class="text-center fw-bold diff-cell ${Math.abs(parseFloat(initialDiff)) <= 0 ? 'text-success' : 'text-danger'}">
                     ${initialDiff}
                 </td>
@@ -870,59 +893,81 @@ function renderSettlementTable() {
             handleRowInput(this.closest('.settle-row'), 'return');
         });
     });
+    document.querySelectorAll('.discount-inp').forEach(inp => {
+        inp.addEventListener('input', function() {
+            handleRowInput(this.closest('.settle-row'), 'discount');
+        });
+    });
 
     recalcTotals();
 }
 
 function handleRowInput(row, changedField) {
-    const billAmt = parseFloat(row.getAttribute('data-amount')) || 0;
-    const cashInp = row.querySelector('.cash-inp');
-    const creditInp = row.querySelector('.credit-inp');
-    const returnInp = row.querySelector('.return-inp');
+    const billAmt     = parseFloat(row.getAttribute('data-amount')) || 0;
+    const cashInp     = row.querySelector('.cash-inp');
+    const creditInp   = row.querySelector('.credit-inp');
+    const returnInp   = row.querySelector('.return-inp');
+    const discountInp = row.querySelector('.discount-inp');
 
-    let cash = parseFloat(cashInp.value);
+    let cash   = parseFloat(cashInp.value);
     let credit = parseFloat(creditInp.value);
-    let ret = parseFloat(returnInp.value) || 0;
+    let ret    = parseFloat(returnInp.value) || 0;
+    let disc   = parseFloat(discountInp ? discountInp.value : 0) || 0;
 
     if (changedField === 'cash') {
         if (!isNaN(cash)) {
-            const rem = billAmt - ret - cash;
-            if (rem >= 0) {
-                creditInp.value = rem > 0 ? rem : '';
-            } else {
-                creditInp.value = '';
-            }
+            const rem = Math.round((billAmt - ret - disc - cash) * 100) / 100;
+            creditInp.value = rem > 0 ? rem : '';
         }
     } else if (changedField === 'credit') {
         if (!isNaN(credit)) {
-            const rem = billAmt - ret - credit;
+            const rem = Math.round((billAmt - ret - disc - credit) * 100) / 100;
+            cashInp.value = rem > 0 ? rem : '';
+        }
+    } else if (changedField === 'discount') {
+        const hasCash   = !isNaN(cash);
+        const hasCredit = !isNaN(credit);
+        if (hasCash) {
+            const rem = Math.round((billAmt - ret - disc - cash) * 100) / 100;
+            if (rem >= 0) {
+                creditInp.value = rem > 0 ? rem : '';
+            } else {
+                cashInp.value = Math.max(0, Math.round((billAmt - ret - disc) * 100) / 100) || '';
+                creditInp.value = '';
+            }
+        } else if (hasCredit) {
+            const rem = Math.round((billAmt - ret - disc - credit) * 100) / 100;
             if (rem >= 0) {
                 cashInp.value = rem > 0 ? rem : '';
             } else {
+                creditInp.value = Math.max(0, Math.round((billAmt - ret - disc) * 100) / 100) || '';
                 cashInp.value = '';
             }
+        } else {
+            const rem = Math.round((billAmt - ret - disc) * 100) / 100;
+            cashInp.value = rem > 0 ? rem : '';
         }
     } else if (changedField === 'return') {
         const hasCash = !isNaN(cash);
         const hasCredit = !isNaN(credit);
         if (hasCash) {
-            const rem = billAmt - ret - cash;
+            const rem = Math.round((billAmt - ret - disc - cash) * 100) / 100;
             if (rem >= 0) {
                 creditInp.value = rem > 0 ? rem : '';
             } else {
-                cashInp.value = Math.max(0, billAmt - ret);
+                cashInp.value = Math.max(0, Math.round((billAmt - ret - disc) * 100) / 100) || '';
                 creditInp.value = '';
             }
         } else if (hasCredit) {
-            const rem = billAmt - ret - credit;
+            const rem = Math.round((billAmt - ret - disc - credit) * 100) / 100;
             if (rem >= 0) {
                 cashInp.value = rem > 0 ? rem : '';
             } else {
-                creditInp.value = Math.max(0, billAmt - ret);
+                creditInp.value = Math.max(0, Math.round((billAmt - ret - disc) * 100) / 100) || '';
                 cashInp.value = '';
             }
         } else {
-            const rem = billAmt - ret;
+            const rem = Math.round((billAmt - ret - disc) * 100) / 100;
             cashInp.value = rem > 0 ? rem : '';
         }
     }
@@ -936,8 +981,10 @@ function recalcRow(row) {
     const credit  = parseFloat(row.querySelector('.credit-inp').value) || 0;
     const retVal  = parseFloat(row.querySelector('.return-inp').value) || 0;
     const cash    = parseFloat(row.querySelector('.cash-inp').value) || 0;
+    const discInp = row.querySelector('.discount-inp');
+    const discVal = discInp ? (parseFloat(discInp.value) || 0) : 0;
 
-    const diff = billAmt - (credit + retVal + cash);
+    const diff = billAmt - (credit + retVal + cash + discVal);
     const diffCell = row.querySelector('.diff-cell');
 
     if (Math.abs(diff) < 0.01) {
@@ -956,25 +1003,31 @@ function recalcTotals() {
     let sumCredit = 0;
     let sumReturn = 0;
     let sumCash = 0;
+    let sumDiscount = 0;
 
     document.querySelectorAll('.settle-row').forEach(row => {
         const billAmt = parseFloat(row.getAttribute('data-amount')) || 0;
         const credit  = parseFloat(row.querySelector('.credit-inp').value) || 0;
         const retVal  = parseFloat(row.querySelector('.return-inp').value) || 0;
         const cash    = parseFloat(row.querySelector('.cash-inp').value) || 0;
+        const discInp = row.querySelector('.discount-inp');
+        const discVal = discInp ? (parseFloat(discInp.value) || 0) : 0;
 
         sumBill += billAmt;
         sumCredit += credit;
         sumReturn += retVal;
         sumCash += cash;
+        sumDiscount += discVal;
     });
 
-    const netDiff = sumBill - (sumCredit + sumReturn + sumCash);
+    const netDiff = sumBill - (sumCredit + sumReturn + sumCash + sumDiscount);
 
     document.getElementById('footTotalAmount').innerText = sumBill.toLocaleString('en-US', {minimumFractionDigits: 0});
     document.getElementById('footCredit').innerText = sumCredit.toLocaleString('en-US', {minimumFractionDigits: 0});
     document.getElementById('footReturn').innerText = sumReturn.toLocaleString('en-US', {minimumFractionDigits: 0});
     document.getElementById('footCash').innerText = sumCash.toLocaleString('en-US', {minimumFractionDigits: 0});
+    const footDiscEl = document.getElementById('footDiscount');
+    if (footDiscEl) footDiscEl.innerText = sumDiscount.toLocaleString('en-US', {minimumFractionDigits: 0});
     document.getElementById('footDiff').innerText = netDiff.toLocaleString('en-US', {minimumFractionDigits: 0});
 
     const alertBox = document.getElementById('reconciliationAlert');
@@ -1017,6 +1070,8 @@ document.addEventListener('DOMContentLoaded', function() {
             row.querySelector('.cash-inp').value = billAmt;
             row.querySelector('.credit-inp').value = '';
             row.querySelector('.return-inp').value = '';
+            const discInp = row.querySelector('.discount-inp');
+            if (discInp) discInp.value = '';
             recalcRow(row);
         });
         recalcTotals();
@@ -1028,6 +1083,8 @@ document.addEventListener('DOMContentLoaded', function() {
             row.querySelector('.cash-inp').value = '';
             row.querySelector('.credit-inp').value = '';
             row.querySelector('.return-inp').value = '';
+            const discInp = row.querySelector('.discount-inp');
+            if (discInp) discInp.value = '';
             recalcRow(row);
         });
         recalcTotals();

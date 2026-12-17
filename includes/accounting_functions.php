@@ -610,10 +610,12 @@ function settle_invoice_directly(
     string $paymentMode = 'cash',
     string $remarks = '',
     int $userId = 0,
-    float $discountAmount = 0.00
+    float $discountAmount = 0.00,
+    float $returnInput = 0.00
 ): array {
     $cashReceived   = round($cashReceived, 2);
     $discountAmount = round($discountAmount, 2);
+    $returnInput    = round($returnInput, 2);
     if ($invoiceId <= 0) {
         throw new Exception('Invalid invoice selected.');
     }
@@ -625,6 +627,9 @@ function settle_invoice_directly(
     }
     if ($discountAmount < 0) {
         throw new Exception('Discount amount cannot be negative.');
+    }
+    if ($returnInput < 0) {
+        throw new Exception('Return amount cannot be negative.');
     }
     $allowedModes = ['cash', 'bank_transfer', 'online', 'cheque'];
     if (!in_array($paymentMode, $allowedModes, true)) {
@@ -666,15 +671,20 @@ function settle_invoice_directly(
             "SELECT id FROM settlement_items WHERE invoice_id = ? LIMIT 1",
             [$invoiceId]
         );
-        $wasSettledEarlier = ($inv['status'] === 'settled' || $inv['reconciliation_status'] === 'settled' || $hasSettlementItem || $currentPaid > 0.009);
-        $totalSettledInput = round($cashReceived + $discountAmount, 2);
+        $wasSettledEarlier = ($inv['status'] === 'settled' || $inv['reconciliation_status'] === 'settled' || $hasSettlementItem || $currentPaid > 0.009 || $returnAmount > 0.009);
+        $cashOrDiscInput   = round($cashReceived + $discountAmount, 2);
+        $totalSettledInput = round($cashOrDiscInput + $returnInput, 2);
+
+        if ($returnInput > ($remainingBalance + 0.009)) {
+            throw new Exception('Return amount (' . format_currency($returnInput) . ') cannot exceed the remaining balance on this bill (' . format_currency($remainingBalance) . ').');
+        }
 
         if ($wasSettledEarlier && $totalSettledInput <= 0) {
-            throw new Exception('Please enter an amount or discount greater than 0 to settle the remaining balance.');
+            throw new Exception('Please enter a received amount, return amount, or discount greater than 0 to settle the remaining balance.');
         }
 
         $account = null;
-        if ($totalSettledInput > 0) {
+        if ($cashOrDiscInput > 0) {
             $account = db_fetch_one("SELECT * FROM accounts WHERE id = ? AND is_active = 1", [$depositAccountId]);
             if (!$account) {
                 throw new Exception('Selected cash/bank deposit account was not found or is inactive.');
@@ -722,15 +732,19 @@ function settle_invoice_directly(
             ]);
         }
 
-        $cashForBill          = min($cashReceived, $remainingBalance);
-        $remAfterCash         = max(0.00, round($remainingBalance - $cashForBill, 2));
+        $returnForBill        = min($returnInput, $remainingBalance);
+        $remAfterReturn       = max(0.00, round($remainingBalance - $returnForBill, 2));
+        $cashForBill          = min($cashReceived, $remAfterReturn);
+        $remAfterCash         = max(0.00, round($remAfterReturn - $cashForBill, 2));
         $discountForBill      = min($discountAmount, $remAfterCash);
         $excessCash           = max(0.00, round($cashReceived - $cashForBill, 2));
         $excessDiscount       = max(0.00, round($discountAmount - $discountForBill, 2));
         $excessCustomerCredit = round($excessCash + $excessDiscount, 2);
         $paymentNumber        = null;
+        $returnNumber         = null;
+        $pendingReturnId      = null;
 
-        if ($totalSettledInput > 0) {
+        if ($cashOrDiscInput > 0) {
             $paymentNumber = generate_document_number(PREFIX_PAYMENT, 'customer_payments', 'payment_number');
 
             $note = "Direct Settlement on Bill #{$inv['invoice_number']}";
@@ -783,19 +797,65 @@ function settle_invoice_directly(
             ));
         }
 
+        // If return amount is recorded during Direct Settlement, create a stock-pending return stub
+        // and immediately adjust Customer AR via balanced sales_return GL entry so ledger stays exact.
+        if ($returnForBill > 0) {
+            $returnNumber = generate_document_number(PREFIX_RETURN, 'sales_returns', 'return_number');
+            $retReason = "Direct Settlement Return (Stock Pending) on #{$inv['invoice_number']}"
+                . ($remarks !== '' ? " | {$remarks}" : '');
+
+            db()->prepare("
+                INSERT INTO sales_returns (
+                    return_number, invoice_id, customer_id, settlement_id, return_date,
+                    total_amount, free_loose_pieces, reason, condition_type, status, stock_settled, created_by, created_at
+                ) VALUES (
+                    ?, ?, ?, NULL, ?,
+                    ?, 0, ?, 'saleable', 'processed', 0, ?, NOW()
+                )
+            ")->execute([
+                $returnNumber, $invoiceId, $customerId, $settleDate,
+                $returnForBill, $retReason, $userId > 0 ? $userId : null
+            ]);
+            $pendingReturnId = (int)db()->lastInsertId();
+
+            post_journal_entry([
+                'entry_date'     => $settleDate,
+                'reference_type' => 'sales_return',
+                'reference_id'   => $pendingReturnId,
+                'narration'      => "Direct Settlement Return #{$returnNumber} on Bill #{$inv['invoice_number']}: {$customerLabel}",
+                'created_by'     => $userId
+            ], [
+                [
+                    'account_id'  => ACC_RETURNS,
+                    'debit'       => $returnForBill,
+                    'credit'      => 0.00,
+                    'description' => "Sales Return #{$returnNumber} (Bill #{$inv['invoice_number']})"
+                ],
+                [
+                    'account_id'  => ACC_RECEIVABLES,
+                    'debit'       => 0.00,
+                    'credit'      => $returnForBill,
+                    'party_type'  => 'customer',
+                    'party_id'    => $customerId,
+                    'description' => "Return credit for {$customerLabel} on Bill #{$inv['invoice_number']}"
+                ]
+            ]);
+        }
+
         // Update sales_invoices amounts and status
         $newPaidAmount     = round($currentPaid + $cashForBill, 2);
+        $newReturnAmount   = round($returnAmount + $returnForBill, 2);
         $newDiscountAmount = round($currentDiscount + $discountForBill, 2);
-        $newCreditAmount   = max(0.00, round($netAmount - $newPaidAmount - $returnAmount - $newDiscountAmount, 2));
-        $settledCovered    = round($newPaidAmount + $returnAmount + $newDiscountAmount, 2);
+        $newCreditAmount   = max(0.00, round($netAmount - $newPaidAmount - $newReturnAmount - $newDiscountAmount, 2));
+        $settledCovered    = round($newPaidAmount + $newReturnAmount + $newDiscountAmount, 2);
         $newPaymentStatus  = ($newCreditAmount <= 0.009) ? 'paid' : ($settledCovered > 0 ? 'partial' : 'unpaid');
 
         db()->prepare("
             UPDATE sales_invoices
-            SET paid_amount = ?, settlement_discount = ?, credit_amount = ?, status = 'settled',
+            SET paid_amount = ?, return_amount = ?, settlement_discount = ?, credit_amount = ?, status = 'settled',
                 reconciliation_status = 'settled', payment_status = ?, updated_at = NOW()
             WHERE id = ?
-        ")->execute([$newPaidAmount, $newDiscountAmount, $newCreditAmount, $newPaymentStatus, $invoiceId]);
+        ")->execute([$newPaidAmount, $newReturnAmount, $newDiscountAmount, $newCreditAmount, $newPaymentStatus, $invoiceId]);
 
         $newCustomerBalance = recalculate_customer_balance($customerId);
 
@@ -832,6 +892,7 @@ function settle_invoice_directly(
                 'sales_invoices',
                 (string)$invoiceId,
                 "Direct settled Bill #{$inv['invoice_number']} | Paid: " . format_currency($cashReceived)
+                    . ($returnForBill > 0 ? " | Return (Stock Pending): " . format_currency($returnForBill) . " (#{$returnNumber})" : '')
                     . ($discountAmount > 0 ? " | Discount: " . format_currency($discountAmount) : '')
                     . ($excessCustomerCredit > 0 ? " (Excess to ledger credit: " . format_currency($excessCustomerCredit) . ")" : '')
             );
@@ -847,7 +908,10 @@ function settle_invoice_directly(
             'customer_id'       => $customerId,
             'customer_name'     => (string)$inv['shop_name'],
             'payment_number'    => $paymentNumber,
+            'return_number'     => $returnNumber,
+            'pending_return_id' => $pendingReturnId,
             'cash_received'     => $cashReceived,
+            'return_amount'     => $returnForBill,
             'discount_amount'   => $discountAmount,
             'cash_for_bill'     => $cashForBill,
             'discount_for_bill' => $discountForBill,
@@ -1831,6 +1895,30 @@ function ensure_sales_invoices_edit_count_column(): void {
 }
 
 /**
+ * Idempotently ensure discount columns exist on `settlements` and `settlement_items`.
+ */
+function ensure_settlement_discount_columns(): void {
+    static $checked = false;
+    if ($checked) {
+        return;
+    }
+    $checked = true;
+
+    try {
+        $colSt = db_fetch_all("SHOW COLUMNS FROM `settlements` LIKE 'total_discount_allowed'");
+        if (empty($colSt)) {
+            db()->exec("ALTER TABLE `settlements` ADD COLUMN `total_discount_allowed` DECIMAL(15,2) NOT NULL DEFAULT 0.00 AFTER `total_returns_amount`");
+        }
+        $colSi = db_fetch_all("SHOW COLUMNS FROM `settlement_items` LIKE 'discount_amount'");
+        if (empty($colSi)) {
+            db()->exec("ALTER TABLE `settlement_items` ADD COLUMN `discount_amount` DECIMAL(15,2) NOT NULL DEFAULT 0.00 AFTER `return_amount`");
+        }
+    } catch (\Throwable $e) {
+        // Ignore if permissions prevent DDL
+    }
+}
+
+/**
  * Evaluate whether a sales invoice is currently editable and return a structured lock status.
  *
  * Rules:
@@ -2215,7 +2303,8 @@ function get_customer_ledger_statement(int $customerId, string $fromDate, string
         }
     }
 
-    // 2. Route Settlement items expanded into Bill (Dr), Cash Collected (Cr), and Goods Returned (Cr)
+    // 2. Route Settlement items expanded into Bill (Dr), Cash Collected (Cr), Discount (Cr), and Goods Returned (Cr)
+    ensure_settlement_discount_columns();
     $settleItems = db_fetch_all("
         SELECT
             si.id AS si_id,
@@ -2224,6 +2313,7 @@ function get_customer_ledger_statement(int $customerId, string $fromDate, string
             si.cash_amount,
             si.credit_amount,
             si.return_amount,
+            COALESCE(si.discount_amount, 0) AS discount_amount,
             s.settlement_number,
             s.settlement_date,
             inv.invoice_number,
@@ -2259,7 +2349,8 @@ function get_customer_ledger_statement(int $customerId, string $fromDate, string
         $cash  = round((float)$si['cash_amount'], 2);
         $cred  = round((float)$si['credit_amount'], 2);
         $ret   = round((float)$si['return_amount'], 2);
-        $billed = round($cash + $cred + $ret, 2);
+        $disc  = round((float)($si['discount_amount'] ?? 0), 2);
+        $billed = round($cash + $cred + $ret + $disc, 2);
         $sDate = (string)$si['settlement_date'];
 
         $siCreditBySettlement[$sid] = round(($siCreditBySettlement[$sid] ?? 0.0) + $cred, 2);
@@ -2306,6 +2397,21 @@ function get_customer_ledger_statement(int $customerId, string $fromDate, string
             ];
         }
 
+        if ($disc > 0) {
+            $entries[] = [
+                'entry_date'     => $sDate,
+                'entry_number'   => $settNum,
+                'reference_type' => 'settlement',
+                'reference_id'   => $sid,
+                'description'    => "Settlement Discount Allowed on #{$invNum} [Settlement #{$settNum}]",
+                'debit'          => 0.0,
+                'credit'         => $disc,
+                '_sort_group'    => 1,
+                '_sort_id'       => (int)$si['si_id'],
+                '_sort_sub'      => 3,
+            ];
+        }
+
         if ($ret > 0) {
             $srId      = (int)($si['return_id'] ?? 0);
             $srNum     = (string)($si['return_number'] ?? '');
@@ -2333,7 +2439,7 @@ function get_customer_ledger_statement(int $customerId, string $fromDate, string
                 'credit'         => $ret,
                 '_sort_group'    => 1,
                 '_sort_id'       => (int)$si['si_id'],
-                '_sort_sub'      => 3,
+                '_sort_sub'      => 4,
             ];
         }
     }

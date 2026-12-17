@@ -17,6 +17,7 @@ if (!defined('DMS_RUNNING')) {
 $totInv = (float)$settlement['total_invoices_amount'];
 $totCredit = (float)$settlement['total_credit_given'];
 $totReturn = (float)$settlement['total_returns_amount'];
+$totDiscount = (float)($settlement['total_discount_allowed'] ?? 0);
 $totCash = (float)$settlement['total_cash_received'];
 $discrepancy = (float)($settlement['difference_amount'] ?? 0);
 ?>
@@ -45,12 +46,13 @@ $discrepancy = (float)($settlement['difference_amount'] ?? 0);
         <thead>
             <tr style="background-color: #d1b80d; color: #000; border-bottom: 1.5px solid #000;" class="text-center fw-bold">
                 <th style="width: 5%; border: 1px solid #000; padding: 1px 3px;">Sr.</th>
-                <th style="width: 35%; border: 1px solid #000; padding: 1px 3px;" class="text-start ps-1">Shop Name</th>
-                <th style="width: 14%; border: 1px solid #000; padding: 1px 3px;">Bill No.</th>
-                <th style="width: 14%; border: 1px solid #000; padding: 1px 3px;" class="text-end pe-1">Total Amount</th>
-                <th style="width: 11%; border: 1px solid #000; padding: 1px 3px;">Credit</th>
-                <th style="width: 11%; border: 1px solid #000; padding: 1px 3px;">Return</th>
-                <th style="width: 12%; border: 1px solid #000; padding: 1px 3px;">Cash</th>
+                <th style="width: 31%; border: 1px solid #000; padding: 1px 3px;" class="text-start ps-1">Shop Name</th>
+                <th style="width: 13%; border: 1px solid #000; padding: 1px 3px;">Bill No.</th>
+                <th style="width: 13%; border: 1px solid #000; padding: 1px 3px;" class="text-end pe-1">Total Amount</th>
+                <th style="width: 10%; border: 1px solid #000; padding: 1px 3px;">Credit</th>
+                <th style="width: 10%; border: 1px solid #000; padding: 1px 3px;">Return</th>
+                <th style="width: 10%; border: 1px solid #000; padding: 1px 3px;">Cash</th>
+                <th style="width: 8%; border: 1px solid #000; padding: 1px 3px;">Disc</th>
             </tr>
         </thead>
         <tbody>
@@ -61,6 +63,7 @@ $discrepancy = (float)($settlement['difference_amount'] ?? 0);
                 $creditVal = (float)$item['credit_amount'];
                 $returnVal = (float)$item['return_amount'];
                 $cashVal = (float)$item['cash_amount'];
+                $discVal = (float)($item['discount_amount'] ?? 0);
             ?>
                 <tr style="height: 18px;">
                     <td class="text-center" style="border: 1px solid #000; padding: 0px 3px;"><?= $sr++ ?></td>
@@ -70,6 +73,7 @@ $discrepancy = (float)($settlement['difference_amount'] ?? 0);
                     <td class="text-end pe-1" style="border: 1px solid #000; padding: 0px 3px;"><?= $creditVal > 0 ? number_format($creditVal, 0) : '' ?></td>
                     <td class="text-end pe-1" style="border: 1px solid #000; padding: 0px 3px;"><?= $returnVal > 0 ? number_format($returnVal, 0) : '' ?></td>
                     <td class="text-end pe-1 fw-bold" style="border: 1px solid #000; padding: 0px 3px;"><?= $cashVal > 0 ? number_format($cashVal, 0) : '' ?></td>
+                    <td class="text-end pe-1" style="border: 1px solid #000; padding: 0px 3px;"><?= $discVal > 0 ? number_format($discVal, 0) : '' ?></td>
                 </tr>
             <?php endforeach; ?>
         </tbody>
@@ -80,6 +84,7 @@ $discrepancy = (float)($settlement['difference_amount'] ?? 0);
                 <td class="text-end pe-1" style="border: 1px solid #000; padding: 1px 3px;"><?= number_format($totCredit, 0) ?></td>
                 <td class="text-end pe-1" style="border: 1px solid #000; padding: 1px 3px;"><?= number_format($totReturn, 0) ?></td>
                 <td class="text-end pe-1" style="border: 1px solid #000; padding: 1px 3px;"><?= number_format($totCash, 0) ?></td>
+                <td class="text-end pe-1" style="border: 1px solid #000; padding: 1px 3px;"><?= number_format($totDiscount, 0) ?></td>
             </tr>
         </tfoot>
     </table>
@@ -97,6 +102,12 @@ $discrepancy = (float)($settlement['difference_amount'] ?? 0);
                     <span>Less Customer Returns:</span>
                     <span class="fw-bold">- Rs. <?= number_format($totReturn, 0) ?></span>
                 </div>
+                <?php if ($totDiscount > 0): ?>
+                <div class="d-flex justify-content-between py-0 text-info">
+                    <span>Less Settlement Discounts:</span>
+                    <span class="fw-bold">- Rs. <?= number_format($totDiscount, 0) ?></span>
+                </div>
+                <?php endif; ?>
                 <div class="d-flex justify-content-between py-0 text-primary">
                     <span>Less Market Credit Allowed:</span>
                     <span class="fw-bold">- Rs. <?= number_format($totCredit, 0) ?></span>

@@ -35,6 +35,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['action'] ?? '') ==
     }
     $paymentMode    = sanitize_input($_POST['payment_mode'] ?? 'cash');
     $amountReceived = (float)($_POST['amount_received'] ?? 0);
+    $returnAmount   = (float)($_POST['return_amount'] ?? 0);
     $discountAmount = (float)($_POST['discount_amount'] ?? 0);
     $remarks        = sanitize_input($_POST['remarks'] ?? '');
     $returnQuery    = trim((string)($_POST['return_query'] ?? ''));
@@ -48,12 +49,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['action'] ?? '') ==
             $paymentMode,
             $remarks,
             (int)current_user_id(),
-            $discountAmount
+            $discountAmount,
+            $returnAmount
         );
 
         $msg = "Bill <strong>{$res['invoice_number']}</strong> ({$res['customer_name']}) settled!";
         if ($res['cash_received'] > 0) {
             $msg .= " Received: <strong>" . format_currency($res['cash_received']) . "</strong>";
+        }
+        if ($res['return_amount'] > 0) {
+            $msg .= " | Return: <strong class=\"text-warning-emphasis\">" . format_currency($res['return_amount']) . "</strong> (<code>{$res['return_number']}</code> &mdash; <a href=\"../returns/create.php?invoice_id={$res['invoice_id']}&customer_id={$res['customer_id']}&amount={$res['return_amount']}\" class=\"alert-link\">Settle Stock Return now</a> or click <i class=\"bi bi-box-seam\"></i> in Actions)";
         }
         if ($res['discount_amount'] > 0) {
             $msg .= " | Discount: <strong class=\"text-info\">" . format_currency($res['discount_amount']) . "</strong>";
@@ -210,7 +215,7 @@ $invoices = db_fetch_all("
         (SELECT COUNT(*) FROM sales_returns sr_all WHERE sr_all.invoice_id = inv.id AND sr_all.status != 'cancelled') as sr_total_cnt,
         (SELECT sr_p.id FROM sales_returns sr_p WHERE sr_p.invoice_id = inv.id AND sr_p.status != 'cancelled' AND COALESCE(sr_p.stock_settled, 1) = 0 ORDER BY sr_p.id DESC LIMIT 1) as sr_pending_id,
         (SELECT sr_p.settlement_id FROM sales_returns sr_p WHERE sr_p.invoice_id = inv.id AND sr_p.status != 'cancelled' AND COALESCE(sr_p.stock_settled, 1) = 0 ORDER BY sr_p.id DESC LIMIT 1) as sr_pending_settlement_id,
-        (SELECT COALESCE(SUM(sr_p.total_amount), 0) FROM sales_returns sr_p WHERE sr_p.invoice_id = inv.id AND sr_p.status != 'cancelled' AND COALESCE(sr_p.stock_settled, 1) = 0) as sr_pending_amount
+        (SELECT COALESCE(sr_p.total_amount, 0) FROM sales_returns sr_p WHERE sr_p.invoice_id = inv.id AND sr_p.status != 'cancelled' AND COALESCE(sr_p.stock_settled, 1) = 0 ORDER BY sr_p.id DESC LIMIT 1) as sr_pending_amount
     FROM sales_invoices inv
     JOIN customers c ON inv.customer_id = c.id
     JOIN areas a ON inv.area_id = a.id
@@ -717,7 +722,7 @@ function batchPrintSelected() {
                                 <?php endforeach; ?>
                             </select>
                         </div>
-                        <div class="col-md-7">
+                        <div class="col-md-6">
                             <div class="d-flex justify-content-between align-items-center mb-1 gap-1 flex-wrap">
                                 <label class="form-label small fw-bold mb-0">Amount Received (Rs.) <span class="text-danger">*</span></label>
                                 <div class="d-flex gap-2">
@@ -731,6 +736,15 @@ function batchPrintSelected() {
                             </div>
                             <input type="number" step="0.01" min="0" name="amount_received" id="dsAmountInput" class="form-control form-control-lg fw-bold text-success" required oninput="updateDirectSettlePreview()">
                         </div>
+                        <div class="col-md-6">
+                            <div class="d-flex justify-content-between align-items-center mb-1 gap-1 flex-wrap">
+                                <label class="form-label small fw-bold mb-0">Return Amount (Rs.)</label>
+                                <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none text-warning-emphasis fw-semibold" onclick="fillRemainingAsReturn()" title="Mark full remaining bill amount as return (stock pending)">
+                                    Full Rem
+                                </button>
+                            </div>
+                            <input type="number" step="0.01" min="0" name="return_amount" id="dsReturnInput" class="form-control form-control-lg fw-bold text-warning-emphasis" value="0.00" oninput="onDirectSettleReturnInput()">
+                        </div>
                         <div class="col-md-5">
                             <div class="d-flex justify-content-between align-items-center mb-1 gap-1 flex-wrap">
                                 <label class="form-label small fw-bold mb-0">Discount (Rs.)</label>
@@ -743,14 +757,14 @@ function batchPrintSelected() {
                                     </button>
                                 </div>
                             </div>
-                            <input type="number" step="0.01" min="0" name="discount_amount" id="dsDiscountInput" class="form-control form-control-lg fw-bold text-info" value="0.00" oninput="updateDirectSettlePreview()">
+                            <input type="number" step="0.01" min="0" name="discount_amount" id="dsDiscountInput" class="form-control form-control-sm fw-bold text-info" value="0.00" oninput="updateDirectSettlePreview()">
+                        </div>
+                        <div class="col-md-7">
+                            <label class="form-label small fw-bold mb-1">Remarks / Notes</label>
+                            <input type="text" name="remarks" id="dsRemarks" class="form-control form-control-sm" placeholder="Optional note or receipt ref...">
                         </div>
                         <div class="col-12 mt-1">
                             <div id="dsPreviewNote" class="form-text fw-semibold"></div>
-                        </div>
-                        <div class="col-12">
-                            <label class="form-label small fw-bold">Remarks / Notes</label>
-                            <input type="text" name="remarks" id="dsRemarks" class="form-control form-control-sm" placeholder="Optional note or receipt ref...">
                         </div>
                     </div>
                 </div>
@@ -814,10 +828,13 @@ function openDirectSettleModal(data) {
         btnDiscLedger.classList.add('d-none');
     }
 
-    var amtInput = document.getElementById('dsAmountInput');
+    var amtInput  = document.getElementById('dsAmountInput');
+    var retInput  = document.getElementById('dsReturnInput');
     var discInput = document.getElementById('dsDiscountInput');
     amtInput.value = _dsState.remaining.toFixed(2);
     amtInput.min = '0';
+    retInput.value = '0.00';
+    retInput.max = _dsState.remaining.toFixed(2);
     discInput.value = '0.00';
     document.getElementById('dsRemarks').value = '';
 
@@ -832,62 +849,111 @@ function openDirectSettleModal(data) {
     }, 220);
 }
 
+function onDirectSettleReturnInput() {
+    var retVal = parseFloat(document.getElementById('dsReturnInput').value);
+    var discVal = parseFloat(document.getElementById('dsDiscountInput').value) || 0;
+    if (!isNaN(retVal) && retVal >= 0) {
+        var remCash = Math.max(0, Math.round((_dsState.remaining - retVal - discVal) * 100) / 100);
+        document.getElementById('dsAmountInput').value = remCash.toFixed(2);
+    }
+    updateDirectSettlePreview();
+}
+
 function fillFullDirectSettleAmount() {
+    var ret = parseFloat(document.getElementById('dsReturnInput').value) || 0;
     var amtInput = document.getElementById('dsAmountInput');
-    amtInput.value = _dsState.remaining.toFixed(2);
+    amtInput.value = Math.max(0, Math.round((_dsState.remaining - ret) * 100) / 100).toFixed(2);
     document.getElementById('dsDiscountInput').value = '0.00';
     updateDirectSettlePreview();
     amtInput.focus();
 }
 
 function fillLedgerDirectSettleAmount() {
+    var ret = parseFloat(document.getElementById('dsReturnInput').value) || 0;
     var amtInput = document.getElementById('dsAmountInput');
-    amtInput.value = Math.max(0, _dsState.custBalance).toFixed(2);
+    amtInput.value = Math.max(0, Math.round((_dsState.custBalance - ret) * 100) / 100).toFixed(2);
     document.getElementById('dsDiscountInput').value = '0.00';
     updateDirectSettlePreview();
     amtInput.focus();
 }
 
+function fillRemainingAsReturn() {
+    var retInput = document.getElementById('dsReturnInput');
+    retInput.value = _dsState.remaining.toFixed(2);
+    document.getElementById('dsDiscountInput').value = '0.00';
+    onDirectSettleReturnInput();
+    retInput.focus();
+    retInput.select();
+}
+
 function fillRemainingAsDiscount(target) {
     var cash = parseFloat(document.getElementById('dsAmountInput').value) || 0;
+    var ret  = parseFloat(document.getElementById('dsReturnInput').value) || 0;
     var base = (target === 'ledger' && _dsState.custBalance > 0) ? _dsState.custBalance : _dsState.remaining;
-    var disc = Math.max(0, Math.round((base - cash) * 100) / 100);
+    var disc = Math.max(0, Math.round((base - cash - ret) * 100) / 100);
     document.getElementById('dsDiscountInput').value = disc.toFixed(2);
     updateDirectSettlePreview();
 }
 
 function updateDirectSettlePreview() {
     var cash = parseFloat(document.getElementById('dsAmountInput').value);
+    var ret  = parseFloat(document.getElementById('dsReturnInput').value);
     var disc = parseFloat(document.getElementById('dsDiscountInput').value);
+    if (isNaN(ret)) ret = 0;
     if (isNaN(disc)) disc = 0;
     var noteEl = document.getElementById('dsPreviewNote');
-    if (isNaN(cash) || cash < 0 || disc < 0) {
+    var btnSub = document.getElementById('dsSubmitBtn');
+    if (btnSub) btnSub.disabled = false;
+
+    if (isNaN(cash) || cash < 0 || ret < 0 || disc < 0) {
         noteEl.className = 'form-text text-danger fw-semibold';
-        noteEl.textContent = 'Please enter valid non-negative Cash and Discount amounts.';
+        noteEl.textContent = 'Please enter valid non-negative Cash, Return, and Discount amounts.';
+        if (btnSub) btnSub.disabled = true;
         return;
     }
-    var totalCovered = Math.round((cash + disc) * 100) / 100;
+
     var rem = _dsState.remaining;
+    var billAfterRet = Math.max(0, Math.round((rem - Math.max(0, ret)) * 100) / 100);
+    var fillBillTxt = document.getElementById('dsFillRemainingTxt');
+    if (fillBillTxt) fillBillTxt.textContent = billAfterRet.toFixed(2);
+
+    if (ret > rem + 0.009) {
+        noteEl.className = 'form-text text-danger fw-semibold';
+        noteEl.innerHTML = '<i class="bi bi-x-circle me-1"></i>Return amount cannot exceed remaining bill balance (' + fmtRs(rem) + ').';
+        if (btnSub) btnSub.disabled = true;
+        return;
+    }
+
+    var totalCovered = Math.round((cash + ret + disc) * 100) / 100;
     var diff = Math.round((totalCovered - rem) * 100) / 100;
-    var discPart = disc > 0 ? ' (Cash ' + fmtRs(cash) + ' + Disc ' + fmtRs(disc) + ')' : '';
+
+    var parts = [];
+    if (cash > 0) parts.push('Cash ' + fmtRs(cash));
+    if (ret > 0)  parts.push('Return ' + fmtRs(ret));
+    if (disc > 0) parts.push('Disc ' + fmtRs(disc));
+    var partsTxt = parts.length ? ' (' + parts.join(' + ') + ')' : '';
+    var stockHint = ret > 0
+        ? ' <span class="d-block text-warning-emphasis mt-1"><i class="bi bi-box-seam me-1"></i>Stock Return Settlement button will appear in Actions to check in ' + fmtRs(ret) + ' physical stock &amp; auto-adjust balance.</span>'
+        : '';
 
     if (_dsState.isPartial && totalCovered <= 0) {
         noteEl.className = 'form-text text-danger fw-semibold';
-        noteEl.textContent = 'Please enter an amount or discount greater than 0.';
+        noteEl.textContent = 'Please enter an amount received, return amount, or discount greater than 0.';
+        if (btnSub) btnSub.disabled = true;
         return;
     }
 
     if (Math.abs(diff) <= 0.009) {
         noteEl.className = 'form-text text-success fw-semibold';
-        noteEl.innerHTML = '<i class="bi bi-check-circle me-1"></i>Full invoice balance settled' + discPart + ' (bill marked Paid).';
+        noteEl.innerHTML = '<i class="bi bi-check-circle me-1"></i>Full invoice balance settled' + partsTxt + ' (bill marked Paid).' + stockHint;
     } else if (diff > 0) {
         var newLedger = Math.round((_dsState.custBalance - totalCovered) * 100) / 100;
         noteEl.className = 'form-text text-primary fw-semibold';
-        noteEl.innerHTML = '<i class="bi bi-info-circle me-1"></i>Bill ' + fmtRs(rem) + ' settled' + discPart + ' + Excess <strong>' + fmtRs(diff) + '</strong> applied to Customer Ledger (Est. Ledger Bal: <strong>' + fmtRs(newLedger) + '</strong>).';
+        noteEl.innerHTML = '<i class="bi bi-info-circle me-1"></i>Bill ' + fmtRs(rem) + ' settled' + partsTxt + ' + Excess <strong>' + fmtRs(diff) + '</strong> applied to Customer Ledger (Est. Ledger Bal: <strong>' + fmtRs(newLedger) + '</strong>).' + stockHint;
     } else {
         var left = Math.round((rem - totalCovered) * 100) / 100;
         noteEl.className = 'form-text text-danger fw-semibold';
-        noteEl.innerHTML = '<i class="bi bi-exclamation-triangle me-1"></i>Partial settlement' + discPart + ' — remaining <strong>' + fmtRs(left) + '</strong> will stay on credit.';
+        noteEl.innerHTML = '<i class="bi bi-exclamation-triangle me-1"></i>Partial settlement' + partsTxt + ' — remaining <strong>' + fmtRs(left) + '</strong> will stay on credit.' + stockHint;
     }
 }
 </script>

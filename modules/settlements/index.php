@@ -122,6 +122,7 @@ $settlements = db_fetch_all("
         st.total_cash_received,
         st.total_credit_given,
         st.total_returns_amount,
+        COALESCE(st.total_discount_allowed, 0) as total_discount_allowed,
         st.difference_amount,
         st.status,
         st.created_at,
@@ -296,6 +297,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <th class="text-end text-success" data-dt-type="number">Cash Received</th>
                                 <th class="text-end text-danger" data-dt-type="number">Credit Given</th>
                                 <th class="text-end text-warning" data-dt-type="number">Returns</th>
+                                <th class="text-end text-info" data-dt-type="number">Discount</th>
                                 <th class="text-end" data-dt-type="number">Difference</th>
                                 <th class="text-center">Status</th>
                                 <th class="text-end pe-3" data-orderable="false">Actions</th>
@@ -304,7 +306,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <tbody>
                             <?php if (empty($settlements)): ?>
                                 <tr>
-                                    <td colspan="11" class="text-center py-5 text-muted">
+                                    <td colspan="12" class="text-center py-5 text-muted">
                                         <i class="bi bi-inbox fs-2 d-block mb-2 text-secondary"></i>
                                         No settlement records found for this period.
                                     </td>
@@ -326,6 +328,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         <td class="text-end fw-bold text-success" data-sort="<?= (float)$st['total_cash_received'] ?>"><?= format_currency((float)$st['total_cash_received']) ?></td>
                                         <td class="text-end fw-bold text-danger" data-sort="<?= (float)$st['total_credit_given'] ?>"><?= format_currency((float)$st['total_credit_given']) ?></td>
                                         <td class="text-end fw-bold text-warning" data-sort="<?= (float)$st['total_returns_amount'] ?>"><?= format_currency((float)$st['total_returns_amount']) ?></td>
+                                        <td class="text-end fw-bold text-info" data-sort="<?= (float)$st['total_discount_allowed'] ?>"><?= (float)$st['total_discount_allowed'] > 0 ? format_currency((float)$st['total_discount_allowed']) : '-' ?></td>
                                         <td class="text-end fw-bold <?= abs($diff) > 0.01 ? 'text-danger' : 'text-success' ?>" data-sort="<?= $diff ?>">
                                             <?= abs($diff) > 0.01 ? format_currency($diff) : '<i class="bi bi-check-circle-fill text-success"></i> 0.00' ?>
                                         </td>

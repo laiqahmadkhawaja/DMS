@@ -13,6 +13,7 @@ require_once INCLUDES_PATH . '/accounting_functions.php';
 
 require_login();
 require_permission('settlements_edit');
+ensure_settlement_discount_columns();
 
 $id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 if ($id <= 0) {
@@ -93,6 +94,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $totalCash     = 0.0;
     $totalCredit   = 0.0;
     $totalReturns  = 0.0;
+    $totalDiscount = 0.0;
 
     foreach ($items as $origItem) {
         $itemId = (int)$origItem['id'];
@@ -102,20 +104,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $cash       = round(max(0.0, (float)($row['cash'] ?? 0)), 2);
             $credit     = round(max(0.0, (float)($row['credit'] ?? 0)), 2);
             $return     = round(max(0.0, (float)($row['return'] ?? 0)), 2);
+            $discount   = round(max(0.0, (float)($row['discount'] ?? 0)), 2);
         } else {
             $billAmount = round((float)$origItem['bill_amount'], 2);
             $cash       = round((float)$origItem['cash_amount'], 2);
             $credit     = round((float)$origItem['credit_amount'], 2);
             $return     = round((float)$origItem['return_amount'], 2);
+            $discount   = round((float)($origItem['discount_amount'] ?? 0), 2);
         }
 
         $totalInvoiced = round($totalInvoiced + $billAmount, 2);
         $totalCash     = round($totalCash + $cash, 2);
         $totalCredit   = round($totalCredit + $credit, 2);
         $totalReturns  = round($totalReturns + $return, 2);
+        $totalDiscount = round($totalDiscount + $discount, 2);
     }
 
-    $netDifference = round($totalInvoiced - ($totalCash + $totalCredit + $totalReturns), 2);
+    $netDifference = round($totalInvoiced - ($totalCash + $totalCredit + $totalReturns + $totalDiscount), 2);
     $status = (abs($netDifference) <= 0.01) ? 'finalized' : 'reconciled';
     $userId = current_user_id();
 
@@ -125,13 +130,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // 1. Process items, adjust customer balances, update invoices
         $stmtUpdItem = db()->prepare("
             UPDATE settlement_items 
-            SET cash_amount = ?, credit_amount = ?, return_amount = ?, difference_amount = ?, remarks = ?
+            SET cash_amount = ?, credit_amount = ?, return_amount = ?, discount_amount = ?, difference_amount = ?, remarks = ?
             WHERE id = ?
         ");
 
         $stmtUpdInv = db()->prepare("
             UPDATE sales_invoices 
-            SET paid_amount = ?, credit_amount = ?, return_amount = ?, payment_status = ?, updated_at = NOW()
+            SET paid_amount = ?, credit_amount = ?, return_amount = ?, settlement_discount = ?, payment_status = ?, updated_at = NOW()
             WHERE id = ?
         ");
 
@@ -144,33 +149,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $newCash = round(max(0.0, (float)($row['cash'] ?? 0)), 2);
             $newCredit = round(max(0.0, (float)($row['credit'] ?? 0)), 2);
             $newReturn = round(max(0.0, (float)($row['return'] ?? 0)), 2);
+            $newDiscount = round(max(0.0, (float)($row['discount'] ?? 0)), 2);
             $rowRemarks = sanitize_input($row['remarks'] ?? '');
-            $rowDiff = round($billAmt - ($newCash + $newCredit + $newReturn), 2);
+            $rowDiff = round($billAmt - ($newCash + $newCredit + $newReturn + $newDiscount), 2);
 
             // Update item row
             $stmtUpdItem->execute([
-                $newCash, $newCredit, $newReturn, $rowDiff, $rowRemarks, $itemId
+                $newCash, $newCredit, $newReturn, $newDiscount, $rowDiff, $rowRemarks, $itemId
             ]);
 
             // Update sales_invoice
             $payStatus = 'unpaid';
-            if ($newCash >= $billAmt) {
+            $settledNoRet = $newCash + $newDiscount;
+            if ($newCredit <= 0.009 && $settledNoRet > 0) {
                 $payStatus = 'paid';
-            } elseif ($newCash > 0) {
+            } elseif ($settledNoRet > 0) {
                 $payStatus = 'partial';
             }
-            $stmtUpdInv->execute([$newCash, $newCredit, $newReturn, $payStatus, $origItem['invoice_id']]);
+            $stmtUpdInv->execute([$newCash, $newCredit, $newReturn, $newDiscount, $payStatus, $origItem['invoice_id']]);
         }
 
         // 2. Update settlement header
         $stmtUpdHeader = db()->prepare("
             UPDATE settlements 
-            SET total_cash_received = ?, total_credit_given = ?, total_returns_amount = ?, 
+            SET total_cash_received = ?, total_credit_given = ?, total_returns_amount = ?, total_discount_allowed = ?,
                 difference_amount = ?, status = ?, remarks = ?, updated_at = NOW()
             WHERE id = ?
         ");
         $stmtUpdHeader->execute([
-            $totalCash, $totalCredit, $totalReturns, $netDifference, $status, $remarks, $id
+            $totalCash, $totalCredit, $totalReturns, $totalDiscount, $netDifference, $status, $remarks, $id
         ]);
 
         // 3. Update cash_submissions amount & account
@@ -199,7 +206,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         // 4. Reverse all existing journal entries for this settlement and re-post balanced entry
         $existingJEs = db_fetch_all("SELECT id FROM journal_entries WHERE reference_type = 'settlement' AND reference_id = ?", [$id]);
-        $touchedAccountIds = [$cashDepositAcc => true, ACC_RECEIVABLES => true, ACC_RETURNS => true, ACC_SALES => true];
+        $touchedAccountIds = [$cashDepositAcc => true, ACC_RECEIVABLES => true, ACC_RETURNS => true, ACC_DISCOUNTS => true, ACC_SALES => true];
         foreach ($existingJEs as $existingJE) {
             $jeId = (int)$existingJE['id'];
             $lines = db_fetch_all("SELECT DISTINCT account_id FROM journal_entry_lines WHERE journal_entry_id = ?", [$jeId]);
@@ -258,7 +265,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'description' => "Goods returns from route settlement #{$settlement['settlement_number']}"
             ];
         }
-        $creditedAmount = round($totalCash + $sumPostedCredits + $totalReturns, 2);
+        if ($totalDiscount > 0) {
+            $journalLines[] = [
+                'account_id'  => ACC_DISCOUNTS,
+                'debit'       => $totalDiscount,
+                'credit'      => 0.00,
+                'party_type'  => null,
+                'party_id'    => null,
+                'description' => "Discounts allowed during route settlement #{$settlement['settlement_number']}"
+            ];
+        }
+        $creditedAmount = round($totalCash + $sumPostedCredits + $totalReturns + $totalDiscount, 2);
         if ($creditedAmount > 0) {
             $journalLines[] = [
                 'account_id'  => ACC_SALES,
@@ -285,7 +302,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
 
-        log_audit('update_settlement', 'settlements', (string)$id, "Updated Route Settlement #{$settlement['settlement_number']} (Cash: {$totalCash}, Credit: {$sumPostedCredits}, Return: {$totalReturns})");
+        log_audit('update_settlement', 'settlements', (string)$id, "Updated Route Settlement #{$settlement['settlement_number']} (Cash: {$totalCash}, Credit: {$sumPostedCredits}, Return: {$totalReturns}, Discount: {$totalDiscount})");
 
         db()->commit();
 
@@ -400,32 +417,34 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <thead class="bg-navy text-white small text-uppercase text-center">
                                 <tr>
                                     <th style="width: 50px;">Sr.</th>
-                                    <th class="text-start" style="width: 250px;">Retailer / Shop Name</th>
-                                    <th style="width: 140px;">Bill #</th>
-                                    <th style="width: 130px;">Total Bill Amount</th>
-                                    <th style="width: 140px;" class="bg-danger text-white">Party Credit</th>
-                                    <th style="width: 130px;" class="bg-warning text-dark">Goods Return</th>
-                                    <th style="width: 140px;" class="bg-success text-white">Cash Received</th>
-                                    <th style="width: 120px;">Difference</th>
+                                    <th class="text-start" style="width: 230px;">Retailer / Shop Name</th>
+                                    <th style="width: 130px;">Bill #</th>
+                                    <th style="width: 120px;">Total Bill Amount</th>
+                                    <th style="width: 125px;" class="bg-danger text-white">Party Credit</th>
+                                    <th style="width: 120px;" class="bg-warning text-dark">Goods Return</th>
+                                    <th style="width: 125px;" class="bg-success text-white">Cash Received</th>
+                                    <th style="width: 115px;" class="bg-info text-dark">Discount</th>
+                                    <th style="width: 110px;">Difference</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 <?php foreach ($items as $idx => $it): 
-                                    $billAmt = (float)$it['bill_amount'];
+                                    $billVal = (float)$it['bill_amount'];
                                     $cashAmt = (float)$it['cash_amount'];
                                     $creditAmt = (float)$it['credit_amount'];
                                     $returnAmt = (float)$it['return_amount'];
+                                    $discAmt = (float)($it['discount_amount'] ?? 0);
                                 ?>
-                                    <tr class="settle-row" data-index="<?= $idx ?>" data-amount="<?= $billAmt ?>">
+                                    <tr class="settle-row" data-index="<?= $idx ?>" data-amount="<?= $billVal ?>">
                                         <td class="text-center fw-bold text-muted"><?= $idx + 1 ?></td>
                                         <td class="ps-3 fw-bold text-dark">
                                             <?= customer_ledger_link($it['customer_id'], (string)$it['shop_name']) ?>
-                                            <input type="hidden" name="items[<?= $it['id'] ?>][bill_amount]" value="<?= $billAmt ?>">
+                                            <input type="hidden" name="items[<?= $it['id'] ?>][bill_amount]" value="<?= $billVal ?>">
                                         </td>
                                         <td class="text-center fw-semibold text-navy">
                                             <?= htmlspecialchars($it['invoice_number']) ?>
                                         </td>
-                                        <td class="text-center fw-bold text-dark fs-6"><?= abs($billAmt - round($billAmt)) > 0.001 ? number_format($billAmt, 2) : number_format($billAmt, 0) ?></td>
+                                        <td class="text-center fw-bold text-dark fs-6"><?= abs($billVal - round($billVal)) > 0.001 ? number_format($billVal, 2) : number_format($billVal, 0) ?></td>
                                         <td>
                                             <input type="number" name="items[<?= $it['id'] ?>][credit]" class="form-control form-control-sm text-center credit-inp fw-bold text-danger" step="0.01" min="0" value="<?= $creditAmt > 0 ? round($creditAmt, 2) : '' ?>" placeholder="0">
                                         </td>
@@ -434,6 +453,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         </td>
                                         <td>
                                             <input type="number" name="items[<?= $it['id'] ?>][cash]" class="form-control form-control-sm text-center cash-inp fw-bold text-success" step="0.01" min="0" value="<?= $cashAmt > 0 ? round($cashAmt, 2) : '' ?>" placeholder="0">
+                                        </td>
+                                        <td>
+                                            <input type="number" name="items[<?= $it['id'] ?>][discount]" class="form-control form-control-sm text-center discount-inp fw-semibold text-info" step="0.01" min="0" value="<?= $discAmt > 0 ? round($discAmt, 2) : '' ?>" placeholder="0">
                                         </td>
                                         <td class="text-center fw-bold diff-cell text-muted">
                                             0
@@ -448,6 +470,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     <td class="text-center text-danger" id="footCredit">0</td>
                                     <td class="text-center text-warning" id="footReturn">0</td>
                                     <td class="text-center text-success" id="footCash">0</td>
+                                    <td class="text-center text-info" id="footDiscount">0</td>
                                     <td class="text-center" id="footDiff">0</td>
                                 </tr>
                             </tfoot>
@@ -486,42 +509,67 @@ function handleRowInput(row, changedField) {
     const cashInp = row.querySelector('.cash-inp');
     const creditInp = row.querySelector('.credit-inp');
     const returnInp = row.querySelector('.return-inp');
+    const discInp = row.querySelector('.discount-inp');
 
     let cash = parseFloat(cashInp.value);
     let credit = parseFloat(creditInp.value);
     let ret = parseFloat(returnInp.value) || 0;
+    let disc = parseFloat(discInp ? discInp.value : 0) || 0;
 
     if (changedField === 'cash') {
         if (!isNaN(cash)) {
-            const rem = round2(billAmt - ret - cash);
+            const rem = round2(billAmt - ret - disc - cash);
             creditInp.value = rem > 0 ? rem : '';
         }
     } else if (changedField === 'credit') {
         if (!isNaN(credit)) {
-            const rem = round2(billAmt - ret - credit);
+            const rem = round2(billAmt - ret - disc - credit);
+            cashInp.value = rem > 0 ? rem : '';
+        }
+    } else if (changedField === 'discount') {
+        const hasCash = !isNaN(cash);
+        const hasCredit = !isNaN(credit);
+        if (hasCash) {
+            const rem = round2(billAmt - ret - disc - cash);
+            if (rem >= 0) {
+                creditInp.value = rem > 0 ? rem : '';
+            } else {
+                cashInp.value = Math.max(0, round2(billAmt - ret - disc)) || '';
+                creditInp.value = '';
+            }
+        } else if (hasCredit) {
+            const rem = round2(billAmt - ret - disc - credit);
+            if (rem >= 0) {
+                cashInp.value = rem > 0 ? rem : '';
+            } else {
+                creditInp.value = Math.max(0, round2(billAmt - ret - disc)) || '';
+                cashInp.value = '';
+            }
+        } else {
+            const rem = round2(billAmt - ret - disc);
             cashInp.value = rem > 0 ? rem : '';
         }
     } else if (changedField === 'return') {
         const hasCash = !isNaN(cash);
         const hasCredit = !isNaN(credit);
         if (hasCash) {
-            const rem = round2(billAmt - ret - cash);
+            const rem = round2(billAmt - ret - disc - cash);
             if (rem >= 0) {
                 creditInp.value = rem > 0 ? rem : '';
             } else {
-                cashInp.value = Math.max(0, round2(billAmt - ret));
+                cashInp.value = Math.max(0, round2(billAmt - ret - disc)) || '';
                 creditInp.value = '';
             }
         } else if (hasCredit) {
-            const rem = round2(billAmt - ret - credit);
+            const rem = round2(billAmt - ret - disc - credit);
             if (rem >= 0) {
                 cashInp.value = rem > 0 ? rem : '';
             } else {
-                creditInp.value = Math.max(0, round2(billAmt - ret));
+                creditInp.value = Math.max(0, round2(billAmt - ret - disc)) || '';
                 cashInp.value = '';
             }
         } else {
-            const rem = round2(billAmt - ret);
+            const rem = round2(billAmt - ret - disc);
             cashInp.value = rem > 0 ? rem : '';
         }
     }
@@ -535,8 +583,10 @@ function recalcRow(row) {
     const credit  = parseFloat(row.querySelector('.credit-inp').value) || 0;
     const retVal  = parseFloat(row.querySelector('.return-inp').value) || 0;
     const cash    = parseFloat(row.querySelector('.cash-inp').value) || 0;
+    const discInp = row.querySelector('.discount-inp');
+    const discVal = discInp ? (parseFloat(discInp.value) || 0) : 0;
 
-    const diff = round2(billAmt - (credit + retVal + cash));
+    const diff = round2(billAmt - (credit + retVal + cash + discVal));
     const diffCell = row.querySelector('.diff-cell');
 
     if (Math.abs(diff) < 0.01) {
@@ -556,25 +606,31 @@ function recalcTotals() {
     let sumCredit = 0;
     let sumReturn = 0;
     let sumCash = 0;
+    let sumDisc = 0;
 
     document.querySelectorAll('.settle-row').forEach(row => {
         const billAmt = parseFloat(row.getAttribute('data-amount')) || 0;
         const credit  = parseFloat(row.querySelector('.credit-inp').value) || 0;
         const retVal  = parseFloat(row.querySelector('.return-inp').value) || 0;
         const cash    = parseFloat(row.querySelector('.cash-inp').value) || 0;
+        const discInp = row.querySelector('.discount-inp');
+        const discVal = discInp ? (parseFloat(discInp.value) || 0) : 0;
 
         sumBill += billAmt;
         sumCredit += credit;
         sumReturn += retVal;
         sumCash += cash;
+        sumDisc += discVal;
     });
 
-    const netDiff = round2(sumBill - (sumCredit + sumReturn + sumCash));
+    const netDiff = round2(sumBill - (sumCredit + sumReturn + sumCash + sumDisc));
 
     document.getElementById('footTotalAmount').innerText = fmtAmount(sumBill);
     document.getElementById('footCredit').innerText = fmtAmount(sumCredit);
     document.getElementById('footReturn').innerText = fmtAmount(sumReturn);
     document.getElementById('footCash').innerText = fmtAmount(sumCash);
+    const footDiscEl = document.getElementById('footDiscount');
+    if (footDiscEl) footDiscEl.innerText = fmtAmount(sumDisc);
     document.getElementById('footDiff').innerText = fmtAmount(netDiff);
 
     const alertBox = document.getElementById('reconciliationAlert');
@@ -603,17 +659,23 @@ document.addEventListener('DOMContentLoaded', function() {
             handleRowInput(this.closest('.settle-row'), 'return');
         });
     });
+    document.querySelectorAll('.discount-inp').forEach(inp => {
+        inp.addEventListener('input', function() {
+            handleRowInput(this.closest('.settle-row'), 'discount');
+        });
+    });
 
     document.getElementById('btnAutoBalance').addEventListener('click', function() {
         document.querySelectorAll('.settle-row').forEach(row => {
             const billAmt = parseFloat(row.getAttribute('data-amount')) || 0;
             const cash = parseFloat(row.querySelector('.cash-inp').value) || 0;
             const ret = parseFloat(row.querySelector('.return-inp').value) || 0;
-            const rem = round2(billAmt - cash - ret);
+            const disc = parseFloat(row.querySelector('.discount-inp')?.value) || 0;
+            const rem = round2(billAmt - cash - ret - disc);
             if (rem > 0) {
                 row.querySelector('.credit-inp').value = rem;
             } else if (rem < 0) {
-                row.querySelector('.cash-inp').value = Math.max(0, round2(billAmt - ret));
+                row.querySelector('.cash-inp').value = Math.max(0, round2(billAmt - ret - disc));
                 row.querySelector('.credit-inp').value = '';
             }
             recalcRow(row);
