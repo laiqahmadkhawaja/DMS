@@ -2656,6 +2656,54 @@ function ai_create_confirmed_draft_order(string $draftToken, array $ctx): array 
 }
 
 /**
+ * Locate an existing CA certificate bundle when php.ini lacks curl.cainfo / openssl.cafile.
+ */
+function ai_find_ca_bundle(): ?string {
+    $candidates = [
+        (defined('BASE_PATH') ? BASE_PATH . '/config/cacert.pem' : ''),
+        'C:/wamp64/apps/phpmyadmin5.2.3/vendor/composer/ca-bundle/res/cacert.pem',
+        'C:/xampp/apache/bin/curl-ca-bundle.crt',
+        '/etc/ssl/certs/ca-certificates.crt',
+        '/etc/pki/tls/certs/ca-bundle.crt',
+        '/etc/ssl/cert.pem',
+    ];
+    foreach ($candidates as $path) {
+        if ($path !== '' && @is_file($path) && @is_readable($path)) {
+            return $path;
+        }
+    }
+    return null;
+}
+
+/**
+ * Configure strict TLS verification for cURL, supporting WAMP/Windows setups without php.ini CA paths.
+ */
+function ai_apply_curl_ssl_options($ch, bool $preferBundleFile = false): void {
+    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+    curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
+
+    $iniCa = trim((string)ini_get('curl.cainfo'));
+    if ($iniCa === '') {
+        $iniCa = trim((string)ini_get('openssl.cafile'));
+    }
+    if ($iniCa !== '' && @is_file($iniCa)) {
+        return;
+    }
+
+    if (!$preferBundleFile && stripos(PHP_OS, 'WIN') === 0 && defined('CURLSSLOPT_NATIVE_CA')) {
+        curl_setopt($ch, CURLOPT_SSL_OPTIONS, CURLSSLOPT_NATIVE_CA);
+        return;
+    }
+
+    $bundle = ai_find_ca_bundle();
+    if ($bundle !== null) {
+        curl_setopt($ch, CURLOPT_CAINFO, $bundle);
+    } elseif (defined('CURLSSLOPT_NATIVE_CA')) {
+        curl_setopt($ch, CURLOPT_SSL_OPTIONS, CURLSSLOPT_NATIVE_CA);
+    }
+}
+
+/**
  * Low-level HTTP call to Google Gemini generateContent REST API.
  */
 function ai_call_gemini(string $apiKey, string $model, array $payload): array {
@@ -2685,6 +2733,7 @@ function ai_call_gemini(string $apiKey, string $model, array $payload): array {
     $jsonBody = json_encode($payload, JSON_UNESCAPED_UNICODE);
 
     $attempts = 0;
+    $preferBundleOnRetry = false;
     while ($attempts < 2) {
         $attempts++;
         $ch = curl_init($url);
@@ -2696,15 +2745,22 @@ function ai_call_gemini(string $apiKey, string $model, array $payload): array {
             CURLOPT_CONNECTTIMEOUT => 8,
             CURLOPT_TIMEOUT        => 28,
         ]);
+        ai_apply_curl_ssl_options($ch, $preferBundleOnRetry);
 
         $t0 = microtime(true);
         $raw = curl_exec($ch);
         $latencyMs = (int)round((microtime(true) - $t0) * 1000);
         $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlErrno = curl_errno($ch);
         $curlErr = curl_error($ch);
         curl_close($ch);
 
         if ($raw === false) {
+            $isCaError = ($curlErrno === 60 || stripos($curlErr, 'local issuer certificate') !== false);
+            if ($isCaError && !$preferBundleOnRetry && $attempts === 1 && ai_find_ca_bundle() !== null) {
+                $preferBundleOnRetry = true;
+                continue;
+            }
             throw new Exception('Network/SSL error calling AI service: ' . ($curlErr ?: 'Unknown cURL failure'));
         }
 
@@ -3170,4 +3226,88 @@ function ai_handle_chat_turn(string $userMessage, array $history, array $ctx, in
         'pending_actions' => $pendingActions,
         'quick_prompts'   => ai_get_quick_prompts($ctx),
     ];
+}
+
+/**
+ * Transcribe browser-recorded voice audio into clean text (fallback when Web Speech API is blocked/unavailable).
+ */
+function ai_transcribe_audio(string $audioBase64, string $mimeType, string $lang, array $ctx): string {
+    if (!function_exists('is_ai_assistant_feature_enabled') || !is_ai_assistant_feature_enabled()) {
+        throw new Exception('DMS Personalized AI feature is disabled in system_features.');
+    }
+    $cfg = ai_get_config();
+    if (!$cfg['enabled']) {
+        throw new Exception('AI Assistant is currently disabled in System Settings.');
+    }
+    if (!$ctx['can_use']) {
+        throw new Exception('You do not have permission to use the AI Assistant.');
+    }
+    if ($cfg['api_key'] === '') {
+        throw new Exception('DMS Personalized AI API Key is not configured yet. Ask Administrator to set it in System Settings -> DMS Personalized AI.');
+    }
+
+    $b64 = preg_replace('#^data:[^;]+;base64,#i', '', trim($audioBase64));
+    $b64 = preg_replace('/\s+/', '', (string)$b64);
+    if ($b64 === '') {
+        throw new Exception('Recorded audio was empty. Please try speaking again.');
+    }
+
+    $decoded = base64_decode($b64, true);
+    if ($decoded === false || strlen($decoded) < 250) {
+        throw new Exception('Audio clip was too short or invalid. Please hold and speak clearly.');
+    }
+    if (strlen($decoded) > 5 * 1024 * 1024) {
+        throw new Exception('Audio clip is too long (max 5 MB). Please keep voice questions concise.');
+    }
+
+    $cleanMime = strtolower(trim(explode(';', $mimeType)[0] ?? ''));
+    $allowedMimes = ['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/aac', 'audio/flac', 'audio/x-m4a'];
+    if ($cleanMime === 'audio/x-m4a') {
+        $cleanMime = 'audio/mp4';
+    }
+    if (!in_array($cleanMime, $allowedMimes, true)) {
+        $cleanMime = 'audio/webm';
+    }
+
+    $langInstruction = ($lang === 'ur-PK')
+        ? 'The speaker is speaking Urdu (possibly with English business/distribution terms). Transcribe accurately in Urdu script (keeping product/brand numbers and English words clean).'
+        : 'The speaker is speaking English, Roman Urdu, or Urdu in a Pakistani FMCG Distribution Management System context (orders, udhaar, balance, bookers, salesmen, stock, bills, settlements, returns). Transcribe accurately in clean English or Roman Urdu (or Urdu if spoken fully in Urdu).';
+
+    $payload = [
+        'contents' => [[
+            'role'  => 'user',
+            'parts' => [
+                [
+                    'inlineData' => [
+                        'mimeType' => $cleanMime,
+                        'data'     => $b64,
+                    ],
+                ],
+                [
+                    'text' => $langInstruction . ' Return ONLY the exact spoken transcript text with no quotes, markdown, or extra commentary. If the audio contains only silence or noise with no speech, return an empty string.',
+                ],
+            ],
+        ]],
+        'generationConfig' => [
+            'temperature'     => 0.0,
+            'maxOutputTokens' => 256,
+        ],
+    ];
+
+    $response = ai_call_gemini($cfg['api_key'], $cfg['model'], $payload);
+    $parts = $response['candidates'][0]['content']['parts'] ?? [];
+    $textParts = [];
+    foreach ($parts as $p) {
+        if (isset($p['text'])) {
+            $textParts[] = $p['text'];
+        }
+    }
+    $transcript = trim(implode(' ', $textParts));
+    $transcript = trim($transcript, " \t\n\r\0\x0B\"'");
+
+    if ($transcript === '') {
+        throw new Exception('No speech detected in the recording. Please speak clearly and try again.');
+    }
+
+    return $transcript;
 }

@@ -78,6 +78,20 @@ try {
             json_success('OK', $res);
             break;
 
+        case 'transcribe_audio':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                json_error('Method not allowed.', [], 405);
+            }
+            if (!$ctx['can_use']) {
+                json_unauthorized('You do not have permission to use the AI Assistant.');
+            }
+            $audioBase64 = (string)($body['audio_base64'] ?? '');
+            $mimeType    = (string)($body['mime_type'] ?? 'audio/webm');
+            $lang        = (string)($body['lang'] ?? 'en-PK');
+            $transcript  = ai_transcribe_audio($audioBase64, $mimeType, $lang, $ctx);
+            json_success('OK', ['transcript' => $transcript]);
+            break;
+
         case 'history_list':
             if (!$ctx['can_use']) {
                 json_unauthorized('You do not have permission to use the AI Assistant.');

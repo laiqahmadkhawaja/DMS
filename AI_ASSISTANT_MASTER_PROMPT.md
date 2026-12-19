@@ -138,6 +138,9 @@ Create a dedicated service (`ai_service` + `ai_action_service`):
 4. **Data-Entry Discrepancy Audit Tool (`audit_data_discrepancies`)**:
    - Scan for common real-world user mistakes in `{{SOFTWARE_NAME}}` (e.g., pending check-ins/settlements, cached balance vs ledger mismatches, unbalanced journals, negative inventory, stuck drafts).
    - Return BOTH the exact affected records AND clear step-by-step fix instructions + deep links.
+5. **Strict TLS & Local Windows CA Resolution (`ai_apply_curl_ssl_options`)**:
+   - Keep `CURLOPT_SSL_VERIFYPEER => true` and `CURLOPT_SSL_VERIFYHOST => 2` strictly enabled at all times.
+   - When `php.ini` has no valid `curl.cainfo` / `openssl.cafile` (common on Windows WAMP/XAMPP), automatically use `CURLSSLOPT_NATIVE_CA` on Windows (and retry with detected system/app CA bundle paths via `CURLOPT_CAINFO` on `curlErrno === 60`), preventing `unable to get local issuer certificate` failures locally and in production.
 
 ---
 
@@ -165,8 +168,9 @@ Build a floating bottom-right widget (supporting both Desktop UI and Mobile WebA
    - Header: AI Name, dynamic mode subtitle, Language selector (`en-PK` / local language e.g. `ur-PK`), History drawer toggle, `+ New Chat` button, Auto-Speak toggle (`OFF` by default unless enabled in Settings or clicked by user), Close button.
    - Role-scoped Quick Prompt chips at the top.
    - Structured Preview Cards rendered inline in chat (including stacked multi-action cards + **Confirm All / Cancel All** bar when 2+ actions are prepared in one turn) with loading spinner on Confirm, success banner + `Open` link on commit, or error handling allowing retry.
-2. **Voice Input + Preprocessed Text-to-Speech (TTS)**:
-   - Mic button via Web Speech API (`SpeechRecognition`) respecting selected language.
+2. **Resilient Cross-Browser Voice Input + Preprocessed Text-to-Speech (TTS)**:
+   - **Web Speech API + Safe Locale Mapping**: Use `SpeechRecognition` / `webkitSpeechRecognition` with supported recognition locales (map `en-PK` -> `en-IN` and auto-retry `en-US` on `language-not-supported`), stop active TTS playback before starting the mic, guard against stale recognition events via session sequence IDs, and report clear permission/device errors (`not-allowed`, `audio-capture`, `no-speech`).
+   - **Automatic `MediaRecorder` + Multimodal `transcribe_audio` Fallback**: Whenever `SpeechRecognition` is unavailable (Firefox/Safari) OR fails immediately (`network`, `service-not-allowed`, `language-not-supported`, or `<500ms` empty abort — common in Microsoft Edge & Brave), automatically fall back to `navigator.mediaDevices.getUserMedia({ audio: true })` + `MediaRecorder` (recording up to 45s until user taps Stop), POST base64 audio to `?action=transcribe_audio` (`ai_transcribe_audio()` using multimodal `inlineData` with 5 MB guard and domain/language hints), and submit the returned transcript through the normal chat pipeline. Abort active mic/recording cleanly on drawer close or `+ New Chat`.
    - **Speech Preprocessor (`prepareTextForSpeech`)**: Before `speechSynthesis.speak()`, strip markdown (`*`, `#`, `|`), expand document prefixes (`ORD-2026-00012` -> `Order 12`, `INV-2026-00005` -> `Invoice 5`), normalize currency (`{{CURRENCY_LABEL}} 1,250.00` -> `1250 ...`), lowercase ALL-CAPS product/entity words so browser TTS does not spell them letter-by-letter, apply phonetic spelling fixes for Roman-Urdu / local words, and split into `<=170`-char sentence chunks so speech never cuts off.
 3. **Persistent Chat History & Soft-Delete Audit Retention (`ai_chat_sessions` & `ai_chat_messages`)**:
    - Auto-create DB tables if missing (`ai_chat_sessions(id, user_id, title, is_deleted, deleted_at, deleted_by, created_at, updated_at)` and `ai_chat_messages(id, session_id, role, message_text, tools_json, links_json, pending_draft_json, created_at)`).
