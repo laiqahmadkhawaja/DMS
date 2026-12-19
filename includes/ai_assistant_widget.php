@@ -790,7 +790,8 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
         const btnCancel  = card.querySelector('[data-cancel-draft]');
         const actionsBox = card.querySelector('[data-draft-actions]');
 
-        btnConfirm.addEventListener('click', async () => {
+        async function runConfirm(silentSpeak) {
+            if (card.dataset.resolved === '1') return true;
             btnConfirm.disabled = true;
             btnCancel.disabled = true;
             btnConfirm.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Saving...';
@@ -802,6 +803,7 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
                 }).then(r => r.json());
 
                 if (res.success && res.data) {
+                    card.dataset.resolved = '1';
                     const viewBtn = !isMobileApp && res.data.view_url
                         ? `<a href="${esc(res.data.view_url)}" class="btn btn-xs btn-outline-success ms-2 py-0 px-2" style="font-size:0.72rem;">Open Order</a>`
                         : '';
@@ -809,23 +811,30 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
                         <span><i class="bi bi-check-circle-fill me-1"></i>Saved Draft <strong>#${esc(res.data.order_number)}</strong></span>
                         ${viewBtn}
                     </div>`;
-                    if (autoSpeak) speakText('Draft order ' + res.data.order_number + ' save ho gaya hai.');
+                    if (!silentSpeak && autoSpeak) speakText('Draft order ' + res.data.order_number + ' save ho gaya hai.');
+                    card.dispatchEvent(new CustomEvent('dmsAiCardResolved', { bubbles: true }));
+                    return true;
                 } else {
                     btnConfirm.disabled = false;
                     btnCancel.disabled = false;
                     btnConfirm.innerHTML = '<i class="bi bi-check-circle me-1"></i>Confirm & Save Draft';
                     appendMessage('model', 'Error saving draft: ' + (res.message || 'Unknown error'), []);
+                    return false;
                 }
             } catch (err) {
                 btnConfirm.disabled = false;
                 btnCancel.disabled = false;
                 btnConfirm.innerHTML = '<i class="bi bi-check-circle me-1"></i>Confirm & Save Draft';
                 appendMessage('model', 'Network error saving draft: ' + err.message, []);
+                return false;
             }
-        });
+        }
 
-        btnCancel.addEventListener('click', async () => {
+        async function runCancel() {
+            if (card.dataset.resolved === '1') return;
+            card.dataset.resolved = '1';
             actionsBox.innerHTML = '<div class="text-muted small fst-italic"><i class="bi bi-x-circle me-1"></i>Draft order cancelled. Nothing was saved.</div>';
+            card.dispatchEvent(new CustomEvent('dmsAiCardResolved', { bubbles: true }));
             try {
                 await fetch(endpoint + '?action=discard_draft_order', {
                     method: 'POST',
@@ -833,14 +842,20 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
                     body: JSON.stringify({ draft_token: draft.draft_token })
                 });
             } catch (e) {}
-        });
+        }
+
+        btnConfirm.addEventListener('click', () => runConfirm(false));
+        btnCancel.addEventListener('click', runCancel);
+        card._aiTriggerConfirm = () => runConfirm(true);
+        card._aiTriggerCancel  = runCancel;
 
         msgsBox.appendChild(card);
         scrollToBottom();
+        return card;
     }
 
     function appendActionCard(act) {
-        if (!act || !act.action_token) return;
+        if (!act || !act.action_token) return null;
         const card = document.createElement('div');
         card.className = 'dms-ai-draft-card';
         const colorMap = {
@@ -897,7 +912,8 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
         const btnsBox    = card.querySelector('[data-action-btns]');
         const origLabel  = act.confirm_label || 'Confirm & Execute';
 
-        btnConfirm.addEventListener('click', async () => {
+        async function runConfirm(silentSpeak) {
+            if (card.dataset.resolved === '1') return true;
             btnConfirm.disabled = true;
             btnCancel.disabled = true;
             btnConfirm.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Processing...';
@@ -909,6 +925,7 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
                 }).then(r => r.json());
 
                 if (res.success && res.data) {
+                    card.dataset.resolved = '1';
                     const viewBtn = !isMobileApp && res.data.view_url
                         ? `<a href="${esc(res.data.view_url)}" class="btn btn-xs btn-outline-success ms-2 py-0 px-2" style="font-size:0.72rem;">Open</a>`
                         : '';
@@ -916,23 +933,30 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
                         <span><i class="bi bi-check-circle-fill me-1"></i>${esc(res.data.summary || res.message)}</span>
                         ${viewBtn}
                     </div>`;
-                    if (autoSpeak) speakText(res.data.summary || res.message);
+                    if (!silentSpeak && autoSpeak) speakText(res.data.summary || res.message);
+                    card.dispatchEvent(new CustomEvent('dmsAiCardResolved', { bubbles: true }));
+                    return true;
                 } else {
                     btnConfirm.disabled = false;
                     btnCancel.disabled = false;
                     btnConfirm.innerHTML = `<i class="bi bi-check-circle me-1"></i>${esc(origLabel)}`;
                     appendMessage('model', 'Error: ' + (res.message || 'Action failed'), [], []);
+                    return false;
                 }
             } catch (err) {
                 btnConfirm.disabled = false;
                 btnCancel.disabled = false;
                 btnConfirm.innerHTML = `<i class="bi bi-check-circle me-1"></i>${esc(origLabel)}`;
                 appendMessage('model', 'Network error: ' + err.message, [], []);
+                return false;
             }
-        });
+        }
 
-        btnCancel.addEventListener('click', async () => {
+        async function runCancel() {
+            if (card.dataset.resolved === '1') return;
+            card.dataset.resolved = '1';
             btnsBox.innerHTML = '<div class="text-muted small fst-italic"><i class="bi bi-x-circle me-1"></i>Cancelled. Nothing was saved.</div>';
+            card.dispatchEvent(new CustomEvent('dmsAiCardResolved', { bubbles: true }));
             try {
                 await fetch(endpoint + '?action=discard_action', {
                     method: 'POST',
@@ -940,10 +964,90 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
                     body: JSON.stringify({ action_token: act.action_token })
                 });
             } catch (e) {}
-        });
+        }
+
+        btnConfirm.addEventListener('click', () => runConfirm(false));
+        btnCancel.addEventListener('click', runCancel);
+        card._aiTriggerConfirm = () => runConfirm(true);
+        card._aiTriggerCancel  = runCancel;
 
         msgsBox.appendChild(card);
         scrollToBottom();
+        return card;
+    }
+
+    function renderTurnPendingCards(payload) {
+        if (!payload) return;
+        const drafts = (Array.isArray(payload.pending_drafts) && payload.pending_drafts.length > 0)
+            ? payload.pending_drafts
+            : (payload.pending_draft ? [payload.pending_draft] : []);
+        const actions = (Array.isArray(payload.pending_actions) && payload.pending_actions.length > 0)
+            ? payload.pending_actions
+            : (payload.pending_action ? [payload.pending_action] : []);
+
+        const liveCards = [];
+        drafts.forEach(d => {
+            const el = appendDraftCard(d);
+            if (el && !d.is_expired) liveCards.push(el);
+        });
+        actions.forEach(a => {
+            const el = appendActionCard(a);
+            if (el && !a.is_expired) liveCards.push(el);
+        });
+
+        if (liveCards.length >= 2) {
+            const bar = document.createElement('div');
+            bar.className = 'dms-ai-draft-card bg-light border-primary-subtle d-flex align-items-center justify-content-between gap-2 py-2';
+            bar.innerHTML = `
+                <span class="small fw-semibold text-primary-emphasis"><i class="bi bi-layers me-1"></i><span data-pending-count>${liveCards.length}</span> actions ready</span>
+                <div class="d-flex gap-1">
+                    <button type="button" class="btn btn-xs btn-success fw-semibold py-1 px-2" data-confirm-all>
+                        <i class="bi bi-check2-all me-1"></i>Confirm All
+                    </button>
+                    <button type="button" class="btn btn-xs btn-outline-secondary py-1 px-2" data-cancel-all>Cancel All</button>
+                </div>
+            `;
+            const countEl = bar.querySelector('[data-pending-count]');
+            const btnAll  = bar.querySelector('[data-confirm-all]');
+            const btnCanAll = bar.querySelector('[data-cancel-all]');
+
+            const refreshBar = () => {
+                const rem = liveCards.filter(c => c.dataset.resolved !== '1').length;
+                if (rem <= 1) {
+                    bar.remove();
+                } else if (countEl) {
+                    countEl.textContent = String(rem);
+                }
+            };
+            liveCards.forEach(c => c.addEventListener('dmsAiCardResolved', refreshBar));
+
+            btnAll.addEventListener('click', async () => {
+                btnAll.disabled = true;
+                btnCanAll.disabled = true;
+                btnAll.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Running...';
+                let ok = 0;
+                for (const c of liveCards) {
+                    if (c.dataset.resolved !== '1' && typeof c._aiTriggerConfirm === 'function') {
+                        const resOk = await c._aiTriggerConfirm();
+                        if (resOk) ok++;
+                    }
+                }
+                if (ok > 0 && autoSpeak) speakText(ok + ' actions confirm ho gaye hain.');
+                bar.remove();
+            });
+
+            btnCanAll.addEventListener('click', async () => {
+                for (const c of liveCards) {
+                    if (c.dataset.resolved !== '1' && typeof c._aiTriggerCancel === 'function') {
+                        await c._aiTriggerCancel();
+                    }
+                }
+                bar.remove();
+            });
+
+            msgsBox.appendChild(bar);
+            scrollToBottom();
+        }
     }
 
     async function sendPrompt(text) {
@@ -980,12 +1084,7 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
                 }
                 const reply = res.data.reply || 'Done.';
                 appendMessage('model', reply, res.data.tools_used || [], res.data.links || []);
-                if (res.data.pending_draft) {
-                    appendDraftCard(res.data.pending_draft);
-                }
-                if (res.data.pending_action) {
-                    appendActionCard(res.data.pending_action);
-                }
+                renderTurnPendingCards(res.data);
                 chatHistory.push({ role: 'user', text: msg });
                 chatHistory.push({ role: 'model', text: reply });
                 if (chatHistory.length > 16) chatHistory = chatHistory.slice(-16);
@@ -1038,8 +1137,7 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
 
             (sess.messages || []).forEach(m => {
                 appendMessage(m.role, m.text, m.tools_used || [], m.links || []);
-                if (m.pending_draft) appendDraftCard(m.pending_draft);
-                if (m.pending_action) appendActionCard(m.pending_action);
+                renderTurnPendingCards(m);
                 chatHistory.push({ role: m.role, text: m.text });
             });
             if (chatHistory.length > 16) chatHistory = chatHistory.slice(-16);

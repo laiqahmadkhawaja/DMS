@@ -585,8 +585,8 @@ function ai_store_pending_action(array $uiPreview, array $serverPayload, array $
         if (!isset($_SESSION['ai_pending_actions']) || !is_array($_SESSION['ai_pending_actions'])) {
             $_SESSION['ai_pending_actions'] = [];
         }
-        if (count($_SESSION['ai_pending_actions']) >= 10) {
-            $_SESSION['ai_pending_actions'] = array_slice($_SESSION['ai_pending_actions'], -9, 9, true);
+        if (count($_SESSION['ai_pending_actions']) >= 25) {
+            $_SESSION['ai_pending_actions'] = array_slice($_SESSION['ai_pending_actions'], -24, 24, true);
         }
         $_SESSION['ai_pending_actions'][$token] = $serverPayload;
     }

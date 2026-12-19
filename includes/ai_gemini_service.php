@@ -847,11 +847,23 @@ function ai_build_tool_links(string $toolName, array $args, array $result, array
 /**
  * Execute an authorized tool safely with strict RBAC and parameterized queries.
  */
-function ai_execute_tool(string $name, array $args, array $ctx, ?array &$pendingDraft, array &$collectedLinks = [], ?array &$pendingAction = null): array {
+function ai_execute_tool(
+    string $name,
+    array $args,
+    array $ctx,
+    ?array &$pendingDraft,
+    array &$collectedLinks = [],
+    ?array &$pendingAction = null,
+    array &$pendingActions = [],
+    array &$pendingDrafts = []
+): array {
     $allowed = ai_get_allowed_tools($ctx);
     if (!isset($allowed[$name])) {
         return ['error' => "Access denied: Your role does not have permission for '{$name}'."];
     }
+
+    $turnDraft  = null;
+    $turnAction = null;
 
     switch ($name) {
         case 'get_sales_and_closing_summary':
@@ -888,67 +900,76 @@ function ai_execute_tool(string $name, array $args, array $ctx, ?array &$pending
             $res = ai_tool_audit_discrepancies($args, $ctx);
             break;
         case 'prepare_draft_order':
-            $res = ai_tool_prepare_draft_order($args, $ctx, $pendingDraft);
+            $res = ai_tool_prepare_draft_order($args, $ctx, $turnDraft);
             break;
         case 'prepare_order_status_change':
-            $res = ai_tool_prepare_order_status_change($args, $ctx, $pendingAction);
+            $res = ai_tool_prepare_order_status_change($args, $ctx, $turnAction);
             break;
         case 'prepare_expense_entry':
-            $res = ai_tool_prepare_expense_entry($args, $ctx, $pendingAction);
+            $res = ai_tool_prepare_expense_entry($args, $ctx, $turnAction);
             break;
         case 'prepare_customer_receipt':
-            $res = ai_tool_prepare_customer_receipt($args, $ctx, $pendingAction);
+            $res = ai_tool_prepare_customer_receipt($args, $ctx, $turnAction);
             break;
         case 'prepare_direct_invoice_settle':
-            $res = ai_tool_prepare_direct_invoice_settle($args, $ctx, $pendingAction);
+            $res = ai_tool_prepare_direct_invoice_settle($args, $ctx, $turnAction);
             break;
         case 'prepare_reopen_invoice':
-            $res = ai_tool_prepare_reopen_invoice($args, $ctx, $pendingAction);
+            $res = ai_tool_prepare_reopen_invoice($args, $ctx, $turnAction);
             break;
         case 'prepare_field_approval':
-            $res = ai_tool_prepare_field_approval($args, $ctx, $pendingAction);
+            $res = ai_tool_prepare_field_approval($args, $ctx, $turnAction);
             break;
         case 'prepare_manual_jv':
-            $res = ai_tool_prepare_manual_jv($args, $ctx, $pendingAction);
+            $res = ai_tool_prepare_manual_jv($args, $ctx, $turnAction);
             break;
         case 'prepare_supplier_payment':
-            $res = ai_tool_prepare_supplier_payment($args, $ctx, $pendingAction);
+            $res = ai_tool_prepare_supplier_payment($args, $ctx, $turnAction);
             break;
         case 'prepare_partner_txn':
-            $res = ai_tool_prepare_partner_txn($args, $ctx, $pendingAction);
+            $res = ai_tool_prepare_partner_txn($args, $ctx, $turnAction);
             break;
         case 'prepare_stock_adjustment':
-            $res = ai_tool_prepare_stock_adjustment($args, $ctx, $pendingAction);
+            $res = ai_tool_prepare_stock_adjustment($args, $ctx, $turnAction);
             break;
         case 'prepare_create_customer':
-            $res = ai_tool_prepare_create_customer($args, $ctx, $pendingAction);
+            $res = ai_tool_prepare_create_customer($args, $ctx, $turnAction);
             break;
         case 'prepare_update_product_price':
-            $res = ai_tool_prepare_update_product_price($args, $ctx, $pendingAction);
+            $res = ai_tool_prepare_update_product_price($args, $ctx, $turnAction);
             break;
         case 'prepare_audit_fix':
-            $res = ai_tool_prepare_audit_fix($args, $ctx, $pendingAction);
+            $res = ai_tool_prepare_audit_fix($args, $ctx, $turnAction);
             break;
         case 'prepare_purchase_order':
-            $res = ai_tool_prepare_purchase_order($args, $ctx, $pendingAction);
+            $res = ai_tool_prepare_purchase_order($args, $ctx, $turnAction);
             break;
         case 'prepare_goods_receipt':
-            $res = ai_tool_prepare_goods_receipt($args, $ctx, $pendingAction);
+            $res = ai_tool_prepare_goods_receipt($args, $ctx, $turnAction);
             break;
         case 'prepare_load_sheet':
-            $res = ai_tool_prepare_load_sheet($args, $ctx, $pendingAction);
+            $res = ai_tool_prepare_load_sheet($args, $ctx, $turnAction);
             break;
         case 'prepare_cancel_invoice':
-            $res = ai_tool_prepare_cancel_invoice($args, $ctx, $pendingAction);
+            $res = ai_tool_prepare_cancel_invoice($args, $ctx, $turnAction);
             break;
         case 'prepare_sales_return':
-            $res = ai_tool_prepare_sales_return($args, $ctx, $pendingAction);
+            $res = ai_tool_prepare_sales_return($args, $ctx, $turnAction);
             break;
         case 'prepare_create_supplier':
-            $res = ai_tool_prepare_create_supplier($args, $ctx, $pendingAction);
+            $res = ai_tool_prepare_create_supplier($args, $ctx, $turnAction);
             break;
         default:
             return ['error' => "Unknown tool '{$name}'."];
+    }
+
+    if ($turnDraft !== null) {
+        $pendingDraft = $turnDraft;
+        $pendingDrafts[] = $turnDraft;
+    }
+    if ($turnAction !== null) {
+        $pendingAction = $turnAction;
+        $pendingActions[] = $turnAction;
     }
 
     ai_build_tool_links($name, $args, $res, $ctx, $collectedLinks);
@@ -2494,9 +2515,9 @@ function ai_tool_prepare_draft_order(array $args, array $ctx, ?array &$pendingDr
         if (!isset($_SESSION['ai_pending_drafts']) || !is_array($_SESSION['ai_pending_drafts'])) {
             $_SESSION['ai_pending_drafts'] = [];
         }
-        // Keep only the latest 10 drafts per session
-        if (count($_SESSION['ai_pending_drafts']) >= 10) {
-            $_SESSION['ai_pending_drafts'] = array_slice($_SESSION['ai_pending_drafts'], -9, 9, true);
+        // Keep up to 25 pending drafts per session
+        if (count($_SESSION['ai_pending_drafts']) >= 25) {
+            $_SESSION['ai_pending_drafts'] = array_slice($_SESSION['ai_pending_drafts'], -24, 24, true);
         }
         $_SESSION['ai_pending_drafts'][$draftToken] = $authoritativePayload;
     }
@@ -2839,26 +2860,48 @@ function ai_load_chat_session(int $sessionId, int $userId): ?array {
     $messages = [];
     foreach ($rows as $r) {
         $pending = !empty($r['pending_draft_json']) ? json_decode((string)$r['pending_draft_json'], true) : null;
-        $pendingDraftItem = null;
-        $pendingActionItem = null;
-        if (is_array($pending) && !empty($pending['action_token'])) {
-            $tokenActive = (session_status() === PHP_SESSION_ACTIVE && !empty($_SESSION['ai_pending_actions'][$pending['action_token']]));
-            $pending['is_expired'] = !$tokenActive;
-            $pendingActionItem = $pending;
+        $pendingDraftsArr  = [];
+        $pendingActionsArr = [];
+
+        $normalizeDraft = static function (array $d): array {
+            $tokenActive = (!empty($d['draft_token']) && session_status() === PHP_SESSION_ACTIVE && !empty($_SESSION['ai_pending_drafts'][$d['draft_token']]));
+            $d['is_expired'] = !$tokenActive;
+            return $d;
+        };
+        $normalizeAction = static function (array $a): array {
+            $tokenActive = (!empty($a['action_token']) && session_status() === PHP_SESSION_ACTIVE && !empty($_SESSION['ai_pending_actions'][$a['action_token']]));
+            $a['is_expired'] = !$tokenActive;
+            return $a;
+        };
+
+        if (is_array($pending) && !empty($pending['multi'])) {
+            foreach ((array)($pending['drafts'] ?? []) as $d) {
+                if (is_array($d) && !empty($d['draft_token'])) {
+                    $pendingDraftsArr[] = $normalizeDraft($d);
+                }
+            }
+            foreach ((array)($pending['actions'] ?? []) as $a) {
+                if (is_array($a) && !empty($a['action_token'])) {
+                    $pendingActionsArr[] = $normalizeAction($a);
+                }
+            }
+        } elseif (is_array($pending) && !empty($pending['action_token'])) {
+            $pendingActionsArr[] = $normalizeAction($pending);
         } elseif (is_array($pending) && !empty($pending['draft_token'])) {
-            $tokenActive = (session_status() === PHP_SESSION_ACTIVE && !empty($_SESSION['ai_pending_drafts'][$pending['draft_token']]));
-            $pending['is_expired'] = !$tokenActive;
-            $pendingDraftItem = $pending;
+            $pendingDraftsArr[] = $normalizeDraft($pending);
         }
+
         $messages[] = [
-            'id'             => (int)$r['id'],
-            'role'           => $r['role'],
-            'text'           => $r['message_text'],
-            'tools_used'     => !empty($r['tools_json']) ? (json_decode((string)$r['tools_json'], true) ?: []) : [],
-            'links'          => !empty($r['links_json']) ? (json_decode((string)$r['links_json'], true) ?: []) : [],
-            'pending_draft'  => $pendingDraftItem,
-            'pending_action' => $pendingActionItem,
-            'created_at'     => $r['created_at'],
+            'id'              => (int)$r['id'],
+            'role'            => $r['role'],
+            'text'            => $r['message_text'],
+            'tools_used'      => !empty($r['tools_json']) ? (json_decode((string)$r['tools_json'], true) ?: []) : [],
+            'links'           => !empty($r['links_json']) ? (json_decode((string)$r['links_json'], true) ?: []) : [],
+            'pending_draft'   => $pendingDraftsArr[0] ?? null,
+            'pending_action'  => $pendingActionsArr[0] ?? null,
+            'pending_drafts'  => $pendingDraftsArr,
+            'pending_actions' => $pendingActionsArr,
+            'created_at'      => $r['created_at'],
         ];
     }
 
@@ -2965,6 +3008,7 @@ function ai_handle_chat_turn(string $userMessage, array $history, array $ctx, in
         "7. Never mention third-party model vendor names (such as Google or Gemini); you are DMS Personalized AI.",
         "8. If the user's question requires a tool you don't have, politely explain it is restricted for their role.",
         "9. NEVER modify or prepare changes for System Settings, User Accounts, Roles & Permissions, Database Backups, or System Features switches — system configuration is strictly restricted to manual Admin pages.",
+        "10. Multi-Action Requests in One Message: If the user specifies multiple separate operations in a single message (e.g., settling a bill AND recording an expense AND booking a recovery/draft order), call ALL matching `prepare_*` tools in parallel or sequence in this turn so stacked Preview Cards appear for EVERY requested item (unless clarification is needed for one).",
     ]);
 
     // Build Gemini contents from sanitized short history (max last 8 turns)
@@ -2982,7 +3026,7 @@ function ai_handle_chat_turn(string $userMessage, array $history, array $ctx, in
         'systemInstruction' => ['parts' => [['text' => $systemPrompt]]],
         'generationConfig'  => [
             'temperature'     => 0.2,
-            'maxOutputTokens' => 1024,
+            'maxOutputTokens' => 1536,
         ],
     ];
     if (!empty($allowedTools)) {
@@ -2992,6 +3036,8 @@ function ai_handle_chat_turn(string $userMessage, array $history, array $ctx, in
     $toolsUsed = [];
     $pendingDraft = null;
     $pendingAction = null;
+    $pendingDrafts = [];
+    $pendingActions = [];
     $collectedLinks = [];
     $finalReply = '';
 
@@ -3044,7 +3090,7 @@ function ai_handle_chat_turn(string $userMessage, array $history, array $ctx, in
             $fnArgs = is_array($fc['args'] ?? null) ? $fc['args'] : [];
             $toolsUsed[] = $fnName;
 
-            $toolResult = ai_execute_tool($fnName, $fnArgs, $ctx, $pendingDraft, $collectedLinks, $pendingAction);
+            $toolResult = ai_execute_tool($fnName, $fnArgs, $ctx, $pendingDraft, $collectedLinks, $pendingAction, $pendingActions, $pendingDrafts);
             $fnResponseParts[] = [
                 'functionResponse' => [
                     'name'     => $fnName,
@@ -3082,7 +3128,15 @@ function ai_handle_chat_turn(string $userMessage, array $history, array $ctx, in
             VALUES (?, ?, ?, ?, ?, ?, NOW())
         ");
         $stmtMsg->execute([$sessionId, 'user', $userMessage, null, null, null]);
-        $pendingPersist = $pendingAction ?: $pendingDraft;
+        if (count($pendingActions) > 1 || count($pendingDrafts) > 1 || (!empty($pendingActions) && !empty($pendingDrafts))) {
+            $pendingPersist = [
+                'multi'   => true,
+                'actions' => $pendingActions,
+                'drafts'  => $pendingDrafts,
+            ];
+        } else {
+            $pendingPersist = $pendingAction ?: $pendingDraft;
+        }
         $stmtMsg->execute([
             $sessionId,
             'model',
@@ -3105,13 +3159,15 @@ function ai_handle_chat_turn(string $userMessage, array $history, array $ctx, in
     }
 
     return [
-        'session_id'     => $sessionId,
-        'session_title'  => $sessionTitle,
-        'reply'          => $finalReply,
-        'tools_used'     => $uniqueTools,
-        'links'          => $collectedLinks,
-        'pending_draft'  => $pendingDraft,
-        'pending_action' => $pendingAction,
-        'quick_prompts'  => ai_get_quick_prompts($ctx),
+        'session_id'      => $sessionId,
+        'session_title'   => $sessionTitle,
+        'reply'           => $finalReply,
+        'tools_used'      => $uniqueTools,
+        'links'           => $collectedLinks,
+        'pending_draft'   => $pendingDraft,
+        'pending_action'  => $pendingAction,
+        'pending_drafts'  => $pendingDrafts,
+        'pending_actions' => $pendingActions,
+        'quick_prompts'   => ai_get_quick_prompts($ctx),
     ];
 }

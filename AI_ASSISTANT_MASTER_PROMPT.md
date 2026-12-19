@@ -149,8 +149,9 @@ All write capabilities MUST follow this lifecycle:
    - Check feature gate (`is_ai_write_feature_enabled()` + setting `ai_write_actions_enabled == '1'`) and Double-Lock RBAC.
    - Fuzzy-resolve entities (customer/party/account/item/document), check native business guards (duplicate checks, status transitions, zero-balance checks, stock warnings).
    - Return `needs_clarification` if ambiguous or missing required info (like a phone number or item qty).
-   - Generate a random single-use `action_token` (`32`-char hex), store the verified authoritative server payload in `$_SESSION['ai_pending_actions'][$token]` bound to `user_id` and `created_at` (30-min expiry, keep max 10 active tokens).
+   - Generate a random single-use `action_token` (`32`-char hex), store the verified authoritative server payload in `$_SESSION['ai_pending_actions'][$token]` bound to `user_id` and `created_at` (30-min expiry, keep max 25 active tokens so multi-action stacks never evict earlier cards).
    - Return a structured UI preview card (`action_token`, `action_type`, `badge`, `badge_color`, `title`, `subtitle`, `rows[]`, `warnings[]`, `confirm_label`) alongside tool output `"ready_for_confirmation (NOT saved yet)"`.
+   - Support **Compound Multi-Action Parsing (`pending_actions[]` / `pending_drafts[]`)**: if a user requests multiple actions in one voice/text turn (e.g., recording an expense AND settling a bill AND creating a draft order), collect ALL generated preview tokens in arrays (`actions[]`, `drafts[]`), persist them cleanly in `pending_draft_json`, and render stacked Preview Cards in the UI with both per-card Confirm/Cancel buttons AND a **Confirm All / Cancel All** bar.
 2. **Step 2 (User clicks Confirm or Cancel on the card in UI):**
    - **Cancel**: Calls `discard_action` AJAX endpoint -> removes token from session -> logs `ai_discard_action` to Audit Trail -> card updates to `"Cancelled. Nothing was saved."`
    - **Confirm**: Calls `confirm_action` AJAX endpoint -> verifies feature switch, token existence, `user_id` ownership, 30-min TTL, and re-verifies Double-Lock RBAC -> runs inside atomic `db_transaction()` with row locking (`SELECT ... FOR UPDATE`) -> reuses native `{{SOFTWARE_NAME}}` creation/posting/ledger helpers -> deletes single-use token -> writes BOTH native module audit log AND `ai_action_*` audit log -> returns `summary` + `view_url` link.
@@ -163,7 +164,7 @@ Build a floating bottom-right widget (supporting both Desktop UI and Mobile WebA
    - Floating FAB (`{{AI_FAB_LABEL}}`) + slide-up Drawer (`400px` desktop, responsive mobile).
    - Header: AI Name, dynamic mode subtitle, Language selector (`en-PK` / local language e.g. `ur-PK`), History drawer toggle, `+ New Chat` button, Auto-Speak toggle (`OFF` by default unless enabled in Settings or clicked by user), Close button.
    - Role-scoped Quick Prompt chips at the top.
-   - Structured Preview Cards rendered inline in chat with loading spinner on Confirm, success banner + `Open` link on commit, or error handling allowing retry.
+   - Structured Preview Cards rendered inline in chat (including stacked multi-action cards + **Confirm All / Cancel All** bar when 2+ actions are prepared in one turn) with loading spinner on Confirm, success banner + `Open` link on commit, or error handling allowing retry.
 2. **Voice Input + Preprocessed Text-to-Speech (TTS)**:
    - Mic button via Web Speech API (`SpeechRecognition`) respecting selected language.
    - **Speech Preprocessor (`prepareTextForSpeech`)**: Before `speechSynthesis.speak()`, strip markdown (`*`, `#`, `|`), expand document prefixes (`ORD-2026-00012` -> `Order 12`, `INV-2026-00005` -> `Invoice 5`), normalize currency (`{{CURRENCY_LABEL}} 1,250.00` -> `1250 ...`), lowercase ALL-CAPS product/entity words so browser TTS does not spell them letter-by-letter, apply phonetic spelling fixes for Roman-Urdu / local words, and split into `<=170`-char sentence chunks so speech never cuts off.
