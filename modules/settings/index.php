@@ -30,6 +30,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (function_exists('is_ai_assistant_feature_enabled') && is_ai_assistant_feature_enabled()) {
         $knownBooleans[] = 'ai_enabled';
         $knownBooleans[] = 'ai_draft_orders_enabled';
+        $knownBooleans[] = 'ai_write_actions_enabled';
         $knownBooleans[] = 'ai_voice_reply';
     }
     if (function_exists('is_whatsapp_feature_enabled') && is_whatsapp_feature_enabled()) {
@@ -544,6 +545,10 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <div class="form-check form-switch mb-2">
                                 <input class="form-check-input" type="checkbox" name="settings[ai_draft_orders_enabled]" id="aiDraftSwitch" value="1" <?= get_setting('ai_draft_orders_enabled', '1') == '1' ? 'checked' : '' ?>>
                                 <label class="form-check-label small" for="aiDraftSwitch">Allow AI Draft Order Preview (Always requires user click on Confirm)</label>
+                            </div>
+                            <div class="form-check form-switch mb-2">
+                                <input class="form-check-input" type="checkbox" name="settings[ai_write_actions_enabled]" id="aiWriteActionsSwitch" value="1" <?= get_setting('ai_write_actions_enabled', '1') == '1' ? 'checked' : '' ?>>
+                                <label class="form-check-label small" for="aiWriteActionsSwitch">Allow AI Confirmed Write Actions (Orders, Expenses, Receipts — Always requires Confirm click)</label>
                             </div>
                             <div class="form-check form-switch mb-3">
                                 <input class="form-check-input" type="checkbox" name="settings[ai_voice_reply]" id="aiVoiceSwitch" value="1" <?= get_setting('ai_voice_reply', '0') == '1' ? 'checked' : '' ?>>

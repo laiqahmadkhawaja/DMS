@@ -345,7 +345,7 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
             <i class="bi bi-stars text-info fs-5"></i>
             <div class="text-truncate">
                 <div class="fw-bold small lh-sm">DMS Personalized AI</div>
-                <div class="opacity-75" style="font-size:0.68rem;">Read-Only + Draft</div>
+                <div class="opacity-75" style="font-size:0.68rem;">Q&amp;A + Safe Actions</div>
             </div>
         </div>
         <div class="dms-ai-header-actions">
@@ -827,6 +827,113 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
         scrollToBottom();
     }
 
+    function appendActionCard(act) {
+        if (!act || !act.action_token) return;
+        const card = document.createElement('div');
+        card.className = 'dms-ai-draft-card';
+        const colorMap = {
+            success: 'bg-success-subtle text-success-emphasis',
+            danger:  'bg-danger-subtle text-danger-emphasis',
+            warning: 'bg-warning-subtle text-warning-emphasis',
+            info:    'bg-info-subtle text-info-emphasis',
+            primary: 'bg-primary-subtle text-primary-emphasis'
+        };
+        const badgeCls = colorMap[act.badge_color] || colorMap.primary;
+
+        let rowsHtml = '';
+        (act.rows || []).forEach(r => {
+            rowsHtml += `<tr>
+                <td class="text-muted">${esc(r.label)}</td>
+                <td class="text-end fw-semibold text-dark">${esc(r.value)}</td>
+            </tr>`;
+        });
+
+        let warnHtml = '';
+        if (Array.isArray(act.warnings) && act.warnings.length > 0) {
+            warnHtml = `<div class="alert alert-warning py-1 px-2 mb-2" style="font-size:0.72rem;">
+                <i class="bi bi-exclamation-triangle me-1"></i>${act.warnings.map(esc).join('<br>')}
+            </div>`;
+        }
+
+        card.innerHTML = `
+            <div class="mb-1">
+                <span class="badge ${badgeCls} mb-1">${esc(act.badge || 'ACTION PREVIEW')}</span>
+                <div class="fw-bold text-dark">${esc(act.title || '')}</div>
+                ${act.subtitle ? `<div class="text-muted" style="font-size:0.72rem;">${esc(act.subtitle)}</div>` : ''}
+            </div>
+            ${warnHtml}
+            <table class="dms-ai-draft-table"><tbody>${rowsHtml}</tbody></table>
+            ${act.is_expired
+                ? '<div class="text-muted small fst-italic"><i class="bi bi-clock-history me-1"></i>Action preview expired or already completed.</div>'
+                : `<div class="d-flex gap-2 mt-2" data-action-btns>
+                    <button type="button" class="btn btn-sm btn-success flex-fill fw-semibold" data-confirm-action>
+                        <i class="bi bi-check-circle me-1"></i>${esc(act.confirm_label || 'Confirm & Execute')}
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-cancel-action>Cancel</button>
+                </div>`
+            }
+        `;
+
+        if (act.is_expired) {
+            msgsBox.appendChild(card);
+            scrollToBottom();
+            return;
+        }
+
+        const btnConfirm = card.querySelector('[data-confirm-action]');
+        const btnCancel  = card.querySelector('[data-cancel-action]');
+        const btnsBox    = card.querySelector('[data-action-btns]');
+        const origLabel  = act.confirm_label || 'Confirm & Execute';
+
+        btnConfirm.addEventListener('click', async () => {
+            btnConfirm.disabled = true;
+            btnCancel.disabled = true;
+            btnConfirm.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Processing...';
+            try {
+                const res = await fetch(endpoint + '?action=confirm_action', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                    body: JSON.stringify({ action_token: act.action_token })
+                }).then(r => r.json());
+
+                if (res.success && res.data) {
+                    const viewBtn = !isMobileApp && res.data.view_url
+                        ? `<a href="${esc(res.data.view_url)}" class="btn btn-xs btn-outline-success ms-2 py-0 px-2" style="font-size:0.72rem;">Open</a>`
+                        : '';
+                    btnsBox.innerHTML = `<div class="alert alert-success py-1 px-2 mb-0 w-100 d-flex align-items-center justify-content-between" style="font-size:0.76rem;">
+                        <span><i class="bi bi-check-circle-fill me-1"></i>${esc(res.data.summary || res.message)}</span>
+                        ${viewBtn}
+                    </div>`;
+                    if (autoSpeak) speakText(res.data.summary || res.message);
+                } else {
+                    btnConfirm.disabled = false;
+                    btnCancel.disabled = false;
+                    btnConfirm.innerHTML = `<i class="bi bi-check-circle me-1"></i>${esc(origLabel)}`;
+                    appendMessage('model', 'Error: ' + (res.message || 'Action failed'), [], []);
+                }
+            } catch (err) {
+                btnConfirm.disabled = false;
+                btnCancel.disabled = false;
+                btnConfirm.innerHTML = `<i class="bi bi-check-circle me-1"></i>${esc(origLabel)}`;
+                appendMessage('model', 'Network error: ' + err.message, [], []);
+            }
+        });
+
+        btnCancel.addEventListener('click', async () => {
+            btnsBox.innerHTML = '<div class="text-muted small fst-italic"><i class="bi bi-x-circle me-1"></i>Cancelled. Nothing was saved.</div>';
+            try {
+                await fetch(endpoint + '?action=discard_action', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                    body: JSON.stringify({ action_token: act.action_token })
+                });
+            } catch (e) {}
+        });
+
+        msgsBox.appendChild(card);
+        scrollToBottom();
+    }
+
     async function sendPrompt(text) {
         const msg = String(text || '').trim();
         if (!msg || busy) return;
@@ -863,6 +970,9 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
                 appendMessage('model', reply, res.data.tools_used || [], res.data.links || []);
                 if (res.data.pending_draft) {
                     appendDraftCard(res.data.pending_draft);
+                }
+                if (res.data.pending_action) {
+                    appendActionCard(res.data.pending_action);
                 }
                 chatHistory.push({ role: 'user', text: msg });
                 chatHistory.push({ role: 'model', text: reply });
@@ -917,6 +1027,7 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
             (sess.messages || []).forEach(m => {
                 appendMessage(m.role, m.text, m.tools_used || [], m.links || []);
                 if (m.pending_draft) appendDraftCard(m.pending_draft);
+                if (m.pending_action) appendActionCard(m.pending_action);
                 chatHistory.push({ role: m.role, text: m.text });
             });
             if (chatHistory.length > 16) chatHistory = chatHistory.slice(-16);

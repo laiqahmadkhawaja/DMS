@@ -146,6 +146,34 @@ try {
             json_success('Draft discarded.');
             break;
 
+        case 'confirm_action':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                json_error('Method not allowed.', [], 405);
+            }
+            $actionToken = trim((string)($body['action_token'] ?? ''));
+            if ($actionToken === '') {
+                json_error('Missing action token.', [], 422);
+            }
+            $res = ai_execute_confirmed_action($actionToken, $ctx);
+            json_success($res['summary'] ?? 'Action executed successfully.', $res);
+            break;
+
+        case 'discard_action':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                json_error('Method not allowed.', [], 405);
+            }
+            $actionToken = trim((string)($body['action_token'] ?? ''));
+            if ($actionToken !== '' && session_status() === PHP_SESSION_ACTIVE) {
+                $discarded = $_SESSION['ai_pending_actions'][$actionToken] ?? null;
+                unset($_SESSION['ai_pending_actions'][$actionToken]);
+                if (function_exists('log_audit')) {
+                    $t = is_array($discarded) ? ($discarded['action_type'] ?? 'action') : 'action';
+                    log_audit('ai_discard_action', 'ai_assistant', null, "Discarded AI {$t} preview");
+                }
+            }
+            json_success('Action cancelled.');
+            break;
+
         default:
             json_error('Invalid AI assistant action.', [], 400);
     }

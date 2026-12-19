@@ -9,6 +9,7 @@ if (!defined('DMS_RUNNING')) {
 }
 
 require_once INCLUDES_PATH . '/inventory_functions.php';
+require_once INCLUDES_PATH . '/ai_action_service.php';
 
 /**
  * Return AI Assistant runtime configuration from settings.
@@ -328,6 +329,11 @@ function ai_get_allowed_tools(array $ctx): array {
                 'required' => ['customer_query', 'items'],
             ],
         ];
+    }
+
+    // Phase 1 Confirmed Write Actions (strictly 2-step preview + user confirmation)
+    if (function_exists('ai_get_write_tool_declarations')) {
+        $tools = array_merge($tools, ai_get_write_tool_declarations($ctx));
     }
 
     return $tools;
@@ -796,7 +802,7 @@ function ai_build_tool_links(string $toolName, array $args, array $result, array
 /**
  * Execute an authorized tool safely with strict RBAC and parameterized queries.
  */
-function ai_execute_tool(string $name, array $args, array $ctx, ?array &$pendingDraft, array &$collectedLinks = []): array {
+function ai_execute_tool(string $name, array $args, array $ctx, ?array &$pendingDraft, array &$collectedLinks = [], ?array &$pendingAction = null): array {
     $allowed = ai_get_allowed_tools($ctx);
     if (!isset($allowed[$name])) {
         return ['error' => "Access denied: Your role does not have permission for '{$name}'."];
@@ -838,6 +844,45 @@ function ai_execute_tool(string $name, array $args, array $ctx, ?array &$pending
             break;
         case 'prepare_draft_order':
             $res = ai_tool_prepare_draft_order($args, $ctx, $pendingDraft);
+            break;
+        case 'prepare_order_status_change':
+            $res = ai_tool_prepare_order_status_change($args, $ctx, $pendingAction);
+            break;
+        case 'prepare_expense_entry':
+            $res = ai_tool_prepare_expense_entry($args, $ctx, $pendingAction);
+            break;
+        case 'prepare_customer_receipt':
+            $res = ai_tool_prepare_customer_receipt($args, $ctx, $pendingAction);
+            break;
+        case 'prepare_direct_invoice_settle':
+            $res = ai_tool_prepare_direct_invoice_settle($args, $ctx, $pendingAction);
+            break;
+        case 'prepare_reopen_invoice':
+            $res = ai_tool_prepare_reopen_invoice($args, $ctx, $pendingAction);
+            break;
+        case 'prepare_field_approval':
+            $res = ai_tool_prepare_field_approval($args, $ctx, $pendingAction);
+            break;
+        case 'prepare_manual_jv':
+            $res = ai_tool_prepare_manual_jv($args, $ctx, $pendingAction);
+            break;
+        case 'prepare_supplier_payment':
+            $res = ai_tool_prepare_supplier_payment($args, $ctx, $pendingAction);
+            break;
+        case 'prepare_partner_txn':
+            $res = ai_tool_prepare_partner_txn($args, $ctx, $pendingAction);
+            break;
+        case 'prepare_stock_adjustment':
+            $res = ai_tool_prepare_stock_adjustment($args, $ctx, $pendingAction);
+            break;
+        case 'prepare_create_customer':
+            $res = ai_tool_prepare_create_customer($args, $ctx, $pendingAction);
+            break;
+        case 'prepare_update_product_price':
+            $res = ai_tool_prepare_update_product_price($args, $ctx, $pendingAction);
+            break;
+        case 'prepare_audit_fix':
+            $res = ai_tool_prepare_audit_fix($args, $ctx, $pendingAction);
             break;
         default:
             return ['error' => "Unknown tool '{$name}'."];
@@ -2084,7 +2129,7 @@ function ai_tool_audit_discrepancies(array $args, array $ctx): array {
             SELECT dr.id, dr.run_number, dr.run_date, s.salesman_name, dr.handover_cash_declared, dr.handover_status
             FROM delivery_runs dr
             LEFT JOIN salesmen s ON s.id = dr.salesman_id
-            WHERE dr.handover_status = 'submitted'
+            WHERE dr.handover_status = 'pending_approval' AND dr.status != 'completed'
             ORDER BY dr.id DESC LIMIT 15
         ");
         $openSettlements = db_fetch_all("
@@ -2099,7 +2144,7 @@ function ai_tool_audit_discrepancies(array $args, array $ctx): array {
             FROM field_recoveries fr
             LEFT JOIN customers c ON c.id = fr.customer_id
             LEFT JOIN salesmen s ON s.id = fr.salesman_id
-            WHERE fr.status = 'pending'
+            WHERE fr.status IN ('pending', 'pending_approval')
             ORDER BY fr.id DESC LIMIT 15
         ");
         $out['pending_handovers'] = [
@@ -2711,18 +2756,26 @@ function ai_load_chat_session(int $sessionId, int $userId): ?array {
     $messages = [];
     foreach ($rows as $r) {
         $pending = !empty($r['pending_draft_json']) ? json_decode((string)$r['pending_draft_json'], true) : null;
-        if (is_array($pending) && !empty($pending['draft_token'])) {
+        $pendingDraftItem = null;
+        $pendingActionItem = null;
+        if (is_array($pending) && !empty($pending['action_token'])) {
+            $tokenActive = (session_status() === PHP_SESSION_ACTIVE && !empty($_SESSION['ai_pending_actions'][$pending['action_token']]));
+            $pending['is_expired'] = !$tokenActive;
+            $pendingActionItem = $pending;
+        } elseif (is_array($pending) && !empty($pending['draft_token'])) {
             $tokenActive = (session_status() === PHP_SESSION_ACTIVE && !empty($_SESSION['ai_pending_drafts'][$pending['draft_token']]));
             $pending['is_expired'] = !$tokenActive;
+            $pendingDraftItem = $pending;
         }
         $messages[] = [
-            'id'            => (int)$r['id'],
-            'role'          => $r['role'],
-            'text'          => $r['message_text'],
-            'tools_used'    => !empty($r['tools_json']) ? (json_decode((string)$r['tools_json'], true) ?: []) : [],
-            'links'         => !empty($r['links_json']) ? (json_decode((string)$r['links_json'], true) ?: []) : [],
-            'pending_draft' => is_array($pending) ? $pending : null,
-            'created_at'    => $r['created_at'],
+            'id'             => (int)$r['id'],
+            'role'           => $r['role'],
+            'text'           => $r['message_text'],
+            'tools_used'     => !empty($r['tools_json']) ? (json_decode((string)$r['tools_json'], true) ?: []) : [],
+            'links'          => !empty($r['links_json']) ? (json_decode((string)$r['links_json'], true) ?: []) : [],
+            'pending_draft'  => $pendingDraftItem,
+            'pending_action' => $pendingActionItem,
+            'created_at'     => $r['created_at'],
         ];
     }
 
@@ -2808,7 +2861,7 @@ function ai_handle_chat_turn(string $userMessage, array $history, array $ctx, in
         "2. When asked about mistakes, missing stock returns, balance mismatches, or system issues, call `audit_data_discrepancies` and explain BOTH what records have the issue AND the exact step-by-step DMS solution.",
         "3. Users may write informal Roman Urdu, voice-recognition typos, or misspelled names (e.g. 'imraan bat', 'akrm swet', 'retrun'). Still call the relevant tool — our backend automatically fuzzy-corrects spellings! If matched_via is 'fuzzy_correction', gently clarify the corrected system name in your reply.",
         "4. Reply concisely in the user's language (English, Roman Urdu, or Urdu). Format currency cleanly like Rs. 12,450.",
-        "5. You are strictly READ-ONLY except for `prepare_draft_order`, which only creates a preview card for user confirmation—never claim an order is saved until the user clicks Confirm.",
+        "5. For write requests (booking draft orders, confirming/cancelling orders, recording expenses, customer/field recoveries, settling/reopening invoices, approving field handovers/recoveries, manual journal vouchers (JV), supplier payments, partner transactions, warehouse stock adjustments, registering new customers, updating product prices, or 1-click Audit-to-Fix balance resync), ALWAYS call the matching `prepare_*` tool—this ONLY generates a preview card. NEVER claim an entry is saved or updated until the user clicks Confirm on the card.",
         "6. Do NOT write or guess raw URLs in your text; exact clickable navigation links to the relevant DMS pages are automatically displayed below your reply.",
         "7. Never mention third-party model vendor names (such as Google or Gemini); you are DMS Personalized AI.",
         "8. If the user's question requires a tool you don't have, politely explain it is restricted for their role.",
@@ -2838,6 +2891,7 @@ function ai_handle_chat_turn(string $userMessage, array $history, array $ctx, in
 
     $toolsUsed = [];
     $pendingDraft = null;
+    $pendingAction = null;
     $collectedLinks = [];
     $finalReply = '';
 
@@ -2890,7 +2944,7 @@ function ai_handle_chat_turn(string $userMessage, array $history, array $ctx, in
             $fnArgs = is_array($fc['args'] ?? null) ? $fc['args'] : [];
             $toolsUsed[] = $fnName;
 
-            $toolResult = ai_execute_tool($fnName, $fnArgs, $ctx, $pendingDraft, $collectedLinks);
+            $toolResult = ai_execute_tool($fnName, $fnArgs, $ctx, $pendingDraft, $collectedLinks, $pendingAction);
             $fnResponseParts[] = [
                 'functionResponse' => [
                     'name'     => $fnName,
@@ -2928,13 +2982,14 @@ function ai_handle_chat_turn(string $userMessage, array $history, array $ctx, in
             VALUES (?, ?, ?, ?, ?, ?, NOW())
         ");
         $stmtMsg->execute([$sessionId, 'user', $userMessage, null, null, null]);
+        $pendingPersist = $pendingAction ?: $pendingDraft;
         $stmtMsg->execute([
             $sessionId,
             'model',
             $finalReply,
             !empty($uniqueTools) ? json_encode($uniqueTools, JSON_UNESCAPED_UNICODE) : null,
             !empty($collectedLinks) ? json_encode($collectedLinks, JSON_UNESCAPED_UNICODE) : null,
-            $pendingDraft ? json_encode($pendingDraft, JSON_UNESCAPED_UNICODE) : null,
+            $pendingPersist ? json_encode($pendingPersist, JSON_UNESCAPED_UNICODE) : null,
         ]);
     } catch (Throwable $e) {
         // Non-fatal: still return live reply if chat history insert fails
@@ -2950,12 +3005,13 @@ function ai_handle_chat_turn(string $userMessage, array $history, array $ctx, in
     }
 
     return [
-        'session_id'    => $sessionId,
-        'session_title' => $sessionTitle,
-        'reply'         => $finalReply,
-        'tools_used'    => $uniqueTools,
-        'links'         => $collectedLinks,
-        'pending_draft' => $pendingDraft,
-        'quick_prompts' => ai_get_quick_prompts($ctx),
+        'session_id'     => $sessionId,
+        'session_title'  => $sessionTitle,
+        'reply'          => $finalReply,
+        'tools_used'     => $uniqueTools,
+        'links'          => $collectedLinks,
+        'pending_draft'  => $pendingDraft,
+        'pending_action' => $pendingAction,
+        'quick_prompts'  => ai_get_quick_prompts($ctx),
     ];
 }
