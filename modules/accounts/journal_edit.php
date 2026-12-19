@@ -148,8 +148,19 @@ if (!empty($usedAccountIds)) {
     ");
 }
 
-$customers = db_fetch_all("SELECT id, shop_name, owner_name FROM customers WHERE is_deleted = 0 ORDER BY shop_name ASC");
-$suppliers = db_fetch_all("SELECT id, supplier_name, company_name FROM suppliers WHERE is_deleted = 0 ORDER BY supplier_name ASC");
+$customers = db_fetch_all("
+    SELECT c.id, c.customer_code, c.shop_name, c.owner_name, c.phone, c.current_balance, a.area_name
+    FROM customers c
+    LEFT JOIN areas a ON c.area_id = a.id
+    WHERE c.is_deleted = 0
+    ORDER BY c.shop_name ASC, c.id ASC
+");
+$suppliers = db_fetch_all("
+    SELECT id, supplier_code, supplier_name, company_name, current_balance
+    FROM suppliers
+    WHERE is_deleted = 0
+    ORDER BY supplier_name ASC, id ASC
+");
 
 $knownParties = [];
 foreach ($customers as $c) {
@@ -170,19 +181,75 @@ foreach ($formLines as $fl) {
         $label = ucfirst($pType) . ' #' . $pId;
         if ($pType === 'customer' && $pId > 0) {
             $name = db_fetch_val("SELECT shop_name FROM customers WHERE id = ?", [$pId]);
-            if ($name) $label = $name . ' (Archived Customer)';
+            if ($name) $label = $name . ' (Archived Customer • ID #' . $pId . ')';
         } elseif ($pType === 'supplier' && $pId > 0) {
             $name = db_fetch_val("SELECT supplier_name FROM suppliers WHERE id = ?", [$pId]);
-            if ($name) $label = $name . ' (Archived Supplier)';
+            if ($name) $label = $name . ' (Archived Supplier • ID #' . $pId . ')';
         } elseif ($pType === 'salesman' && $pId > 0) {
             $name = db_fetch_val("SELECT full_name FROM salesmen WHERE id = ?", [$pId]);
-            if ($name) $label = $name . ' (Salesman)';
+            if ($name) $label = $name . ' (Salesman • ID #' . $pId . ')';
         } elseif ($pType === 'partner' && $pId > 0) {
             $name = db_fetch_val("SELECT partner_name FROM partners WHERE id = ?", [$pId]);
-            if ($name) $label = $name . ' (Partner)';
+            if ($name) $label = $name . ' (Partner • ID #' . $pId . ')';
         }
         $extraPartyOptions[$pVal] = $label;
     }
+}
+
+function render_jv_edit_party_options(array $customers, array $suppliers, array $extraPartyOptions = [], string $selected = ''): string {
+    $html = '<option value="">-- None --</option>';
+    if (!empty($extraPartyOptions)) {
+        $html .= '<optgroup label="Existing Linked Party">';
+        foreach ($extraPartyOptions as $pVal => $pLabel) {
+            $sel = ($selected === $pVal) ? ' selected' : '';
+            $html .= '<option value="' . htmlspecialchars($pVal) . '"' . $sel . '>' . htmlspecialchars($pLabel) . '</option>';
+        }
+        $html .= '</optgroup>';
+    }
+
+    $html .= '<optgroup label="Customers">';
+    foreach ($customers as $c) {
+        $optVal = 'customer:' . (int)$c['id'];
+        $meta = ['Customer', 'ID #' . (int)$c['id']];
+        if (!empty($c['customer_code'])) {
+            $meta[] = $c['customer_code'];
+        }
+        if (!empty($c['area_name'])) {
+            $meta[] = $c['area_name'];
+        }
+        $label = $c['shop_name'] . ' (' . implode(' • ', $meta) . ')';
+        $sel = ($selected === $optVal) ? ' selected' : '';
+        $html .= '<option value="' . htmlspecialchars($optVal) . '"'
+            . ' data-code="' . htmlspecialchars($c['customer_code'] ?? '') . '"'
+            . ' data-area="' . htmlspecialchars($c['area_name'] ?? '') . '"'
+            . ' data-phone="' . htmlspecialchars($c['phone'] ?? '') . '"'
+            . ' data-owner="' . htmlspecialchars($c['owner_name'] ?? '') . '"'
+            . ' data-balance="' . htmlspecialchars((string)($c['current_balance'] ?? '')) . '"'
+            . $sel . '>' . htmlspecialchars($label) . '</option>';
+    }
+    $html .= '</optgroup>';
+
+    $html .= '<optgroup label="Suppliers">';
+    foreach ($suppliers as $s) {
+        $optVal = 'supplier:' . (int)$s['id'];
+        $meta = ['Supplier', 'ID #' . (int)$s['id']];
+        if (!empty($s['supplier_code'])) {
+            $meta[] = $s['supplier_code'];
+        }
+        if (!empty($s['company_name'])) {
+            $meta[] = $s['company_name'];
+        }
+        $label = $s['supplier_name'] . ' (' . implode(' • ', $meta) . ')';
+        $sel = ($selected === $optVal) ? ' selected' : '';
+        $html .= '<option value="' . htmlspecialchars($optVal) . '"'
+            . ' data-code="' . htmlspecialchars($s['supplier_code'] ?? '') . '"'
+            . ' data-owner="' . htmlspecialchars($s['company_name'] ?? '') . '"'
+            . ' data-balance="' . htmlspecialchars((string)($s['current_balance'] ?? '')) . '"'
+            . $sel . '>' . htmlspecialchars($label) . '</option>';
+    }
+    $html .= '</optgroup>';
+
+    return $html;
 }
 
 require_once __DIR__ . '/../../includes/header.php';
@@ -249,15 +316,15 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </button>
                 </div>
                 <div class="card-body p-0">
-                    <div class="table-responsive">
+                    <div class="table-responsive jv-lines-table-wrap">
                         <table class="table table-bordered align-middle mb-0" id="linesTable">
                             <thead class="table-light">
                                 <tr>
-                                    <th style="width: 32%;">Account Title <span class="text-danger">*</span></th>
-                                    <th style="width: 15%;" class="text-end">Debit (Rs.)</th>
-                                    <th style="width: 15%;" class="text-end">Credit (Rs.)</th>
-                                    <th style="width: 20%;">Description / Sub-narration</th>
-                                    <th style="width: 14%;">Party Link (Optional)</th>
+                                    <th style="width: 27%;">Account Title <span class="text-danger">*</span></th>
+                                    <th style="width: 12%;" class="text-end">Debit (Rs.)</th>
+                                    <th style="width: 12%;" class="text-end">Credit (Rs.)</th>
+                                    <th style="width: 19%;">Description / Sub-narration</th>
+                                    <th style="width: 26%;">Party Link (Optional)</th>
                                     <th style="width: 4%;" class="text-center">Action</th>
                                 </tr>
                             </thead>
@@ -284,33 +351,8 @@ require_once INCLUDES_PATH . '/topbar.php';
                                             <input type="text" name="description[]" class="form-control form-control-sm" placeholder="Line details" value="<?= htmlspecialchars((string)$line['description']) ?>">
                                         </td>
                                         <td>
-                                            <select name="party[]" class="form-select form-select-sm party-select">
-                                                <option value="">-- None --</option>
-                                                <?php if (!empty($extraPartyOptions)): ?>
-                                                    <optgroup label="Existing Linked Party">
-                                                        <?php foreach ($extraPartyOptions as $pVal => $pLabel): ?>
-                                                            <option value="<?= htmlspecialchars($pVal) ?>" <?= ($line['party'] === $pVal) ? 'selected' : '' ?>>
-                                                                <?= htmlspecialchars($pLabel) ?>
-                                                            </option>
-                                                        <?php endforeach; ?>
-                                                    </optgroup>
-                                                <?php endif; ?>
-                                                <optgroup label="Customers">
-                                                    <?php foreach ($customers as $c): ?>
-                                                        <?php $optVal = 'customer:' . $c['id']; ?>
-                                                        <option value="<?= $optVal ?>" <?= ($line['party'] === $optVal) ? 'selected' : '' ?>>
-                                                            <?= htmlspecialchars($c['shop_name']) ?>
-                                                        </option>
-                                                    <?php endforeach; ?>
-                                                </optgroup>
-                                                <optgroup label="Suppliers">
-                                                    <?php foreach ($suppliers as $s): ?>
-                                                        <?php $optVal = 'supplier:' . $s['id']; ?>
-                                                        <option value="<?= $optVal ?>" <?= ($line['party'] === $optVal) ? 'selected' : '' ?>>
-                                                            <?= htmlspecialchars($s['supplier_name']) ?>
-                                                        </option>
-                                                    <?php endforeach; ?>
-                                                </optgroup>
+                                            <select name="party[]" class="form-select form-select-sm searchable-select party-select">
+                                                <?= render_jv_edit_party_options($customers, $suppliers, $extraPartyOptions, (string)($line['party'] ?? '')) ?>
                                             </select>
                                         </td>
                                         <td class="text-center">
@@ -349,6 +391,49 @@ require_once INCLUDES_PATH . '/topbar.php';
 
     </div>
 </div>
+
+<template id="jvLineTemplate">
+    <tr>
+        <td>
+            <select name="account_id[]" class="form-select form-select-sm acc-select" required>
+                <option value="">-- Select Account --</option>
+                <?php foreach ($accountsList as $acc): ?>
+                    <option value="<?= $acc['id'] ?>">
+                        <?= htmlspecialchars($acc['account_code']) ?> - <?= htmlspecialchars($acc['account_name']) ?> (<?= strtoupper($acc['account_type']) ?>)<?= empty($acc['is_active']) ? ' [INACTIVE]' : '' ?>
+                    </option>
+                <?php endforeach; ?>
+            </select>
+        </td>
+        <td>
+            <input type="number" step="0.01" min="0" name="debit[]" class="form-control form-control-sm text-end fw-bold text-primary debit-input" placeholder="0.00" value="">
+        </td>
+        <td>
+            <input type="number" step="0.01" min="0" name="credit[]" class="form-control form-control-sm text-end fw-bold text-danger credit-input" placeholder="0.00" value="">
+        </td>
+        <td>
+            <input type="text" name="description[]" class="form-control form-control-sm" placeholder="Line details" value="">
+        </td>
+        <td>
+            <select name="party[]" class="form-select form-select-sm searchable-select party-select">
+                <?= render_jv_edit_party_options($customers, $suppliers, $extraPartyOptions, '') ?>
+            </select>
+        </td>
+        <td class="text-center">
+            <button type="button" class="btn btn-sm btn-outline-danger btn-remove" title="Remove line"><i class="bi bi-x-lg"></i></button>
+        </td>
+    </tr>
+</template>
+
+<style>
+@media (min-width: 992px) {
+    .jv-lines-table-wrap { overflow: visible; }
+}
+.jv-lines-table-wrap .dms-searchable-dropdown {
+    min-width: 340px;
+    left: auto;
+    right: 0;
+}
+</style>
 
 <script>
 document.addEventListener('DOMContentLoaded', function() {
@@ -417,15 +502,14 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
 
+    const jvLineTemplate = document.getElementById('jvLineTemplate');
     btnAddRow.addEventListener('click', function() {
-        const firstRow = linesBody.querySelector('tr');
-        const clone = firstRow.cloneNode(true);
-        clone.querySelectorAll('input').forEach(i => i.value = '');
-        clone.querySelectorAll('select').forEach(s => {
-            s.selectedIndex = 0;
-            Array.from(s.options).forEach(o => o.removeAttribute('selected'));
-        });
+        const clone = jvLineTemplate.content.firstElementChild.cloneNode(true);
         linesBody.appendChild(clone);
+        const partySelect = clone.querySelector('.party-select');
+        if (partySelect && typeof window.initSearchableSelect === 'function') {
+            window.initSearchableSelect(partySelect);
+        }
         calculateTotals();
     });
 
