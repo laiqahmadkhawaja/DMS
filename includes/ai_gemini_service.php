@@ -929,6 +929,24 @@ function ai_execute_tool(string $name, array $args, array $ctx, ?array &$pending
         case 'prepare_audit_fix':
             $res = ai_tool_prepare_audit_fix($args, $ctx, $pendingAction);
             break;
+        case 'prepare_purchase_order':
+            $res = ai_tool_prepare_purchase_order($args, $ctx, $pendingAction);
+            break;
+        case 'prepare_goods_receipt':
+            $res = ai_tool_prepare_goods_receipt($args, $ctx, $pendingAction);
+            break;
+        case 'prepare_load_sheet':
+            $res = ai_tool_prepare_load_sheet($args, $ctx, $pendingAction);
+            break;
+        case 'prepare_cancel_invoice':
+            $res = ai_tool_prepare_cancel_invoice($args, $ctx, $pendingAction);
+            break;
+        case 'prepare_sales_return':
+            $res = ai_tool_prepare_sales_return($args, $ctx, $pendingAction);
+            break;
+        case 'prepare_create_supplier':
+            $res = ai_tool_prepare_create_supplier($args, $ctx, $pendingAction);
+            break;
         default:
             return ['error' => "Unknown tool '{$name}'."];
     }
@@ -1351,7 +1369,7 @@ function ai_tool_search_products(array $args, array $ctx): array {
         SELECT p.id, p.product_code, p.product_name, p.carton_qty, p.pack_qty, p.min_stock_level,
                p.wholesale_rate, p.carton_rate, p.piece_rate, p.retail_rate, p.retail_carton_rate, p.retail_piece_rate,
                p.purchase_rate, p.purchase_carton_rate, p.purchase_piece_rate,
-               c.category_name, br.brand_name,
+               c.category_name, br.brand_name, sup.supplier_name,
                COALESCE(SUM(sb.saleable_qty), 0) AS saleable_pieces,
                COALESCE(SUM(sb.damaged_qty), 0) AS damaged_pieces,
                COALESCE(SUM(sb.total_value), 0) AS stock_value
@@ -1359,6 +1377,7 @@ function ai_tool_search_products(array $args, array $ctx): array {
         LEFT JOIN stock_balances sb ON sb.product_id = p.id
         LEFT JOIN product_categories c ON c.id = p.category_id
         LEFT JOIN brands br ON br.id = p.brand_id
+        LEFT JOIN suppliers sup ON sup.id = p.supplier_id
         WHERE " . implode(' AND ', $where) . "
         GROUP BY p.id
         {$having}
@@ -1373,7 +1392,7 @@ function ai_tool_search_products(array $args, array $ctx): array {
             SELECT p.id, p.product_code, p.product_name, p.carton_qty, p.pack_qty, p.min_stock_level,
                    p.wholesale_rate, p.carton_rate, p.piece_rate, p.retail_rate, p.retail_carton_rate, p.retail_piece_rate,
                    p.purchase_rate, p.purchase_carton_rate, p.purchase_piece_rate,
-                   c.category_name, br.brand_name,
+                   c.category_name, br.brand_name, sup.supplier_name,
                    COALESCE(SUM(sb.saleable_qty), 0) AS saleable_pieces,
                    COALESCE(SUM(sb.damaged_qty), 0) AS damaged_pieces,
                    COALESCE(SUM(sb.total_value), 0) AS stock_value
@@ -1381,6 +1400,7 @@ function ai_tool_search_products(array $args, array $ctx): array {
             LEFT JOIN stock_balances sb ON sb.product_id = p.id
             LEFT JOIN product_categories c ON c.id = p.category_id
             LEFT JOIN brands br ON br.id = p.brand_id
+            LEFT JOIN suppliers sup ON sup.id = p.supplier_id
             WHERE p.is_deleted = 0 AND p.is_active = 1
             GROUP BY p.id
             LIMIT 800
@@ -1408,6 +1428,7 @@ function ai_tool_search_products(array $args, array $ctx): array {
             'product_name'      => $p['product_name'],
             'brand'             => $p['brand_name'] ?? '',
             'category'          => $p['category_name'] ?? '',
+            'supplier'          => $p['supplier_name'] ?? '',
             'packs_per_ctn'     => $ratios['packs_per_ctn'],
             'pcs_per_pack'      => $ratios['pcs_per_pack'],
             'pcs_per_ctn'       => $pcsPerCtn,
@@ -2920,10 +2941,11 @@ function ai_handle_chat_turn(string $userMessage, array $history, array $ctx, in
         "2. When asked about mistakes, missing stock returns, balance mismatches, or system issues, call `audit_data_discrepancies` and explain BOTH what records have the issue AND the exact step-by-step DMS solution.",
         "3. Users may write informal Roman Urdu, voice-recognition typos, or misspelled names (e.g. 'imraan bat', 'akrm swet', 'retrun'). Still call the relevant tool — our backend automatically fuzzy-corrects spellings! If matched_via is 'fuzzy_correction', gently clarify the corrected system name in your reply.",
         "4. Reply concisely in the user's language (English, Roman Urdu, or Urdu). Format currency cleanly like Rs. 12,450.",
-        "5. For write requests (booking draft orders, confirming/cancelling orders, recording expenses, customer/field recoveries, settling/reopening invoices, approving field handovers/recoveries, manual journal vouchers (JV), supplier payments, partner transactions, warehouse stock adjustments, registering new customers, updating product prices, or 1-click Audit-to-Fix balance resync), ALWAYS call the matching `prepare_*` tool—this ONLY generates a preview card. NEVER claim an entry is saved or updated until the user clicks Confirm on the card.",
+        "5. For write requests (booking draft orders, confirming/cancelling orders, load sheet create/issue/cancel, recording expenses, customer/field recoveries, settling/reopening/cancelling invoices, sales returns, approving field handovers/recoveries, purchase orders (PO), goods receiving (GRN), supplier payments, manual journal vouchers (JV), partner transactions, warehouse stock adjustments, registering new customers/suppliers, updating product prices, or 1-click Audit-to-Fix balance resync), ALWAYS call the matching `prepare_*` tool—this ONLY generates a preview card. NEVER claim an entry is saved or updated until the user clicks Confirm on the card.",
         "6. Do NOT write or guess raw URLs in your text; exact clickable navigation links to the relevant DMS pages are automatically displayed below your reply.",
         "7. Never mention third-party model vendor names (such as Google or Gemini); you are DMS Personalized AI.",
         "8. If the user's question requires a tool you don't have, politely explain it is restricted for their role.",
+        "9. NEVER modify or prepare changes for System Settings, User Accounts, Roles & Permissions, Database Backups, or System Features switches — system configuration is strictly restricted to manual Admin pages.",
     ]);
 
     // Build Gemini contents from sanitized short history (max last 8 turns)

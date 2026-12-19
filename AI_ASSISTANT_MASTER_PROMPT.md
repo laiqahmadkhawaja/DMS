@@ -46,14 +46,19 @@ WRITE_PHASES:
     - "{{e.g. Record Payment / Receipt}}"
   Phase_2_Workflow_And_Approvals:
     - "{{e.g. Settle / Close Open Invoice or Bill}}"
-    - "{{e.g. Safely Reopen Record}}"
+    - "{{e.g. Safely Reopen or Cancel Unsettled Invoice}}"
+    - "{{e.g. Dispatch / Load Sheet (Create, Issue, Cancel)}}"
+    - "{{e.g. Sales / Market Return & Restock}}"
     - "{{e.g. Approve / Reject Staff Submissions}}"
-  Phase_3_Finance_And_Stock:
+  Phase_3_Purchasing_Finance_And_Stock:
+    - "{{e.g. Purchase Order (PO) with auto-detected vendor from product catalog}}"
+    - "{{e.g. Goods Receipt Note (GRN) against open PO}}"
     - "{{e.g. Balanced Double-Entry Journal / Transfer}}"
     - "{{e.g. Vendor / Supplier Payment}}"
+    - "{{e.g. Partner / Owner Capital & Settlement Transactions}}"
     - "{{e.g. Inventory / Stock Adjustment}}"
   Phase_4_Masters_And_Self_Heal:
-    - "{{e.g. Quick Create Customer / Client}}"
+    - "{{e.g. Quick Create Customer / Client & Vendor / Supplier}}"
     - "{{e.g. Update Product / Service Pricing}}"
     - "{{e.g. 1-Click Audit-to-Fix Balance/Cache Sync}}"
 ```
@@ -113,6 +118,7 @@ Gate behavior across all 4 client combinations:
    - `ai_execute_confirmed_action()` commits the action.
 3. **Tenant / Staff Isolation**: Respect `{{USER_SCOPING_ROLES}}` inside SQL queries for every read tool AND write lookup, and inject the resolved scope into the system prompt. Never trust client-sent role flags; re-resolve user context server-side on every request.
 4. **SQL Safety**: All queries must use parameterized prepared statements and never alias aggregate expressions in `HAVING`/`WHERE` incorrectly (use derived subqueries if filtering on computed sums).
+5. **Strict Admin / Settings Exclusion Boundary**: Cover **all operational business workflows** (sales, purchasing/PO, goods receiving/GRN, dispatch/load sheets, returns, invoices, payments, expenses, journals, inventory, and party/product masters — auto-resolving defaults like vendor from product catalog when omitted), **EXCEPT** System Configuration. **NEVER expose AI write tools for System Settings, Users, Roles & Permissions, Database Backups, Migrations, or `system_features` switches**, and explicitly forbid modifying system configuration in the AI system prompt.
 
 ---
 
