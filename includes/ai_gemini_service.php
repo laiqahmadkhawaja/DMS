@@ -43,7 +43,18 @@ function ai_user_can_see_widget(): bool {
     if (!$cfg['enabled']) {
         return false;
     }
-    return has_role('admin') || has_permission('ai_assistant_use');
+    if (has_role('admin')) {
+        return true;
+    }
+    $readOn  = function_exists('is_ai_read_feature_enabled') && is_ai_read_feature_enabled();
+    $writeOn = function_exists('is_ai_write_feature_enabled') && is_ai_write_feature_enabled();
+    if ($readOn && has_permission('ai_assistant_use')) {
+        return true;
+    }
+    if ($writeOn && has_any_permission(['ai_assistant_use', 'ai_assistant_draft_order', 'ai_assistant_write_sales', 'ai_assistant_write_finance'])) {
+        return true;
+    }
+    return false;
 }
 
 /**
@@ -81,7 +92,11 @@ function ai_get_user_context(): array {
         $scopedSalesmanId = (int)$salesman['id'];
     }
 
-    $canDraft = ($isAdmin || (has_permission('ai_assistant_draft_order') && has_any_permission(['orders_create', 'mobile_order_book'])));
+    $readOn   = function_exists('is_ai_read_feature_enabled') && is_ai_read_feature_enabled();
+    $writeOn  = function_exists('is_ai_write_feature_enabled') && is_ai_write_feature_enabled();
+    $canDraft = $writeOn && ($isAdmin || (has_permission('ai_assistant_draft_order') && has_any_permission(['orders_create', 'mobile_order_book'])));
+    $canReadQa = $readOn && ($isAdmin || has_permission('ai_assistant_use'));
+    $canUse = $canReadQa || ($writeOn && ($isAdmin || has_any_permission(['ai_assistant_use', 'ai_assistant_draft_order', 'ai_assistant_write_sales', 'ai_assistant_write_finance'])));
 
     return [
         'user_id'            => $userId,
@@ -90,7 +105,10 @@ function ai_get_user_context(): array {
         'roles'              => array_values($roles),
         'is_admin'           => $isAdmin,
         'can_erp'            => $canErp,
-        'can_use'            => $isAdmin || has_permission('ai_assistant_use'),
+        'read_feature_on'    => $readOn,
+        'write_feature_on'   => $writeOn,
+        'can_read_qa'        => $canReadQa,
+        'can_use'            => $canUse,
         'can_draft_order'    => $canDraft,
         'booker_id'          => $booker ? (int)$booker['id'] : 0,
         'booker_name'        => $booker ? (string)$booker['booker_name'] : '',
@@ -119,11 +137,14 @@ function ai_normalize_date(?string $date, string $default): string {
  * Return list of tool names and Gemini functionDeclarations authorized for $ctx.
  */
 function ai_get_allowed_tools(array $ctx): array {
-    $cfg = ai_get_config();
-    $isAdmin = $ctx['is_admin'];
-    $tools = [];
+    $cfg     = ai_get_config();
+    $isAdmin = !empty($ctx['is_admin']);
+    $readOn  = function_exists('is_ai_read_feature_enabled') && is_ai_read_feature_enabled();
+    $writeOn = function_exists('is_ai_write_feature_enabled') && is_ai_write_feature_enabled();
+    $tools   = [];
 
-    // 1. Sales & Daily Closing Summary
+    if ($readOn && !empty($ctx['can_read_qa'])) {
+        // 1. Sales & Daily Closing Summary
     if ($isAdmin || has_any_permission(['reports_daily_closing', 'reports_sales', 'sales_invoices_view', 'dashboard_view']) || $ctx['booker_id'] > 0 || $ctx['salesman_id'] > 0) {
         $tools['get_sales_and_closing_summary'] = [
             'name'        => 'get_sales_and_closing_summary',
@@ -300,7 +321,9 @@ function ai_get_allowed_tools(array $ctx): array {
     }
 
     // 10. Prepare Draft Order Preview (NO DB WRITE - requires explicit user button confirmation)
-    if ($cfg['draft_orders_enabled'] && $ctx['can_draft_order']) {
+    } // end Read-Only feature gate (`ai_assistant`)
+
+    if ($writeOn && $cfg['draft_orders_enabled'] && !empty($ctx['can_draft_order'])) {
         $tools['prepare_draft_order'] = [
             'name'        => 'prepare_draft_order',
             'description' => 'Prepare a validated DRAFT order preview for user confirmation. Does NOT save to the database. Call only when the user explicitly asks to book/create/draft an order with customer and product quantities.',
@@ -331,8 +354,8 @@ function ai_get_allowed_tools(array $ctx): array {
         ];
     }
 
-    // Phase 1 Confirmed Write Actions (strictly 2-step preview + user confirmation)
-    if (function_exists('ai_get_write_tool_declarations')) {
+    // Confirmed Write Actions (Phases 1-4: strictly 2-step preview + user confirmation)
+    if ($writeOn && function_exists('ai_get_write_tool_declarations')) {
         $tools = array_merge($tools, ai_get_write_tool_declarations($ctx));
     }
 
@@ -344,29 +367,51 @@ function ai_get_allowed_tools(array $ctx): array {
  */
 function ai_get_quick_prompts(array $ctx): array {
     $prompts = [];
-    if ($ctx['is_admin'] || has_any_permission(['reports_daily_closing', 'reports_sales', 'dashboard_view'])) {
-        $prompts[] = 'Aaj ki total sale, cash aur credit summary batao';
+    $readOn  = function_exists('is_ai_read_feature_enabled') && is_ai_read_feature_enabled();
+    $writeOn = function_exists('is_ai_write_feature_enabled') && is_ai_write_feature_enabled();
+
+    if ($readOn && !empty($ctx['can_read_qa'])) {
+        if ($ctx['is_admin'] || has_any_permission(['reports_daily_closing', 'reports_sales', 'dashboard_view'])) {
+            $prompts[] = 'Aaj ki total sale, cash aur credit summary batao';
+        }
+        if ($ctx['booker_id'] > 0 || $ctx['is_admin'] || has_any_permission(['reports_booker_sales'])) {
+            $prompts[] = 'Is mahinay ki booker performance aur market udhaar dikhao';
+        }
+        if ($ctx['is_admin'] || has_any_permission(['customers_ledger', 'customers_view', 'recovery_view'])) {
+            $prompts[] = 'Top 5 customers jinka sab se zyada udhaar baqi hai';
+        }
+        if ($ctx['salesman_id'] > 0 || $ctx['is_admin'] || has_any_permission(['delivery_runs_view', 'mobile_delivery', 'mobile_handover'])) {
+            $prompts[] = 'Aaj ke delivery runs aur cash handover ka status kya hai?';
+        }
+        if ($ctx['is_admin'] || has_any_permission(['reports_stock', 'inventory_view'])) {
+            $prompts[] = 'Low stock products kaunse hain?';
+        }
+        if ($ctx['is_admin'] || has_any_permission(['reports_profit_loss', 'accounting_view'])) {
+            $prompts[] = 'Is mahinay ka Profit & Loss summary batao';
+        }
+        if ($ctx['is_admin'] || has_any_permission(['accounts_view', 'partners_view'])) {
+            $prompts[] = 'Partners ka khata aur cash/bank balances dikhao';
+        }
     }
-    if ($ctx['booker_id'] > 0 || $ctx['is_admin'] || has_any_permission(['reports_booker_sales'])) {
-        $prompts[] = 'Is mahinay ki booker performance aur market udhaar dikhao';
-    }
-    if ($ctx['is_admin'] || has_any_permission(['customers_ledger', 'customers_view', 'recovery_view'])) {
-        $prompts[] = 'Top 5 customers jinka sab se zyada udhaar baqi hai';
-    }
-    if ($ctx['salesman_id'] > 0 || $ctx['is_admin'] || has_any_permission(['delivery_runs_view', 'mobile_delivery', 'mobile_handover'])) {
-        $prompts[] = 'Aaj ke delivery runs aur cash handover ka status kya hai?';
-    }
-    if ($ctx['is_admin'] || has_any_permission(['reports_stock', 'inventory_view'])) {
-        $prompts[] = 'Low stock products kaunse hain?';
-    }
-    if ($ctx['is_admin'] || has_any_permission(['reports_profit_loss', 'accounting_view'])) {
-        $prompts[] = 'Is mahinay ka Profit & Loss summary batao';
-    }
-    if ($ctx['is_admin'] || has_any_permission(['accounts_view', 'partners_view'])) {
-        $prompts[] = 'Partners ka khata aur cash/bank balances dikhao';
-    }
-    if (ai_get_config()['draft_orders_enabled'] && $ctx['can_draft_order']) {
-        $prompts[] = 'Draft order tayyar karo (customer aur items bata kar)';
+
+    if ($writeOn) {
+        if (ai_get_config()['draft_orders_enabled'] && !empty($ctx['can_draft_order'])) {
+            $prompts[] = 'Draft order tayyar karo (customer aur items bata kar)';
+        }
+        if (function_exists('ai_can_perform_action')) {
+            if (ai_can_perform_action('expense_entry', $ctx)) {
+                $prompts[] = 'Aaj ka expense record karne ka preview banao';
+            }
+            if (ai_can_perform_action('customer_receipt', $ctx)) {
+                $prompts[] = 'Customer ki cash recovery receipt entry banao';
+            }
+            if (ai_can_perform_action('invoice_settle', $ctx)) {
+                $prompts[] = 'Kisi credit bill par direct settlement preview banao';
+            }
+            if (ai_can_perform_action('customer_create', $ctx)) {
+                $prompts[] = 'Naya customer register karne ka preview banao';
+            }
+        }
     }
     return array_slice($prompts, 0, 5);
 }
@@ -2461,6 +2506,9 @@ function ai_tool_prepare_draft_order(array $args, array $ctx, ?array &$pendingDr
  * Commit a server-verified draft order AFTER explicit user confirmation click.
  */
 function ai_create_confirmed_draft_order(string $draftToken, array $ctx): array {
+    if (!function_exists('is_ai_write_feature_enabled') || !is_ai_write_feature_enabled()) {
+        throw new Exception('AI Confirmed Safe Actions feature is disabled in system_features.');
+    }
     $cfg = ai_get_config();
     if (!$cfg['enabled'] || !$cfg['draft_orders_enabled']) {
         throw new Exception('AI Draft Orders are disabled in System Settings.');
@@ -2844,10 +2892,21 @@ function ai_handle_chat_turn(string $userMessage, array $history, array $ctx, in
         $scopeNote = "Salesman scoped strictly to Salesman ID {$ctx['scoped_salesman_id']} ({$ctx['salesman_name']})";
     }
 
+    $readOn  = function_exists('is_ai_read_feature_enabled') && is_ai_read_feature_enabled();
+    $writeOn = function_exists('is_ai_write_feature_enabled') && is_ai_write_feature_enabled();
+    if ($readOn && $writeOn) {
+        $packageNote = "Active Feature Package: FULL AI (Read-Only Q&A + Confirmed Safe Write Actions enabled).";
+    } elseif ($readOn) {
+        $packageNote = "Active Feature Package: READ-ONLY MODE ONLY (Safe Write Actions & Draft Orders are DISABLED for this client). Only answer read/diagnostic questions; if asked to create, edit, confirm, pay, settle, or post records, politely inform the user that Safe Write Actions are not enabled for this system.";
+    } else {
+        $packageNote = "Active Feature Package: SAFE WRITE ACTIONS ONLY (Read-Only Reporting & Analytics Q&A are DISABLED for this client). Prepare confirmation preview cards using the available `prepare_*` tools; if asked for general reports, P&L, summaries, or read-only lookups without an action, politely inform the user that Read-Only Q&A Reporting is not enabled for this system.";
+    }
+
     $systemPrompt = implode("\n", [
         "You are DMS Personalized AI, the intelligent assistant for Muzzam Enterprises Distribution Management System.",
         "Today's date is {$today}. Currency is Pakistani Rupees (Rs.).",
         "Current user: {$ctx['full_name']} (Roles: " . implode(', ', $ctx['roles']) . "; Scope: {$scopeNote}).",
+        $packageNote,
         "DMS Domain & Roman-Urdu Vocabulary:",
         "- khata / udhaar / hisaab = customer ledger & balance (lookup_customer_ledger), or partners balance (lookup_partners_and_accounts), or supplier/vendor payable (lookup_supplier_ledger).",
         "- partners / hissedar / malik / galla / cash / bank / kharcha = lookup_partners_and_accounts.",

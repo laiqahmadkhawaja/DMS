@@ -564,68 +564,57 @@ function dms_get_product_family(string $name, string $category = ''): string {
 }
 
 /**
- * Master Switch for Google Drive Auto-Backup UI Page.
- *
- * Configurable via database `system_features` table:
- * `feature_key` = 'google_drive_backup'
- * `status` = ENUM('on', 'off')
- *
- * Defaults to false ('off') so the page stays hidden from clients.
- * Enable temporarily in phpMyAdmin:
- * UPDATE system_features SET status = 'on' WHERE feature_key = 'google_drive_backup';
- *
- * @param bool $forceFresh Bypass static cache
- * @return bool True if 'on', False if 'off'
+ * Shared cached lookup for `system_features` switches (`status` = ENUM('on', 'off')).
  */
-function is_gdrive_backup_feature_enabled(bool $forceFresh = false): bool {
-    static $statusCache = null;
-    if ($statusCache !== null && !$forceFresh) {
-        return $statusCache;
+function is_system_feature_enabled(string $featureKey, bool $forceFresh = false): bool {
+    static $featureCache = [];
+    if (array_key_exists($featureKey, $featureCache) && !$forceFresh) {
+        return $featureCache[$featureKey];
     }
 
     try {
-        $stmt = db()->prepare("SELECT status FROM system_features WHERE feature_key = 'google_drive_backup' LIMIT 1");
-        $stmt->execute();
+        $stmt = db()->prepare("SELECT status FROM system_features WHERE feature_key = ? LIMIT 1");
+        $stmt->execute([$featureKey]);
         $row = $stmt->fetch();
         if ($row && isset($row['status'])) {
-            $statusCache = (strtolower((string)$row['status']) === 'on');
-            return $statusCache;
+            $featureCache[$featureKey] = (strtolower((string)$row['status']) === 'on');
+            return $featureCache[$featureKey];
         }
     } catch (Throwable $e) {
         // Table may not exist yet; keep hidden by default
     }
 
-    $statusCache = false;
-    return $statusCache;
+    $featureCache[$featureKey] = false;
+    return false;
 }
 
 /**
- * Master Switch for DMS Personalized AI (Widget, Settings Card, and AJAX API).
- *
- * Configurable via database `system_features` table:
- * `feature_key` = 'ai_assistant', `status` = ENUM('on', 'off').
- * Defaults to false ('off') until explicitly enabled in `system_features`.
+ * Master Switch for Google Drive Auto-Backup UI Page (`feature_key` = 'google_drive_backup').
+ */
+function is_gdrive_backup_feature_enabled(bool $forceFresh = false): bool {
+    return is_system_feature_enabled('google_drive_backup', $forceFresh);
+}
+
+/**
+ * Client switch for DMS Personalized AI Read-Only Q&A & Diagnostics (`feature_key` = 'ai_assistant').
+ */
+function is_ai_read_feature_enabled(bool $forceFresh = false): bool {
+    return is_system_feature_enabled('ai_assistant', $forceFresh);
+}
+
+/**
+ * Client switch for DMS Personalized AI Confirmed Safe Write Actions (`feature_key` = 'ai_write_actions').
+ */
+function is_ai_write_feature_enabled(bool $forceFresh = false): bool {
+    return is_system_feature_enabled('ai_write_actions', $forceFresh);
+}
+
+/**
+ * Master Switch for DMS Personalized AI UI & API availability.
+ * Enabled if EITHER Read-Only Q&A ('ai_assistant') OR Safe Write Actions ('ai_write_actions') is 'on'.
  */
 function is_ai_assistant_feature_enabled(bool $forceFresh = false): bool {
-    static $statusCache = null;
-    if ($statusCache !== null && !$forceFresh) {
-        return $statusCache;
-    }
-
-    try {
-        $stmt = db()->prepare("SELECT status FROM system_features WHERE feature_key = 'ai_assistant' LIMIT 1");
-        $stmt->execute();
-        $row = $stmt->fetch();
-        if ($row && isset($row['status'])) {
-            $statusCache = (strtolower((string)$row['status']) === 'on');
-            return $statusCache;
-        }
-    } catch (Throwable $e) {
-        // Table may not exist yet; keep hidden by default
-    }
-
-    $statusCache = false;
-    return $statusCache;
+    return is_ai_read_feature_enabled($forceFresh) || is_ai_write_feature_enabled($forceFresh);
 }
 
 /**

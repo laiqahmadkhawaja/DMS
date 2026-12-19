@@ -21,10 +21,10 @@ require_once INCLUDES_PATH . '/mobile_app_helpers.php';
 require_once BASE_PATH . '/modules/expenses/_expense_helpers.php';
 
 /**
- * Check whether AI write actions are globally enabled via System Features & Settings.
+ * Check whether AI write actions are globally enabled via System Features (`ai_write_actions`) & Settings.
  */
-function ai_write_actions_enabled(): bool {
-    if (!function_exists('is_ai_assistant_feature_enabled') || !is_ai_assistant_feature_enabled()) {
+function ai_write_actions_enabled(bool $forceFresh = false): bool {
+    if (!function_exists('is_ai_write_feature_enabled') || !is_ai_write_feature_enabled($forceFresh)) {
         return false;
     }
     return get_setting('ai_enabled', '1') === '1'

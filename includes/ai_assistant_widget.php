@@ -24,6 +24,11 @@ $aiQuick       = ai_get_quick_prompts($aiCtx);
 $aiIsMobile    = !empty($aiWidgetIsMobileApp);
 $aiConfigured  = $aiCfg['api_key'] !== '';
 $aiCanSettings = $aiCtx['is_admin'] || has_permission('settings_manage');
+$aiReadOn       = !empty($aiCtx['read_feature_on']);
+$aiWriteOn      = !empty($aiCtx['write_feature_on']);
+$aiModeSubtitle = ($aiReadOn && $aiWriteOn)
+    ? 'Q&amp;A + Safe Actions'
+    : ($aiReadOn ? 'Read-Only Q&amp;A' : 'Safe Actions Only');
 $aiEndpoint    = APP_URL . '/ajax/ai/assistant.php';
 $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
 ?>
@@ -345,7 +350,7 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
             <i class="bi bi-stars text-info fs-5"></i>
             <div class="text-truncate">
                 <div class="fw-bold small lh-sm">DMS Personalized AI</div>
-                <div class="opacity-75" style="font-size:0.68rem;">Q&amp;A + Safe Actions</div>
+                <div class="opacity-75" style="font-size:0.68rem;"><?= $aiModeSubtitle ?></div>
             </div>
         </div>
         <div class="dms-ai-header-actions">
@@ -412,7 +417,14 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
     const endpoint = <?= json_encode($aiEndpoint) ?>;
     const isMobileApp = <?= $aiIsMobile ? 'true' : 'false' ?>;
     const storageKey = 'dms_ai_session_' + <?= (int)$aiCtx['user_id'] ?>;
-    const welcomeHtml = 'Assalam-o-Alaikum <strong>' + <?= json_encode($aiCtx['full_name']) ?> + '</strong>! Main aap ke live DMS data par sawalon ke jawab de sakta hoon (Sales, Udhaar/Ledger, Booker Performance, Stock, Delivery) aur confirmation ke baad <strong>Draft Order</strong> bana sakta hoon. Mic dabayein ya type karein.';
+    const aiReadModeOn  = <?= $aiReadOn ? 'true' : 'false' ?>;
+    const aiWriteModeOn = <?= $aiWriteOn ? 'true' : 'false' ?>;
+    const welcomeBody   = (aiReadModeOn && aiWriteModeOn)
+        ? 'Main aap ke live DMS data par sawalon ke jawab de sakta hoon (Sales, Udhaar/Ledger, Booker Performance, Stock, Delivery) aur confirmation ke baad <strong>Safe Actions &amp; Draft Orders</strong> execute kar sakta hoon.'
+        : (aiReadModeOn
+            ? 'Main aap ke live DMS data par sawalon ke jawab de sakta hoon (Sales, Udhaar/Ledger, Booker Performance, Stock, Delivery aur Audit Diagnostics) — <strong>Read-Only Mode</strong>.'
+            : 'Main confirmation preview card ke zariye aap ke <strong>Safe Actions &amp; Draft Orders</strong> (Orders, Expenses, Receipts, Bills, Payments, Stock) tayyar kar sakta hoon — <strong>Safe Actions Mode</strong>.');
+    const welcomeHtml = 'Assalam-o-Alaikum <strong>' + <?= json_encode($aiCtx['full_name']) ?> + '</strong>! ' + welcomeBody + ' Mic dabayein ya type karein.';
     let autoSpeak = <?= $aiCfg['voice_reply'] ? 'true' : 'false' ?>;
     let activeSessionId = Number(localStorage.getItem(storageKey) || 0) || 0;
     let sessionRestored = false;

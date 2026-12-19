@@ -50,12 +50,16 @@ try {
                 json_unauthorized('Permission denied: ai_assistant_use required.');
             }
             $cfg = ai_get_config();
+            $readOn  = function_exists('is_ai_read_feature_enabled') && is_ai_read_feature_enabled();
+            $writeOn = function_exists('is_ai_write_feature_enabled') && is_ai_write_feature_enabled();
             json_success('OK', [
                 'enabled'         => $cfg['enabled'],
                 'configured'      => $cfg['api_key'] !== '',
                 'model'           => $cfg['model'],
                 'voice_reply'     => $cfg['voice_reply'],
-                'can_draft_order' => $cfg['draft_orders_enabled'] && $ctx['can_draft_order'],
+                'read_feature'    => $readOn,
+                'write_feature'   => $writeOn,
+                'can_draft_order' => $writeOn && $cfg['draft_orders_enabled'] && $ctx['can_draft_order'],
                 'quick_prompts'   => ai_get_quick_prompts($ctx),
             ]);
             break;
@@ -119,6 +123,9 @@ try {
             if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
                 json_error('Method not allowed.', [], 405);
             }
+            if (!function_exists('is_ai_write_feature_enabled') || !is_ai_write_feature_enabled()) {
+                json_error('AI Safe Write Actions feature is not enabled in system_features.', [], 403);
+            }
             if (!$ctx['can_draft_order']) {
                 json_unauthorized('You do not have permission to create AI draft orders.');
             }
@@ -149,6 +156,9 @@ try {
         case 'confirm_action':
             if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
                 json_error('Method not allowed.', [], 405);
+            }
+            if (!function_exists('is_ai_write_feature_enabled') || !is_ai_write_feature_enabled()) {
+                json_error('AI Safe Write Actions feature is not enabled in system_features.', [], 403);
             }
             $actionToken = trim((string)($body['action_token'] ?? ''));
             if ($actionToken === '') {

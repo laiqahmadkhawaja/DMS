@@ -29,9 +29,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $knownBooleans = ['allow_realtime_routes', 'enforce_fixed_routes'];
     if (function_exists('is_ai_assistant_feature_enabled') && is_ai_assistant_feature_enabled()) {
         $knownBooleans[] = 'ai_enabled';
-        $knownBooleans[] = 'ai_draft_orders_enabled';
-        $knownBooleans[] = 'ai_write_actions_enabled';
         $knownBooleans[] = 'ai_voice_reply';
+        if (function_exists('is_ai_write_feature_enabled') && is_ai_write_feature_enabled()) {
+            $knownBooleans[] = 'ai_draft_orders_enabled';
+            $knownBooleans[] = 'ai_write_actions_enabled';
+        }
     }
     if (function_exists('is_whatsapp_feature_enabled') && is_whatsapp_feature_enabled()) {
         $knownBooleans[] = 'whatsapp_enabled';
@@ -523,33 +525,51 @@ require_once INCLUDES_PATH . '/topbar.php';
                         </div>
                     </div>
 
-                    <?php if (function_exists('is_ai_assistant_feature_enabled') && is_ai_assistant_feature_enabled()): ?>
+                    <?php if (function_exists('is_ai_assistant_feature_enabled') && is_ai_assistant_feature_enabled()):
+                        $aiReadFeatureOn  = function_exists('is_ai_read_feature_enabled') && is_ai_read_feature_enabled();
+                        $aiWriteFeatureOn = function_exists('is_ai_write_feature_enabled') && is_ai_write_feature_enabled();
+                    ?>
                     <!-- DMS Personalized AI Settings -->
                     <div class="card border-0 shadow-sm mb-4">
-                        <div class="card-header bg-white py-3 border-bottom d-flex align-items-center justify-content-between">
+                        <div class="card-header bg-white py-3 border-bottom d-flex align-items-center justify-content-between flex-wrap gap-2">
                             <div class="d-flex align-items-center">
                                 <i class="bi bi-stars text-primary me-2 fs-5"></i>
                                 <h6 class="mb-0 fw-bold text-navy">DMS Personalized AI (Voice &amp; Chat)</h6>
                             </div>
-                            <span class="badge bg-primary-subtle text-primary border border-primary-subtle">Smart Assistant</span>
+                            <div class="d-flex align-items-center gap-1">
+                                <span class="badge <?= $aiReadFeatureOn ? 'bg-info-subtle text-info-emphasis border border-info-subtle' : 'bg-secondary-subtle text-secondary' ?>">
+                                    Read-Only Q&amp;A: <?= $aiReadFeatureOn ? 'ON' : 'OFF' ?>
+                                </span>
+                                <span class="badge <?= $aiWriteFeatureOn ? 'bg-success-subtle text-success-emphasis border border-success-subtle' : 'bg-secondary-subtle text-secondary' ?>">
+                                    Safe Actions: <?= $aiWriteFeatureOn ? 'ON' : 'OFF' ?>
+                                </span>
+                            </div>
                         </div>
                         <div class="card-body">
                             <p class="text-muted small mb-3">
-                                Connect your AI API key to ask live Urdu/English Voice or Text questions on permitted DMS data, diagnose data-entry mistakes with solutions, and prepare Draft Orders with explicit confirmation.
+                                <?php if ($aiReadFeatureOn && $aiWriteFeatureOn): ?>
+                                    Connect your AI API key for live Urdu/English Voice or Text Q&amp;A, data diagnostics, Draft Orders, and Confirmed Safe Write Actions (Phases 1–4).
+                                <?php elseif ($aiReadFeatureOn): ?>
+                                    Read-Only Q&amp;A Mode is enabled for this system: ask live Urdu/English Voice or Text questions and audit diagnostics. (Confirmed Safe Write Actions are disabled in <code>system_features</code>.)
+                                <?php else: ?>
+                                    Safe Write Actions Mode is enabled for this system: prepare Draft Orders and Confirmed Safe Actions with explicit preview confirmation. (Read-Only Reporting Q&amp;A is disabled in <code>system_features</code>.)
+                                <?php endif; ?>
                             </p>
 
                             <div class="form-check form-switch mb-2">
                                 <input class="form-check-input" type="checkbox" name="settings[ai_enabled]" id="aiEnabledSwitch" value="1" <?= get_setting('ai_enabled', '1') == '1' ? 'checked' : '' ?>>
                                 <label class="form-check-label fw-semibold" for="aiEnabledSwitch">Enable DMS Personalized AI Widget (Desktop ERP &amp; Mobile App)</label>
                             </div>
+                            <?php if ($aiWriteFeatureOn): ?>
                             <div class="form-check form-switch mb-2">
                                 <input class="form-check-input" type="checkbox" name="settings[ai_draft_orders_enabled]" id="aiDraftSwitch" value="1" <?= get_setting('ai_draft_orders_enabled', '1') == '1' ? 'checked' : '' ?>>
                                 <label class="form-check-label small" for="aiDraftSwitch">Allow AI Draft Order Preview (Always requires user click on Confirm)</label>
                             </div>
                             <div class="form-check form-switch mb-2">
                                 <input class="form-check-input" type="checkbox" name="settings[ai_write_actions_enabled]" id="aiWriteActionsSwitch" value="1" <?= get_setting('ai_write_actions_enabled', '1') == '1' ? 'checked' : '' ?>>
-                                <label class="form-check-label small" for="aiWriteActionsSwitch">Allow AI Confirmed Write Actions (Orders, Expenses, Receipts — Always requires Confirm click)</label>
+                                <label class="form-check-label small" for="aiWriteActionsSwitch">Allow AI Confirmed Write Actions (Phases 1–4 — Always requires Confirm click)</label>
                             </div>
+                            <?php endif; ?>
                             <div class="form-check form-switch mb-3">
                                 <input class="form-check-input" type="checkbox" name="settings[ai_voice_reply]" id="aiVoiceSwitch" value="1" <?= get_setting('ai_voice_reply', '0') == '1' ? 'checked' : '' ?>>
                                 <label class="form-check-label small" for="aiVoiceSwitch">Auto-Speak AI Replies by Default (User can still toggle or click Listen manually)</label>
