@@ -548,7 +548,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <div class="card-body">
                             <p class="text-muted small mb-3">
                                 <?php if ($aiReadFeatureOn && $aiWriteFeatureOn): ?>
-                                    Connect your AI API key for live Urdu/English Voice or Text Q&amp;A, data diagnostics, Draft Orders, and Confirmed Safe Write Actions (Phases 1–4).
+                                    Connect your AI API key for live Urdu/English Voice or Text Q&amp;A, data diagnostics, Draft Orders, and Confirmed Safe Write Actions.
                                 <?php elseif ($aiReadFeatureOn): ?>
                                     Read-Only Q&amp;A Mode is enabled for this system: ask live Urdu/English Voice or Text questions and audit diagnostics. (Confirmed Safe Write Actions are disabled in <code>system_features</code>.)
                                 <?php else: ?>
@@ -567,7 +567,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             </div>
                             <div class="form-check form-switch mb-2">
                                 <input class="form-check-input" type="checkbox" name="settings[ai_write_actions_enabled]" id="aiWriteActionsSwitch" value="1" <?= get_setting('ai_write_actions_enabled', '1') == '1' ? 'checked' : '' ?>>
-                                <label class="form-check-label small" for="aiWriteActionsSwitch">Allow AI Confirmed Write Actions (Phases 1–4 — Always requires Confirm click)</label>
+                                <label class="form-check-label small" for="aiWriteActionsSwitch">Allow AI Confirmed Write Actions</label>
                             </div>
                             <?php endif; ?>
                             <div class="form-check form-switch mb-3">
