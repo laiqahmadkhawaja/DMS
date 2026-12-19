@@ -88,6 +88,10 @@ function get_granular_permission_catalog(): array {
         ['settings', 'settings_backup', 'Database Backup & Restore', 'Download, verify, and restore local database backups', ['settings_manage']],
         ['settings', 'settings_gdrive_backup', 'Google Drive Auto-Backup', 'Configure and run automated Google Drive cloud backups', ['settings_manage']],
         ['users', 'roles_manage', 'Manage Roles & Permissions', 'Create/edit custom roles and configure granular page/feature permissions', ['users_manage']],
+
+        // AI Assistant (Gemini Voice & Text + Draft Order Confirmation)
+        ['ai_assistant', 'ai_assistant_use', 'AI Assistant (Voice & Text Q&A)', 'Ask live read-only questions via Voice or Text using role-permitted business data', []],
+        ['ai_assistant', 'ai_assistant_draft_order', 'AI Draft Order Confirmation', 'Allow AI Assistant to prepare draft order previews requiring explicit confirmation before saving', ['orders_create']],
     ];
 }
 
@@ -114,9 +118,10 @@ function get_permission_ui_groups(): array {
         'masters'    => ['label' => 'Field Operations & Masters', 'icon' => 'bi-pin-map', 'color' => 'primary'],
         'reports'    => ['label' => 'Reports & Analytics', 'icon' => 'bi-graph-up-arrow', 'color' => 'info'],
         'excel'      => ['label' => 'Excel Import & Export Center', 'icon' => 'bi-file-earmark-excel', 'color' => 'success'],
-        'settings'   => ['label' => 'System Settings & Backups', 'icon' => 'bi-sliders', 'color' => 'secondary'],
-        'users'      => ['label' => 'Users & Role Access Control', 'icon' => 'bi-shield-lock', 'color' => 'dark'],
-        'audit'      => ['label' => 'Audit Logs', 'icon' => 'bi-clock-history', 'color' => 'secondary'],
+        'settings'     => ['label' => 'System Settings & Backups', 'icon' => 'bi-sliders', 'color' => 'secondary'],
+        'users'        => ['label' => 'Users & Role Access Control', 'icon' => 'bi-shield-lock', 'color' => 'dark'],
+        'audit'        => ['label' => 'Audit Logs', 'icon' => 'bi-clock-history', 'color' => 'secondary'],
+        'ai_assistant' => ['label' => 'AI Assistant (Gemini Voice & Text)', 'icon' => 'bi-stars', 'color' => 'primary'],
     ];
 }
 
@@ -163,8 +168,8 @@ function ensure_granular_rbac_schema(bool $forceReseed = false): void {
             ");
         }
 
-        // 4. One-time granular permission catalog & role backfill (v4 adds invoices_reopen)
-        $alreadySeeded = !$forceReseed && get_setting('rbac_granular_v4_seeded', '0') === '1';
+        // 4. One-time granular permission catalog & role backfill (v5 adds ai_assistant permissions)
+        $alreadySeeded = !$forceReseed && get_setting('rbac_granular_v5_seeded', '0') === '1';
         if ($alreadySeeded) {
             return;
         }
@@ -244,33 +249,41 @@ function ensure_granular_rbac_schema(bool $forceReseed = false): void {
                 'mobile_returns_view', 'mobile_returns_create', 'mobile_verify_warehouse',
                 'mobile_verify_cashier', 'mobile_switch_staff', 'mobile_booker_analytics',
                 'mobile_delivery_handover', 'mobile_recovery_view', 'mobile_recovery_collect',
-                'mobile_reports_view'
+                'mobile_reports_view', 'ai_assistant_use', 'ai_assistant_draft_order'
             ],
             'operator' => [
                 'mobile_app_access', 'mobile_home_kpis', 'mobile_order_book', 'mobile_order_pricing_mode',
-                'mobile_order_free_loose', 'mobile_delivery_view', 'mobile_returns_view', 'mobile_switch_staff'
+                'mobile_order_free_loose', 'mobile_delivery_view', 'mobile_returns_view', 'mobile_switch_staff',
+                'ai_assistant_use', 'ai_assistant_draft_order'
             ],
             'booker' => [
                 'mobile_app_access', 'mobile_home_kpis', 'mobile_order_book', 'mobile_order_pricing_mode',
                 'mobile_order_free_loose', 'mobile_booker_analytics',
-                'orders_view', 'orders_create', 'customers_view', 'products_view'
+                'orders_view', 'orders_create', 'customers_view', 'products_view',
+                'ai_assistant_use', 'ai_assistant_draft_order'
             ],
             'salesman' => [
                 'mobile_app_access', 'mobile_home_kpis', 'mobile_delivery_view', 'mobile_delivery_update',
                 'mobile_delivery_handover', 'mobile_recovery_view', 'mobile_recovery_collect',
                 'mobile_returns_view', 'mobile_returns_create',
-                'delivery_view', 'delivery_update_status', 'returns_view', 'returns_create'
+                'delivery_view', 'delivery_update_status', 'returns_view', 'returns_create',
+                'ai_assistant_use'
             ],
             'recovery_officer' => [
                 'mobile_app_access', 'mobile_home_kpis', 'mobile_recovery_view', 'mobile_recovery_collect',
-                'customers_view'
+                'customers_view', 'ai_assistant_use'
             ],
             'storekeeper' => [
-                'mobile_app_access', 'mobile_home_kpis', 'mobile_returns_view', 'mobile_verify_warehouse'
+                'mobile_app_access', 'mobile_home_kpis', 'mobile_returns_view', 'mobile_verify_warehouse',
+                'ai_assistant_use'
             ],
             'accountant' => [
                 'mobile_app_access', 'mobile_home_kpis', 'mobile_delivery_view',
-                'mobile_verify_cashier', 'mobile_recovery_view', 'mobile_switch_staff'
+                'mobile_verify_cashier', 'mobile_recovery_view', 'mobile_switch_staff',
+                'ai_assistant_use'
+            ],
+            'viewer' => [
+                'ai_assistant_use'
             ],
         ];
 
@@ -289,6 +302,7 @@ function ensure_granular_rbac_schema(bool $forceReseed = false): void {
         update_setting('rbac_granular_v2_seeded', '1', 'security');
         update_setting('rbac_granular_v3_seeded', '1', 'security');
         update_setting('rbac_granular_v4_seeded', '1', 'security');
+        update_setting('rbac_granular_v5_seeded', '1', 'security');
     } catch (\Throwable $e) {
         error_log('RBAC schema check warning: ' . $e->getMessage());
     }

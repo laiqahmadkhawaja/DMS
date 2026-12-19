@@ -1,0 +1,147 @@
+<?php
+/**
+ * DMS - Distribution Management System
+ * AI Voice & Chat Assistant AJAX Endpoint (Google Gemini)
+ */
+
+define('DMS_RUNNING', true);
+require_once __DIR__ . '/../../config/config.php';
+require_once INCLUDES_PATH . '/auth.php';
+require_once INCLUDES_PATH . '/response.php';
+require_once INCLUDES_PATH . '/ai_gemini_service.php';
+
+if (!is_logged_in()) {
+    json_error('Session expired. Please log in again.', [], 401);
+}
+
+if (!function_exists('is_ai_assistant_feature_enabled') || !is_ai_assistant_feature_enabled()) {
+    json_error('DMS Personalized AI feature is not enabled in system_features.', [], 403);
+}
+
+$raw = @file_get_contents('php://input');
+$body = (is_string($raw) && $raw !== '') ? json_decode($raw, true) : null;
+if (!is_array($body)) {
+    $body = $_POST;
+}
+
+$action = trim((string)($_GET['action'] ?? ($body['action'] ?? 'chat')));
+$ctx = ai_get_user_context();
+
+try {
+    switch ($action) {
+        case 'test_connection':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                json_error('Method not allowed.', [], 405);
+            }
+            if (!$ctx['is_admin'] && !has_permission('settings_manage')) {
+                json_unauthorized('Permission denied: settings_manage required.');
+            }
+            $overrideKey   = isset($body['api_key']) ? (string)$body['api_key'] : null;
+            $overrideModel = isset($body['model']) ? (string)$body['model'] : null;
+            $res = ai_test_gemini_connection($overrideKey, $overrideModel);
+            json_success("Connected to DMS Personalized AI ({$res['latency_ms']} ms)", $res);
+            break;
+
+        case 'meta':
+            if (!$ctx['can_use']) {
+                json_unauthorized('Permission denied: ai_assistant_use required.');
+            }
+            $cfg = ai_get_config();
+            json_success('OK', [
+                'enabled'         => $cfg['enabled'],
+                'configured'      => $cfg['api_key'] !== '',
+                'model'           => $cfg['model'],
+                'voice_reply'     => $cfg['voice_reply'],
+                'can_draft_order' => $cfg['draft_orders_enabled'] && $ctx['can_draft_order'],
+                'quick_prompts'   => ai_get_quick_prompts($ctx),
+            ]);
+            break;
+
+        case 'chat':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                json_error('Method not allowed.', [], 405);
+            }
+            if (!$ctx['can_use']) {
+                json_unauthorized('You do not have permission to use the AI Assistant.');
+            }
+            $message   = (string)($body['message'] ?? '');
+            $history   = is_array($body['history'] ?? null) ? $body['history'] : [];
+            $sessionId = (int)($body['session_id'] ?? 0);
+            $res = ai_handle_chat_turn($message, $history, $ctx, $sessionId);
+            json_success('OK', $res);
+            break;
+
+        case 'history_list':
+            if (!$ctx['can_use']) {
+                json_unauthorized('You do not have permission to use the AI Assistant.');
+            }
+            $sessions = ai_list_chat_sessions((int)$ctx['user_id'], 25);
+            json_success('OK', ['sessions' => $sessions]);
+            break;
+
+        case 'history_load':
+            if (!$ctx['can_use']) {
+                json_unauthorized('You do not have permission to use the AI Assistant.');
+            }
+            $sessionId = (int)($_GET['session_id'] ?? ($body['session_id'] ?? 0));
+            if ($sessionId <= 0) {
+                json_error('Invalid session_id.', [], 422);
+            }
+            $session = ai_load_chat_session($sessionId, (int)$ctx['user_id']);
+            if (!$session) {
+                json_error('Chat session not found.', [], 404);
+            }
+            json_success('OK', ['session' => $session]);
+            break;
+
+        case 'history_delete':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                json_error('Method not allowed.', [], 405);
+            }
+            if (!$ctx['can_use']) {
+                json_unauthorized('You do not have permission to use the AI Assistant.');
+            }
+            $sessionId = (int)($body['session_id'] ?? 0);
+            if ($sessionId <= 0) {
+                json_error('Invalid session_id.', [], 422);
+            }
+            $deleted = ai_delete_chat_session($sessionId, (int)$ctx['user_id']);
+            json_success($deleted ? 'Chat history deleted.' : 'Session already removed.', ['deleted' => $deleted]);
+            break;
+
+        case 'confirm_draft_order':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                json_error('Method not allowed.', [], 405);
+            }
+            if (!$ctx['can_draft_order']) {
+                json_unauthorized('You do not have permission to create AI draft orders.');
+            }
+            $draftToken = trim((string)($body['draft_token'] ?? ''));
+            if ($draftToken === '') {
+                json_error('Missing draft token.', [], 422);
+            }
+            $res = ai_create_confirmed_draft_order($draftToken, $ctx);
+            json_success("Draft Order #{$res['order_number']} created for {$res['shop_name']}!", $res);
+            break;
+
+        case 'discard_draft_order':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                json_error('Method not allowed.', [], 405);
+            }
+            $draftToken = trim((string)($body['draft_token'] ?? ''));
+            if ($draftToken !== '' && session_status() === PHP_SESSION_ACTIVE) {
+                unset($_SESSION['ai_pending_drafts'][$draftToken]);
+            }
+            json_success('Draft discarded.');
+            break;
+
+        default:
+            json_error('Invalid AI assistant action.', [], 400);
+    }
+} catch (Throwable $e) {
+    $status = 400;
+    if (stripos($e->getMessage(), 'Permission') !== false || stripos($e->getMessage(), 'denied') !== false) {
+        $status = 403;
+    }
+    json_error($e->getMessage(), [], $status);
+}

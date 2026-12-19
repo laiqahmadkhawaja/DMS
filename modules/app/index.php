@@ -4155,6 +4155,10 @@ async function loadAdminReports() {
     }
 }
 </script>
-<?php require_once INCLUDES_PATH . '/audit_click_tracker.php'; ?>
+<?php
+$aiWidgetIsMobileApp = true;
+require_once INCLUDES_PATH . '/ai_assistant_widget.php';
+require_once INCLUDES_PATH . '/audit_click_tracker.php';
+?>
 </body>
 </html>

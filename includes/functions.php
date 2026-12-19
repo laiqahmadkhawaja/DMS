@@ -600,6 +600,35 @@ function is_gdrive_backup_feature_enabled(bool $forceFresh = false): bool {
 }
 
 /**
+ * Master Switch for DMS Personalized AI (Widget, Settings Card, and AJAX API).
+ *
+ * Configurable via database `system_features` table:
+ * `feature_key` = 'ai_assistant', `status` = ENUM('on', 'off').
+ * Defaults to false ('off') until explicitly enabled in `system_features`.
+ */
+function is_ai_assistant_feature_enabled(bool $forceFresh = false): bool {
+    static $statusCache = null;
+    if ($statusCache !== null && !$forceFresh) {
+        return $statusCache;
+    }
+
+    try {
+        $stmt = db()->prepare("SELECT status FROM system_features WHERE feature_key = 'ai_assistant' LIMIT 1");
+        $stmt->execute();
+        $row = $stmt->fetch();
+        if ($row && isset($row['status'])) {
+            $statusCache = (strtolower((string)$row['status']) === 'on');
+            return $statusCache;
+        }
+    } catch (Throwable $e) {
+        // Table may not exist yet; keep hidden by default
+    }
+
+    $statusCache = false;
+    return $statusCache;
+}
+
+/**
  * Get the configured default selling rate mode ('wholesale' or 'mrp').
  */
 function get_default_pricing_mode(): string {

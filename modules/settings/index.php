@@ -27,6 +27,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     
     // Explicitly handle checkboxes that may not be sent if unchecked
     $knownBooleans = ['allow_realtime_routes', 'enforce_fixed_routes'];
+    if (function_exists('is_ai_assistant_feature_enabled') && is_ai_assistant_feature_enabled()) {
+        $knownBooleans[] = 'ai_enabled';
+        $knownBooleans[] = 'ai_draft_orders_enabled';
+        $knownBooleans[] = 'ai_voice_reply';
+    }
     if (function_exists('is_whatsapp_feature_enabled') && is_whatsapp_feature_enabled()) {
         $knownBooleans[] = 'whatsapp_enabled';
         $knownBooleans[] = 'whatsapp_auto_send_invoice';
@@ -517,6 +522,73 @@ require_once INCLUDES_PATH . '/topbar.php';
                         </div>
                     </div>
 
+                    <?php if (function_exists('is_ai_assistant_feature_enabled') && is_ai_assistant_feature_enabled()): ?>
+                    <!-- DMS Personalized AI Settings -->
+                    <div class="card border-0 shadow-sm mb-4">
+                        <div class="card-header bg-white py-3 border-bottom d-flex align-items-center justify-content-between">
+                            <div class="d-flex align-items-center">
+                                <i class="bi bi-stars text-primary me-2 fs-5"></i>
+                                <h6 class="mb-0 fw-bold text-navy">DMS Personalized AI (Voice &amp; Chat)</h6>
+                            </div>
+                            <span class="badge bg-primary-subtle text-primary border border-primary-subtle">Smart Assistant</span>
+                        </div>
+                        <div class="card-body">
+                            <p class="text-muted small mb-3">
+                                Connect your AI API key to ask live Urdu/English Voice or Text questions on permitted DMS data, diagnose data-entry mistakes with solutions, and prepare Draft Orders with explicit confirmation.
+                            </p>
+
+                            <div class="form-check form-switch mb-2">
+                                <input class="form-check-input" type="checkbox" name="settings[ai_enabled]" id="aiEnabledSwitch" value="1" <?= get_setting('ai_enabled', '1') == '1' ? 'checked' : '' ?>>
+                                <label class="form-check-label fw-semibold" for="aiEnabledSwitch">Enable DMS Personalized AI Widget (Desktop ERP &amp; Mobile App)</label>
+                            </div>
+                            <div class="form-check form-switch mb-2">
+                                <input class="form-check-input" type="checkbox" name="settings[ai_draft_orders_enabled]" id="aiDraftSwitch" value="1" <?= get_setting('ai_draft_orders_enabled', '1') == '1' ? 'checked' : '' ?>>
+                                <label class="form-check-label small" for="aiDraftSwitch">Allow AI Draft Order Preview (Always requires user click on Confirm)</label>
+                            </div>
+                            <div class="form-check form-switch mb-3">
+                                <input class="form-check-input" type="checkbox" name="settings[ai_voice_reply]" id="aiVoiceSwitch" value="1" <?= get_setting('ai_voice_reply', '0') == '1' ? 'checked' : '' ?>>
+                                <label class="form-check-label small" for="aiVoiceSwitch">Auto-Speak AI Replies by Default (User can still toggle or click Listen manually)</label>
+                            </div>
+
+                            <div class="mb-3">
+                                <label class="form-label small fw-semibold">AI API Key</label>
+                                <div class="input-group input-group-sm">
+                                    <span class="input-group-text bg-light"><i class="bi bi-key-fill text-primary"></i></span>
+                                    <input type="password" name="settings[ai_gemini_api_key]" id="aiGeminiKeyInput" class="form-control"
+                                           autocomplete="new-password"
+                                           value="<?= htmlspecialchars(get_setting('ai_gemini_api_key', '')) ?>"
+                                           placeholder="Paste your AI API key here">
+                                    <button type="button" class="btn btn-outline-secondary" onclick="var i=document.getElementById('aiGeminiKeyInput'); i.type=(i.type==='password'?'text':'password');" title="Show / Hide Key">
+                                        <i class="bi bi-eye"></i>
+                                    </button>
+                                    <button type="button" class="btn btn-outline-primary" id="btnTestGeminiKey">
+                                        <i class="bi bi-plug me-1"></i> Test Key
+                                    </button>
+                                </div>
+                                <small class="text-muted" style="font-size:0.75rem;">API key stays strictly stored on your own server.</small>
+                            </div>
+
+                            <div class="mb-2">
+                                <label class="form-label small fw-semibold">AI Intelligence Mode</label>
+                                <?php
+                                    $curGeminiModel = get_setting('ai_gemini_model', 'gemini-3.5-flash-lite');
+                                    if (in_array($curGeminiModel, ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash-lite', ''], true)) {
+                                        $curGeminiModel = 'gemini-3.5-flash-lite';
+                                    }
+                                ?>
+                                <select name="settings[ai_gemini_model]" id="aiGeminiModelSelect" class="form-select form-select-sm">
+                                    <option value="gemini-3.5-flash-lite" <?= $curGeminiModel === 'gemini-3.5-flash-lite' ? 'selected' : '' ?>>Fast Standard Mode (Recommended — Free Tier &amp; Urdu)</option>
+                                    <option value="gemini-flash-latest" <?= $curGeminiModel === 'gemini-flash-latest' ? 'selected' : '' ?>>Auto-Updated Balanced Mode</option>
+                                    <option value="gemini-flash-lite-latest" <?= $curGeminiModel === 'gemini-flash-lite-latest' ? 'selected' : '' ?>>High-Quota Light Mode</option>
+                                    <option value="gemini-3.5-flash" <?= $curGeminiModel === 'gemini-3.5-flash' ? 'selected' : '' ?>>Deep Reasoning Mode</option>
+                                    <option value="gemini-3-flash-preview" <?= $curGeminiModel === 'gemini-3-flash-preview' ? 'selected' : '' ?>>Preview Reasoning Mode</option>
+                                </select>
+                            </div>
+                            <div id="aiGeminiTestStatus" class="small mt-2 d-none"></div>
+                        </div>
+                    </div>
+                    <?php endif; ?>
+
                     <!-- Environment & Security Summary -->
                     <div class="card border-0 shadow-sm bg-light">
                         <div class="card-body">
@@ -755,6 +827,52 @@ document.addEventListener('DOMContentLoaded', function() {
             } finally {
                 btnSendTestFile.disabled = false;
                 btnSendTestFile.innerHTML = origHtml;
+            }
+        });
+    }
+});
+</script>
+<?php endif; ?>
+
+<?php if (function_exists('is_ai_assistant_feature_enabled') && is_ai_assistant_feature_enabled()): ?>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const btnTestAi = document.getElementById('btnTestGeminiKey');
+    const aiStatus  = document.getElementById('aiGeminiTestStatus');
+    if (btnTestAi) {
+        btnTestAi.addEventListener('click', async function() {
+            const apiKey = document.getElementById('aiGeminiKeyInput')?.value?.trim() || '';
+            const model  = document.getElementById('aiGeminiModelSelect')?.value || 'gemini-3.5-flash-lite';
+            if (!apiKey) {
+                aiStatus.className = 'small mt-2 alert alert-warning py-2 mb-0';
+                aiStatus.classList.remove('d-none');
+                aiStatus.innerHTML = '<i class="bi bi-exclamation-triangle me-1"></i> Please paste your AI API key first.';
+                return;
+            }
+            btnTestAi.disabled = true;
+            const orig = btnTestAi.innerHTML;
+            btnTestAi.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Testing...';
+            try {
+                const res = await fetch('<?= APP_URL ?>/ajax/ai/assistant.php?action=test_connection', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                    body: JSON.stringify({ api_key: apiKey, model: model })
+                }).then(r => r.json());
+                aiStatus.classList.remove('d-none');
+                if (res.success) {
+                    aiStatus.className = 'small mt-2 alert alert-success py-2 mb-0';
+                    aiStatus.innerHTML = '<i class="bi bi-check-circle-fill me-1"></i> ' + (res.message || 'DMS Personalized AI connection OK!');
+                } else {
+                    aiStatus.className = 'small mt-2 alert alert-danger py-2 mb-0';
+                    aiStatus.innerHTML = '<i class="bi bi-x-circle-fill me-1"></i> ' + (res.message || 'Connection failed');
+                }
+            } catch (e) {
+                aiStatus.classList.remove('d-none');
+                aiStatus.className = 'small mt-2 alert alert-danger py-2 mb-0';
+                aiStatus.textContent = 'Request failed: ' + e.message;
+            } finally {
+                btnTestAi.disabled = false;
+                btnTestAi.innerHTML = orig;
             }
         });
     }
