@@ -2764,12 +2764,26 @@ function ai_ensure_history_tables(): void {
                 `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
                 `user_id` BIGINT UNSIGNED NOT NULL,
                 `title` VARCHAR(160) NOT NULL DEFAULT 'New Chat',
+                `is_deleted` TINYINT(1) NOT NULL DEFAULT 0,
+                `deleted_at` DATETIME NULL DEFAULT NULL,
+                `deleted_by` BIGINT UNSIGNED NULL DEFAULT NULL,
                 `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                 PRIMARY KEY (`id`),
-                INDEX `idx_acs_user_updated` (`user_id`, `updated_at`)
+                INDEX `idx_acs_user_updated` (`user_id`, `updated_at`),
+                INDEX `idx_acs_user_active` (`user_id`, `is_deleted`, `updated_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
         ");
+        $hasSoftDel = $pdo->query("SHOW COLUMNS FROM `ai_chat_sessions` LIKE 'is_deleted'")->fetch();
+        if (!$hasSoftDel) {
+            $pdo->exec("
+                ALTER TABLE `ai_chat_sessions`
+                ADD COLUMN `is_deleted` TINYINT(1) NOT NULL DEFAULT 0 AFTER `title`,
+                ADD COLUMN `deleted_at` DATETIME NULL DEFAULT NULL AFTER `is_deleted`,
+                ADD COLUMN `deleted_by` BIGINT UNSIGNED NULL DEFAULT NULL AFTER `deleted_at`,
+                ADD INDEX `idx_acs_user_active` (`user_id`, `is_deleted`, `updated_at`)
+            ");
+        }
         $pdo->exec("
             CREATE TABLE IF NOT EXISTS `ai_chat_messages` (
                 `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -2797,7 +2811,7 @@ function ai_list_chat_sessions(int $userId, int $limit = 25): array {
         SELECT s.id, s.title, s.created_at, s.updated_at,
                (SELECT COUNT(*) FROM ai_chat_messages m WHERE m.session_id = s.id) AS message_count
         FROM ai_chat_sessions s
-        WHERE s.user_id = ?
+        WHERE s.user_id = ? AND s.is_deleted = 0
         ORDER BY s.updated_at DESC, s.id DESC
         LIMIT {$limit}
     ", [$userId]);
@@ -2808,7 +2822,7 @@ function ai_load_chat_session(int $sessionId, int $userId): ?array {
     $session = db_fetch_one("
         SELECT id, user_id, title, created_at, updated_at
         FROM ai_chat_sessions
-        WHERE id = ? AND user_id = ?
+        WHERE id = ? AND user_id = ? AND is_deleted = 0
     ", [$sessionId, $userId]);
     if (!$session) {
         return null;
@@ -2857,8 +2871,13 @@ function ai_load_chat_session(int $sessionId, int $userId): ?array {
 
 function ai_delete_chat_session(int $sessionId, int $userId): bool {
     ai_ensure_history_tables();
-    $stmt = db()->prepare("DELETE FROM ai_chat_sessions WHERE id = ? AND user_id = ?");
-    $stmt->execute([$sessionId, $userId]);
+    // Soft-delete only so UI hides the chat while preserving full conversation history in DB for audit records
+    $stmt = db()->prepare("
+        UPDATE ai_chat_sessions
+        SET is_deleted = 1, deleted_at = NOW(), deleted_by = ?
+        WHERE id = ? AND user_id = ? AND is_deleted = 0
+    ");
+    $stmt->execute([$userId, $sessionId, $userId]);
     return $stmt->rowCount() > 0;
 }
 
@@ -2890,7 +2909,7 @@ function ai_handle_chat_turn(string $userMessage, array $history, array $ctx, in
     // Load authoritative conversation history from DB if resuming an existing session
     $sessionTitle = '';
     if ($sessionId > 0) {
-        $existingSession = db_fetch_one("SELECT id, title FROM ai_chat_sessions WHERE id = ? AND user_id = ?", [$sessionId, $ctx['user_id']]);
+        $existingSession = db_fetch_one("SELECT id, title FROM ai_chat_sessions WHERE id = ? AND user_id = ? AND is_deleted = 0", [$sessionId, $ctx['user_id']]);
         if ($existingSession) {
             $sessionTitle = (string)$existingSession['title'];
             if (empty($history)) {

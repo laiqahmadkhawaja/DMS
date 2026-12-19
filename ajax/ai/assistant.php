@@ -114,7 +114,7 @@ try {
             }
             $deleted = ai_delete_chat_session($sessionId, (int)$ctx['user_id']);
             if ($deleted && function_exists('log_audit')) {
-                log_audit('ai_history_delete', 'ai_assistant', (string)$sessionId, "Deleted AI chat session #{$sessionId}");
+                log_audit('ai_history_delete', 'ai_assistant', (string)$sessionId, "Removed AI chat session #{$sessionId} from UI (soft-deleted; retained in DB for audit)");
             }
             json_success($deleted ? 'Chat history deleted.' : 'Session already removed.', ['deleted' => $deleted]);
             break;

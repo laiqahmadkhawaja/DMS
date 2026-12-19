@@ -167,10 +167,11 @@ Build a floating bottom-right widget (supporting both Desktop UI and Mobile WebA
 2. **Voice Input + Preprocessed Text-to-Speech (TTS)**:
    - Mic button via Web Speech API (`SpeechRecognition`) respecting selected language.
    - **Speech Preprocessor (`prepareTextForSpeech`)**: Before `speechSynthesis.speak()`, strip markdown (`*`, `#`, `|`), expand document prefixes (`ORD-2026-00012` -> `Order 12`, `INV-2026-00005` -> `Invoice 5`), normalize currency (`{{CURRENCY_LABEL}} 1,250.00` -> `1250 ...`), lowercase ALL-CAPS product/entity words so browser TTS does not spell them letter-by-letter, apply phonetic spelling fixes for Roman-Urdu / local words, and split into `<=170`-char sentence chunks so speech never cuts off.
-3. **Persistent Chat History (`ai_chat_sessions` & `ai_chat_messages`)**:
-   - Auto-create DB tables if missing (`ai_chat_sessions(id, user_id, title, created_at, updated_at)` and `ai_chat_messages(id, session_id, role, message_text, tools_json, links_json, pending_draft_json, created_at)`).
+3. **Persistent Chat History & Soft-Delete Audit Retention (`ai_chat_sessions` & `ai_chat_messages`)**:
+   - Auto-create DB tables if missing (`ai_chat_sessions(id, user_id, title, is_deleted, deleted_at, deleted_by, created_at, updated_at)` and `ai_chat_messages(id, session_id, role, message_text, tools_json, links_json, pending_draft_json, created_at)`).
+   - **Never permanently delete AI chats from the database**: when a user deletes a chat in the UI (`history_delete`), soft-delete it (`is_deleted = 1, deleted_at = NOW(), deleted_by = user_id`) so it disappears from the chat history interface while preserving all session metadata and messages intact in the database for audit records (`ai_history_delete` logged in Audit Trail). Always filter `is_deleted = 0` when listing, loading, or resuming sessions.
    - Remember active `session_id` in `localStorage` per user; restore messages + links + preview cards on reload (marking cards `is_expired: true` if their server session token is no longer active so stale buttons don't confuse users).
-   - Support History List drawer, switching chats, and deleting sessions (`ai_history_delete`).
+   - Support History List drawer, switching chats, and soft-deleting sessions (`ai_history_delete`).
 
 ---
 
