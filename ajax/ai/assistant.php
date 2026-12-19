@@ -39,6 +39,9 @@ try {
             $overrideKey   = isset($body['api_key']) ? (string)$body['api_key'] : null;
             $overrideModel = isset($body['model']) ? (string)$body['model'] : null;
             $res = ai_test_gemini_connection($overrideKey, $overrideModel);
+            if (function_exists('log_audit')) {
+                log_audit('ai_test_connection', 'ai_assistant', null, "Tested AI connection ({$res['model']}, {$res['latency_ms']} ms)");
+            }
             json_success("Connected to DMS Personalized AI ({$res['latency_ms']} ms)", $res);
             break;
 
@@ -106,6 +109,9 @@ try {
                 json_error('Invalid session_id.', [], 422);
             }
             $deleted = ai_delete_chat_session($sessionId, (int)$ctx['user_id']);
+            if ($deleted && function_exists('log_audit')) {
+                log_audit('ai_history_delete', 'ai_assistant', (string)$sessionId, "Deleted AI chat session #{$sessionId}");
+            }
             json_success($deleted ? 'Chat history deleted.' : 'Session already removed.', ['deleted' => $deleted]);
             break;
 
@@ -130,7 +136,12 @@ try {
             }
             $draftToken = trim((string)($body['draft_token'] ?? ''));
             if ($draftToken !== '' && session_status() === PHP_SESSION_ACTIVE) {
+                $discarded = $_SESSION['ai_pending_drafts'][$draftToken] ?? null;
                 unset($_SESSION['ai_pending_drafts'][$draftToken]);
+                if (function_exists('log_audit')) {
+                    $shop = is_array($discarded) ? ($discarded['shop_name'] ?? 'Unknown') : 'Expired/Unknown';
+                    log_audit('ai_discard_draft', 'ai_assistant', null, "Discarded AI draft order preview for {$shop}");
+                }
             }
             json_success('Draft discarded.');
             break;
@@ -139,6 +150,9 @@ try {
             json_error('Invalid AI assistant action.', [], 400);
     }
 } catch (Throwable $e) {
+    if ($action === 'chat' && function_exists('log_audit')) {
+        log_audit('ai_query_error', 'ai_assistant', null, 'AI query error: ' . mb_substr($e->getMessage(), 0, 180));
+    }
     $status = 400;
     if (stripos($e->getMessage(), 'Permission') !== false || stripos($e->getMessage(), 'denied') !== false) {
         $status = 403;

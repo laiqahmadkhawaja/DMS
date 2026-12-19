@@ -2392,6 +2392,15 @@ function ai_tool_prepare_draft_order(array $args, array $ctx, ?array &$pendingDr
 
     $pendingDraft = $authoritativePayload;
 
+    if (function_exists('log_audit')) {
+        log_audit(
+            'ai_prepare_draft_order',
+            'ai_assistant',
+            (string)$cust['id'],
+            "Prepared AI draft order preview for {$cust['shop_name']} (" . count($resolvedItems) . " items, Net: Rs. " . number_format($grossAmount, 2) . ")"
+        );
+    }
+
     return [
         'status'        => 'ready_for_confirmation',
         'message'       => 'Draft order prepared (NOT saved yet). Tell the user to review the confirmation card below and click Confirm & Save Draft Order.',

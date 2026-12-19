@@ -31,8 +31,10 @@ if ($category === 'clicks') {
     $where[] = "(al.action = 'page_view' OR al.action LIKE 'print_%' OR al.action LIKE 'export_%' OR al.action LIKE 'api_%' OR al.action LIKE 'ajax_%')";
 } elseif ($category === 'auth') {
     $where[] = "(al.module = 'auth' OR al.action LIKE 'login%' OR al.action = 'logout')";
+} elseif ($category === 'ai') {
+    $where[] = "(al.module = 'ai_assistant' OR al.action LIKE 'ai_%')";
 } elseif ($category === 'mutations') {
-    $where[] = "al.action NOT IN ('ui_click', 'ui_change', 'page_view') AND al.action NOT LIKE 'api_%' AND al.action NOT LIKE 'ajax_%' AND al.module != 'auth'";
+    $where[] = "al.action NOT IN ('ui_click', 'ui_change', 'page_view', 'ai_query', 'ai_query_error', 'ai_test_connection') AND al.action NOT LIKE 'api_%' AND al.action NOT LIKE 'ajax_%' AND al.module != 'auth'";
 }
 
 if (!empty($module)) {
@@ -184,6 +186,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <select name="category" class="form-select form-select-sm" onchange="this.form.submit()">
                             <option value="all" <?= $category === 'all' ? 'selected' : '' ?>>All Activity (Everything)</option>
                             <option value="mutations" <?= $category === 'mutations' ? 'selected' : '' ?>>Transactions &amp; Edits Only</option>
+                            <option value="ai" <?= $category === 'ai' ? 'selected' : '' ?>>DMS Personalized AI Activity</option>
                             <option value="clicks" <?= $category === 'clicks' ? 'selected' : '' ?>>UI Clicks &amp; Filter Changes</option>
                             <option value="views" <?= $category === 'views' ? 'selected' : '' ?>>Page Views, Prints &amp; API</option>
                             <option value="auth" <?= $category === 'auth' ? 'selected' : '' ?>>Logins &amp; Security</option>
@@ -283,6 +286,16 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     $actionBadge = 'bg-light text-dark border border-secondary-subtle';
                                 } elseif ($actLower === 'page_view' || str_starts_with($actLower, 'api_') || str_starts_with($actLower, 'ajax_')) {
                                     $actionBadge = 'bg-light text-secondary border';
+                                } elseif (str_starts_with($actLower, 'ai_')) {
+                                    if (str_contains($actLower, 'error') || str_contains($actLower, 'delete')) {
+                                        $actionBadge = 'bg-danger';
+                                    } elseif (str_contains($actLower, 'confirm')) {
+                                        $actionBadge = 'bg-success';
+                                    } elseif (str_contains($actLower, 'discard')) {
+                                        $actionBadge = 'bg-warning text-dark';
+                                    } else {
+                                        $actionBadge = 'bg-primary-subtle text-primary border border-primary-subtle';
+                                    }
                                 } elseif (str_starts_with($actLower, 'print_') || str_starts_with($actLower, 'export_')) {
                                     $actionBadge = 'bg-primary-subtle text-primary border border-primary-subtle';
                                 } elseif (str_contains($actLower, 'create') || str_contains($actLower, 'insert') || str_contains($actLower, 'confirm') || str_contains($actLower, 'finalize')) {
