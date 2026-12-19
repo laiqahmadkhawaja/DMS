@@ -36,7 +36,7 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
 #dmsAiFab {
     position: fixed;
     right: <?= $aiIsMobile ? '16px' : '22px' ?>;
-    bottom: <?= $aiIsMobile ? '78px' : '24px' ?>;
+    bottom: <?= $aiIsMobile ? '78px' : '46px' ?>;
     z-index: 1048;
     border: 0;
     border-radius: 999px;
@@ -59,11 +59,11 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
 #dmsAiDrawer {
     position: fixed;
     right: <?= $aiIsMobile ? '12px' : '22px' ?>;
-    bottom: <?= $aiIsMobile ? '76px' : '82px' ?>;
+    bottom: <?= $aiIsMobile ? '76px' : '102px' ?>;
     width: 400px;
     max-width: calc(100vw - 24px);
     height: 560px;
-    max-height: calc(100vh - 104px);
+    max-height: calc(100vh - <?= $aiIsMobile ? '104px' : '124px' ?>);
     z-index: 1052;
     background: #ffffff;
     border: 1px solid #e2e8f0;
