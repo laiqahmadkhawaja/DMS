@@ -108,7 +108,7 @@ try {
             if ($sessionId <= 0) {
                 json_error('Invalid session_id.', [], 422);
             }
-            $session = ai_load_chat_session($sessionId, (int)$ctx['user_id']);
+            $session = ai_load_chat_session($sessionId, (int)$ctx['user_id'], $ctx);
             if (!$session) {
                 json_error('Chat session not found.', [], 404);
             }
@@ -197,6 +197,25 @@ try {
             }
             json_success('Action cancelled.');
             break;
+
+        case 'open_doc':
+            if (!$ctx['can_use']) {
+                http_response_code(403);
+                exit('Access denied: You do not have permission to view this document.');
+            }
+            $docCode = trim((string)($_GET['doc'] ?? ''));
+            $docInfo = $docCode !== '' ? ai_resolve_document_url($docCode, $ctx) : null;
+            if ($docInfo && !empty($docInfo['url'])) {
+                header('Location: ' . $docInfo['url']);
+                exit;
+            }
+            http_response_code(404);
+            header('Content-Type: text/html; charset=UTF-8');
+            echo '<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:40px;text-align:center;color:#334155;">'
+                . '<h3>Document Not Found or Restricted</h3>'
+                . '<p>Could not open <strong>' . htmlspecialchars($docCode, ENT_QUOTES, 'UTF-8') . '</strong> directly. It may not exist or your role does not have view access.</p>'
+                . '</body></html>';
+            exit;
 
         default:
             json_error('Invalid AI assistant action.', [], 400);

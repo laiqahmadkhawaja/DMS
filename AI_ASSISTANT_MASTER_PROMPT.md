@@ -132,9 +132,11 @@ Create a dedicated service (`ai_service` + `ai_action_service`):
    - Build a phonetic normalizer + similarity/token scorer across names, codes, and phone numbers.
    - Return `matched_via: 'fuzzy_correction'` when corrected so the AI gently confirms the matched entity name.
    - If multiple close matches exist within a small score gap (e.g. `< 8-10` points), return `status: 'needs_clarification'` with structured `candidates` so the AI asks the user instead of guessing!
-3. **Filtered Deep Navigation Links (`ai_build_tool_links`)**:
-   - Automatically collect safe, permission-gated URLs with exact query variables (`?id=...&from_date=...&to_date=...`) from executed tool results and render them as clickable pill buttons below the AI reply.
-   - Instruct the AI NEVER to fabricate raw URLs in text.
+3. **Filtered Deep Links & Universal Inline Document/Entity/Report Linker (`ai_build_tool_links`, `ai_resolve_reply_inline_links`, `?action=open_doc`)**:
+   - Collect permission-gated summary pills (`links[]`) AND granular inline link mappings (`inline_links[]`: `{match, url, title}`) from executed tool results — covering every document/voucher code (e.g., orders, invoices, receipts, returns, POs, GRNs, journals, appointments, tickets), every party/entity name (customers/patients/clients, vendors, staff, products, accounts), and every named report/register/screen in `{{SOFTWARE_NAME}}`.
+   - **Post-Reply Batch Resolver**: Before finalizing a reply, scan `$finalReply` for any document prefix codes or named reports/screens from an authoritative RBAC-checked registry, batch-resolve missing document codes against their tables (enforcing tenant/staff scope isolation), and sort `inline_links` longest-match-first.
+   - **On-Demand Document Redirect Fallback (`?action=open_doc&doc=...`)**: Provide a lightweight authenticated, RBAC-scoped `GET` endpoint that resolves any document code to its `view` URL via `302 Location` redirect so links remain reliable even across older restored chat histories.
+   - **Backward-Compatible Persistence**: Store `{pills, inline}` in `links_json` (supporting legacy pill-only arrays and enriching older saved messages on `history_load`). Instruct the AI NEVER to fabricate raw URLs in text.
 4. **Data-Entry Discrepancy Audit Tool (`audit_data_discrepancies`)**:
    - Scan for common real-world user mistakes in `{{SOFTWARE_NAME}}` (e.g., pending check-ins/settlements, cached balance vs ledger mismatches, unbalanced journals, negative inventory, stuck drafts).
    - Return BOTH the exact affected records AND clear step-by-step fix instructions + deep links.
@@ -167,6 +169,7 @@ Build a floating bottom-right widget (supporting both Desktop UI and Mobile WebA
    - Floating FAB (`{{AI_FAB_LABEL}}`) + slide-up Drawer (`400px` desktop, responsive mobile).
    - Header: AI Name, dynamic mode subtitle, Language selector (`en-PK` / local language e.g. `ur-PK`), History drawer toggle, `+ New Chat` button, Auto-Speak toggle (`OFF` by default unless enabled in Settings or clicked by user), Close button.
    - Role-scoped Quick Prompt chips at the top.
+   - **Inline Clickable Links Inside Chat Bubbles (`target="_blank"`)**: Format markdown headings (`###`) cleanly and run an HTML-tag-safe inline linkifier across message text nodes (skipping `<...>` tags and existing `<a>` elements, HTML-escaping match needles like `&`, matching longest-first with whole-token boundaries, plus fallback document-prefix detection to `?action=open_doc&doc=...`). Every document/voucher code, customer/party/staff/item name, and report/register name mentioned directly inside chat messages—as well as bottom link pills—opens its exact `{{SOFTWARE_NAME}}` page in a new tab (`target="_blank" rel="noopener noreferrer"`).
    - Structured Preview Cards rendered inline in chat (including stacked multi-action cards + **Confirm All / Cancel All** bar when 2+ actions are prepared in one turn) with loading spinner on Confirm, success banner + `Open` link on commit, or error handling allowing retry.
 2. **Resilient Cross-Browser Voice Input + Preprocessed Text-to-Speech (TTS)**:
    - **Web Speech API + Safe Locale Mapping**: Use `SpeechRecognition` / `webkitSpeechRecognition` with supported recognition locales (map `en-PK` -> `en-IN` and auto-retry `en-US` on `language-not-supported`), stop active TTS playback before starting the mic, guard against stale recognition events via session sequence IDs, and report clear permission/device errors (`not-allowed`, `audio-capture`, `no-speech`).

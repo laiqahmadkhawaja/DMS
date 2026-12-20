@@ -535,6 +535,540 @@ function ai_push_link(array &$links, string $label, string $url, string $icon = 
 }
 
 /**
+ * Append a deduplicated inline entity/document/report link for clickable chat text.
+ */
+function ai_push_inline_link(array &$inlineLinks, string $match, string $url, string $title = ''): void {
+    $clean = trim(preg_replace('/\s+/', ' ', $match));
+    if ($clean === '' || mb_strlen($clean) < 2 || preg_match('/^\d+(?:\.\d+)?$/', $clean)) {
+        return;
+    }
+    $key = mb_strtolower($clean);
+    if (isset($inlineLinks[$key])) {
+        return;
+    }
+    $inlineLinks[$key] = [
+        'match' => $clean,
+        'url'   => $url,
+        'title' => $title !== '' ? $title : ('Open ' . $clean . ' in new tab'),
+    ];
+}
+
+/**
+ * Batch-resolve DMS document numbers (INV-*, ORD-*, LOAD-*, RUN-*, SET-*, PUR-*, GRN-*, PRTN-*, RET-*, PAY-*, EXP-*, JV-*, ADJ-*)
+ * to exact permission-gated view URLs with field-staff scope checks.
+ */
+function ai_resolve_document_urls_batch(array $docNumbers, array $ctx): array {
+    $resolved = [];
+    if (empty($docNumbers)) {
+        return $resolved;
+    }
+
+    $isAdmin = !empty($ctx['is_admin']);
+    $canErp  = !empty($ctx['can_erp']);
+    if (!$canErp) {
+        return $resolved;
+    }
+
+    $scopedBookerId   = (int)($ctx['scoped_booker_id'] ?? 0);
+    $scopedSalesmanId = (int)($ctx['scoped_salesman_id'] ?? 0);
+
+    $byPrefix = [];
+    foreach ($docNumbers as $rawDoc) {
+        $tok = strtoupper(trim((string)$rawDoc));
+        if (preg_match('/^(INV|ORD|LOAD|RUN|SET|PUR|GRN|PRTN|RET|PAY|EXP|JV|ADJ)-[A-Z0-9-]{2,}$/', $tok, $m)) {
+            $byPrefix[$m[1]][$tok] = $tok;
+        }
+    }
+
+    $fetchMap = static function (string $sql, array $tokens, array $extraParams = []): array {
+        if (empty($tokens)) return [];
+        $ph = implode(',', array_fill(0, count($tokens), '?'));
+        return db_fetch_all(str_replace('__IN__', $ph, $sql), array_merge(array_values($tokens), $extraParams));
+    };
+
+    try {
+        if (!empty($byPrefix['INV']) && ($isAdmin || has_any_permission(['invoices_view', 'sales_invoices_view', 'reports_sales']))) {
+            $extraSql = '';
+            $extraP   = [];
+            if ($scopedBookerId > 0) {
+                $extraSql = ' AND booker_id = ?';
+                $extraP[] = $scopedBookerId;
+            } elseif ($scopedSalesmanId > 0) {
+                $extraSql = ' AND salesman_id = ?';
+                $extraP[] = $scopedSalesmanId;
+            }
+            $rows = $fetchMap("SELECT id, invoice_number AS num FROM sales_invoices WHERE invoice_number IN (__IN__){$extraSql}", $byPrefix['INV'], $extraP);
+            foreach ($rows as $r) {
+                $resolved[strtoupper($r['num'])] = [
+                    'doc_number' => $r['num'],
+                    'url'        => APP_URL . '/modules/invoices/view.php?id=' . (int)$r['id'],
+                    'title'      => 'Open Invoice ' . $r['num'] . ' in new tab',
+                ];
+            }
+        }
+
+        if (!empty($byPrefix['ORD']) && ($isAdmin || has_any_permission(['orders_view', 'orders_create']))) {
+            $extraSql = '';
+            $extraP   = [];
+            if ($scopedBookerId > 0) {
+                $extraSql = ' AND booker_id = ?';
+                $extraP[] = $scopedBookerId;
+            }
+            $rows = $fetchMap("SELECT id, order_number AS num FROM orders WHERE order_number IN (__IN__){$extraSql}", $byPrefix['ORD'], $extraP);
+            foreach ($rows as $r) {
+                $resolved[strtoupper($r['num'])] = [
+                    'doc_number' => $r['num'],
+                    'url'        => APP_URL . '/modules/orders/view.php?id=' . (int)$r['id'],
+                    'title'      => 'Open Order ' . $r['num'] . ' in new tab',
+                ];
+            }
+        }
+
+        if (!empty($byPrefix['RET']) && $scopedBookerId === 0 && ($isAdmin || has_permission('returns_view'))) {
+            $rows = $fetchMap("SELECT id, return_number AS num FROM sales_returns WHERE return_number IN (__IN__)", $byPrefix['RET']);
+            foreach ($rows as $r) {
+                $resolved[strtoupper($r['num'])] = [
+                    'doc_number' => $r['num'],
+                    'url'        => APP_URL . '/modules/returns/view.php?id=' . (int)$r['id'],
+                    'title'      => 'Open Sales Return ' . $r['num'] . ' in new tab',
+                ];
+            }
+        }
+
+        if (!empty($byPrefix['LOAD']) && $scopedBookerId === 0 && ($isAdmin || has_permission('loading_view'))) {
+            $extraSql = '';
+            $extraP   = [];
+            if ($scopedSalesmanId > 0) {
+                $extraSql = ' AND salesman_id = ?';
+                $extraP[] = $scopedSalesmanId;
+            }
+            $rows = $fetchMap("SELECT id, load_number AS num FROM load_sheets WHERE load_number IN (__IN__){$extraSql}", $byPrefix['LOAD'], $extraP);
+            foreach ($rows as $r) {
+                $resolved[strtoupper($r['num'])] = [
+                    'doc_number' => $r['num'],
+                    'url'        => APP_URL . '/modules/loading/view.php?id=' . (int)$r['id'],
+                    'title'      => 'Open Load Sheet ' . $r['num'] . ' in new tab',
+                ];
+            }
+        }
+
+        if (!empty($byPrefix['RUN']) && $scopedBookerId === 0 && ($isAdmin || has_any_permission(['delivery_view', 'delivery_runs_view']))) {
+            $extraSql = '';
+            $extraP   = [];
+            if ($scopedSalesmanId > 0) {
+                $extraSql = ' AND salesman_id = ?';
+                $extraP[] = $scopedSalesmanId;
+            }
+            $rows = $fetchMap("SELECT id, run_number AS num FROM delivery_runs WHERE run_number IN (__IN__){$extraSql}", $byPrefix['RUN'], $extraP);
+            foreach ($rows as $r) {
+                $resolved[strtoupper($r['num'])] = [
+                    'doc_number' => $r['num'],
+                    'url'        => APP_URL . '/modules/delivery/view.php?id=' . (int)$r['id'],
+                    'title'      => 'Open Delivery Run ' . $r['num'] . ' in new tab',
+                ];
+            }
+        }
+
+        if (!empty($byPrefix['SET']) && $scopedBookerId === 0 && ($isAdmin || has_permission('settlements_view'))) {
+            $extraSql = '';
+            $extraP   = [];
+            if ($scopedSalesmanId > 0) {
+                $extraSql = ' AND salesman_id = ?';
+                $extraP[] = $scopedSalesmanId;
+            }
+            $rows = $fetchMap("SELECT id, settlement_number AS num FROM settlements WHERE settlement_number IN (__IN__){$extraSql}", $byPrefix['SET'], $extraP);
+            foreach ($rows as $r) {
+                $resolved[strtoupper($r['num'])] = [
+                    'doc_number' => $r['num'],
+                    'url'        => APP_URL . '/modules/settlements/view.php?id=' . (int)$r['id'],
+                    'title'      => 'Open Route Settlement ' . $r['num'] . ' in new tab',
+                ];
+            }
+        }
+
+        if (!empty($byPrefix['PUR']) && $scopedBookerId === 0 && $scopedSalesmanId === 0 && ($isAdmin || has_permission('purchases_view'))) {
+            $rows = $fetchMap("SELECT id, purchase_number AS num FROM purchase_orders WHERE purchase_number IN (__IN__)", $byPrefix['PUR']);
+            foreach ($rows as $r) {
+                $resolved[strtoupper($r['num'])] = [
+                    'doc_number' => $r['num'],
+                    'url'        => APP_URL . '/modules/purchases/view.php?id=' . (int)$r['id'],
+                    'title'      => 'Open Purchase Order ' . $r['num'] . ' in new tab',
+                ];
+            }
+        }
+
+        if (!empty($byPrefix['GRN']) && $scopedBookerId === 0 && $scopedSalesmanId === 0 && ($isAdmin || has_permission('purchases_receive'))) {
+            $rows = $fetchMap("SELECT id, grn_number AS num FROM goods_receipts WHERE grn_number IN (__IN__)", $byPrefix['GRN']);
+            foreach ($rows as $r) {
+                $resolved[strtoupper($r['num'])] = [
+                    'doc_number' => $r['num'],
+                    'url'        => APP_URL . '/modules/goods_receiving/view.php?id=' . (int)$r['id'],
+                    'title'      => 'Open GRN ' . $r['num'] . ' in new tab',
+                ];
+            }
+        }
+
+        if (!empty($byPrefix['PRTN']) && $scopedBookerId === 0 && $scopedSalesmanId === 0 && ($isAdmin || has_permission('purchase_returns_view'))) {
+            $rows = $fetchMap("SELECT id, return_number AS num FROM purchase_returns WHERE return_number IN (__IN__)", $byPrefix['PRTN']);
+            foreach ($rows as $r) {
+                $resolved[strtoupper($r['num'])] = [
+                    'doc_number' => $r['num'],
+                    'url'        => APP_URL . '/modules/purchase_returns/view.php?id=' . (int)$r['id'],
+                    'title'      => 'Open Vendor Return ' . $r['num'] . ' in new tab',
+                ];
+            }
+        }
+
+        if (!empty($byPrefix['JV']) && $scopedBookerId === 0 && $scopedSalesmanId === 0 && ($isAdmin || has_permission('journal_entries'))) {
+            $rows = $fetchMap("SELECT id, entry_number AS num FROM journal_entries WHERE entry_number IN (__IN__)", $byPrefix['JV']);
+            foreach ($rows as $r) {
+                $resolved[strtoupper($r['num'])] = [
+                    'doc_number' => $r['num'],
+                    'url'        => APP_URL . '/modules/accounts/journal_view.php?id=' . (int)$r['id'],
+                    'title'      => 'Open Journal Voucher ' . $r['num'] . ' in new tab',
+                ];
+            }
+        }
+
+        if (!empty($byPrefix['EXP']) && $scopedBookerId === 0 && $scopedSalesmanId === 0 && ($isAdmin || has_permission('expenses_manage'))) {
+            $rows = $fetchMap("SELECT id, expense_number AS num FROM expenses WHERE expense_number IN (__IN__)", $byPrefix['EXP']);
+            foreach ($rows as $r) {
+                $resolved[strtoupper($r['num'])] = [
+                    'doc_number' => $r['num'],
+                    'url'        => APP_URL . '/modules/expenses/view.php?id=' . (int)$r['id'],
+                    'title'      => 'Open Expense Voucher ' . $r['num'] . ' in new tab',
+                ];
+            }
+        }
+
+        if (!empty($byPrefix['PAY']) && $scopedBookerId === 0 && $scopedSalesmanId === 0 && ($isAdmin || has_permission('payments_manage'))) {
+            $custPay = $fetchMap("SELECT id, payment_number AS num FROM customer_payments WHERE payment_number IN (__IN__)", $byPrefix['PAY']);
+            foreach ($custPay as $r) {
+                $resolved[strtoupper($r['num'])] = [
+                    'doc_number' => $r['num'],
+                    'url'        => APP_URL . '/modules/accounts/view_customer_payment.php?id=' . (int)$r['id'],
+                    'title'      => 'Open Customer Receipt ' . $r['num'] . ' in new tab',
+                ];
+            }
+            $supPay = $fetchMap("SELECT id, payment_number AS num FROM supplier_payments WHERE payment_number IN (__IN__)", $byPrefix['PAY']);
+            foreach ($supPay as $r) {
+                $k = strtoupper($r['num']);
+                if (!isset($resolved[$k])) {
+                    $resolved[$k] = [
+                        'doc_number' => $r['num'],
+                        'url'        => APP_URL . '/modules/accounts/view_supplier_payment.php?id=' . (int)$r['id'],
+                        'title'      => 'Open Supplier Payment ' . $r['num'] . ' in new tab',
+                    ];
+                }
+            }
+        }
+
+        if (!empty($byPrefix['ADJ']) && $scopedBookerId === 0 && $scopedSalesmanId === 0 && ($isAdmin || has_permission('inventory_ledger'))) {
+            $rows = $fetchMap("SELECT adjustment_number AS num, adjustment_date FROM stock_adjustments WHERE adjustment_number IN (__IN__)", $byPrefix['ADJ']);
+            foreach ($rows as $r) {
+                $d = !empty($r['adjustment_date']) ? substr((string)$r['adjustment_date'], 0, 10) : date('Y-m-d');
+                $resolved[strtoupper($r['num'])] = [
+                    'doc_number' => $r['num'],
+                    'url'        => APP_URL . '/modules/inventory/ledger.php?' . http_build_query(['start_date' => $d, 'end_date' => $d, 'movement_type' => 'adjustment']),
+                    'title'      => 'Open Stock Adjustment ' . $r['num'] . ' in new tab',
+                ];
+            }
+        }
+    } catch (Throwable $e) {
+        // Non-fatal: return whatever could be resolved safely
+    }
+
+    return $resolved;
+}
+
+/**
+ * Resolve a single document code to its exact authorized view URL.
+ */
+function ai_resolve_document_url(string $docNumber, array $ctx): ?array {
+    $tok = strtoupper(trim($docNumber));
+    if ($tok === '') {
+        return null;
+    }
+    $map = ai_resolve_document_urls_batch([$tok], $ctx);
+    return $map[$tok] ?? null;
+}
+
+/**
+ * Registry of named DMS reports, registers, and operational screens for inline chat linking.
+ */
+function ai_get_report_link_map(array $ctx, array $collectedLinks = []): array {
+    if (empty($ctx['can_erp'])) {
+        return [];
+    }
+    $isAdmin = !empty($ctx['is_admin']);
+    $scopedBooker   = !empty($ctx['scoped_booker_id']);
+    $scopedSalesman = !empty($ctx['scoped_salesman_id']);
+
+    // Prefer already-filtered URLs from this turn's collected pill links when available
+    $findPillUrl = static function (string $pathFragment) use ($collectedLinks): ?string {
+        foreach ($collectedLinks as $lnk) {
+            $u = (string)($lnk['url'] ?? '');
+            if ($u !== '' && stripos($u, $pathFragment) !== false) {
+                return $u;
+            }
+        }
+        return null;
+    };
+
+    $entries = [
+        ['Booker Performance Register', 'modules/reports/booker_sales.php', $isAdmin || has_any_permission(['reports_booker_sales', 'reports_sales'])],
+        ['Booker Sales Performance',    'modules/reports/booker_sales.php', $isAdmin || has_any_permission(['reports_booker_sales', 'reports_sales'])],
+        ['Booker Performance',          'modules/reports/booker_sales.php', $isAdmin || has_any_permission(['reports_booker_sales', 'reports_sales'])],
+        ['Daily Closing (Roznamcha)',   'modules/reports/daily_closing.php', $isAdmin || has_permission('reports_daily_closing')],
+        ['Daily Closing',               'modules/reports/daily_closing.php', $isAdmin || has_permission('reports_daily_closing')],
+        ['Roznamcha',                   'modules/reports/daily_closing.php', $isAdmin || has_permission('reports_daily_closing')],
+        ['Daily Sales Register',        'modules/reports/daily_sales.php', $isAdmin || has_permission('reports_daily')],
+        ['Company Sales & Udhaar',      'modules/reports/company_sales.php', !$scopedBooker && !$scopedSalesman && ($isAdmin || has_permission('reports_company_sales'))],
+        ['Company Sales',               'modules/reports/company_sales.php', !$scopedBooker && !$scopedSalesman && ($isAdmin || has_permission('reports_company_sales'))],
+        ['Customer Aging Report',       'modules/reports/customer_aging.php', !$scopedBooker && ($isAdmin || has_permission('customers_aging'))],
+        ['Parties Credit & Aging',      'modules/reports/customer_aging.php', !$scopedBooker && ($isAdmin || has_permission('customers_aging'))],
+        ['Customer Aging',              'modules/reports/customer_aging.php', !$scopedBooker && ($isAdmin || has_permission('customers_aging'))],
+        ['Parties Credit Summary',      'modules/customers/statement.php?view=parties_credit', $isAdmin || has_permission('customers_statement')],
+        ['Profit & Loss Statement',     'modules/reports/profit_loss.php', !$scopedBooker && !$scopedSalesman && ($isAdmin || has_permission('reports_financial'))],
+        ['Profit & Loss',               'modules/reports/profit_loss.php', !$scopedBooker && !$scopedSalesman && ($isAdmin || has_permission('reports_financial'))],
+        ['Profit and Loss',             'modules/reports/profit_loss.php', !$scopedBooker && !$scopedSalesman && ($isAdmin || has_permission('reports_financial'))],
+        ['Balance Sheet',               'modules/reports/balance_sheet.php', !$scopedBooker && !$scopedSalesman && ($isAdmin || has_permission('reports_financial'))],
+        ['Trial Balance',               'modules/reports/trial_balance.php', !$scopedBooker && !$scopedSalesman && ($isAdmin || has_permission('reports_financial'))],
+        ['Product Profitability',       'modules/reports/product_profitability.php', !$scopedBooker && !$scopedSalesman && ($isAdmin || has_permission('reports_product_profitability'))],
+        ['Product Sales Report',        'modules/reports/product_sales.php', !$scopedBooker && ($isAdmin || has_permission('reports_product_sales'))],
+        ['Product Sales',               'modules/reports/product_sales.php', !$scopedBooker && ($isAdmin || has_permission('reports_product_sales'))],
+        ['Salesman Delivery Report',    'modules/reports/salesman_delivery.php', !$scopedBooker && ($isAdmin || has_permission('reports_salesman_delivery'))],
+        ['Salesman Delivery',           'modules/reports/salesman_delivery.php', !$scopedBooker && ($isAdmin || has_permission('reports_salesman_delivery'))],
+        ['Stock & Valuation Report',    'modules/reports/stock_valuation.php', !$scopedBooker && !$scopedSalesman && ($isAdmin || has_permission('reports_stock_valuation'))],
+        ['Stock Valuation Report',      'modules/reports/stock_valuation.php', !$scopedBooker && !$scopedSalesman && ($isAdmin || has_permission('reports_stock_valuation'))],
+        ['Stock Valuation',             'modules/reports/stock_valuation.php', !$scopedBooker && !$scopedSalesman && ($isAdmin || has_permission('reports_stock_valuation'))],
+        ['Stock Movement Ledger',       'modules/inventory/ledger.php', $isAdmin || has_permission('inventory_ledger')],
+        ['Stock Overview',              'modules/inventory/index.php', $isAdmin || has_any_permission(['inventory_view', 'reports_stock'])],
+        ['Sales Invoices',              'modules/invoices/index.php', $isAdmin || has_any_permission(['invoices_view', 'sales_invoices_view'])],
+        ['Sales Bills',                 'modules/invoices/index.php', $isAdmin || has_any_permission(['invoices_view', 'sales_invoices_view'])],
+        ['Order Booking',               'modules/orders/index.php', $isAdmin || has_any_permission(['orders_view', 'orders_create'])],
+        ['Load Sheets',                 'modules/loading/index.php', !$scopedBooker && ($isAdmin || has_permission('loading_view'))],
+        ['Delivery Runs',               'modules/delivery/index.php', !$scopedBooker && ($isAdmin || has_any_permission(['delivery_view', 'delivery_runs_view']))],
+        ['Route Settlements',           'modules/settlements/index.php', !$scopedBooker && ($isAdmin || has_permission('settlements_view'))],
+        ['Sales Returns',               'modules/returns/index.php', !$scopedBooker && ($isAdmin || has_permission('returns_view'))],
+        ['Purchase Orders',             'modules/purchases/index.php', !$scopedBooker && !$scopedSalesman && ($isAdmin || has_permission('purchases_view'))],
+        ['Goods Receiving',             'modules/goods_receiving/index.php', !$scopedBooker && !$scopedSalesman && ($isAdmin || has_permission('purchases_receive'))],
+        ['Vendor Returns',              'modules/purchase_returns/index.php', !$scopedBooker && !$scopedSalesman && ($isAdmin || has_permission('purchase_returns_view'))],
+        ['Journal Vouchers',            'modules/accounts/journal_list.php', !$scopedBooker && !$scopedSalesman && ($isAdmin || has_permission('journal_entries'))],
+        ['Expenses List',               'modules/expenses/index.php', !$scopedBooker && !$scopedSalesman && ($isAdmin || has_permission('expenses_manage'))],
+        ['Suppliers Directory',         'modules/suppliers/index.php', !$scopedBooker && !$scopedSalesman && ($isAdmin || has_permission('suppliers_view'))],
+        ['Partners Khata',              'modules/partners/index.php', !$scopedBooker && !$scopedSalesman && ($isAdmin || has_permission('partners_view'))],
+    ];
+
+    $out = [];
+    foreach ($entries as [$label, $relPath, $allowed]) {
+        if (!$allowed) continue;
+        $basePathOnly = strtok($relPath, '?');
+        $url = $findPillUrl($basePathOnly) ?: (APP_URL . '/' . $relPath);
+        $out[] = ['label' => $label, 'url' => $url];
+    }
+    return $out;
+}
+
+/**
+ * Collect inline document & named-entity links directly from a tool's structured result.
+ */
+function ai_collect_tool_inline_links(string $toolName, array $args, array $result, array $ctx, array &$inlineLinks): void {
+    if (!empty($result['error']) || empty($ctx['can_erp'])) {
+        return;
+    }
+
+    $isAdmin  = !empty($ctx['is_admin']);
+    $from     = $result['period']['from'] ?? date('Y-m-01');
+    $to       = $result['period']['to'] ?? date('Y-m-d');
+    $canCust  = ($isAdmin || has_any_permission(['customers_statement', 'customers_ledger', 'customers_view']));
+    $canInv   = ($isAdmin || has_any_permission(['invoices_view', 'sales_invoices_view']));
+    $canOrd   = ($isAdmin || has_any_permission(['orders_view', 'orders_create']));
+    $canRet   = ($isAdmin || has_permission('returns_view'));
+    $canBkr   = ($isAdmin || has_any_permission(['reports_booker_sales', 'reports_sales']));
+    $canSm    = ($isAdmin || has_permission('reports_salesman_delivery'));
+    $canSup   = ($isAdmin || has_any_permission(['suppliers_ledger', 'suppliers_view']));
+    $canPart  = ($isAdmin || has_permission('partners_view'));
+    $canAcc   = ($isAdmin || has_permission('accounts_view'));
+    $canProd  = ($isAdmin || has_permission('inventory_ledger'));
+
+    foreach ((array)($result['invoices'] ?? []) as $inv) {
+        if ($canInv && !empty($inv['id']) && !empty($inv['invoice_number'])) {
+            ai_push_inline_link($inlineLinks, (string)$inv['invoice_number'], APP_URL . '/modules/invoices/view.php?id=' . (int)$inv['id'], 'Open Invoice ' . $inv['invoice_number']);
+        }
+        if ($canCust && !empty($inv['customer_id']) && !empty($inv['shop_name'])) {
+            ai_push_inline_link($inlineLinks, (string)$inv['shop_name'], APP_URL . '/modules/customers/statement.php?view=single&id=' . (int)$inv['customer_id'], 'Open ' . $inv['shop_name'] . ' Ledger');
+        }
+    }
+    foreach ((array)($result['orders'] ?? []) as $ord) {
+        if ($canOrd && !empty($ord['id']) && !empty($ord['order_number'])) {
+            ai_push_inline_link($inlineLinks, (string)$ord['order_number'], APP_URL . '/modules/orders/view.php?id=' . (int)$ord['id'], 'Open Order ' . $ord['order_number']);
+        }
+        if ($canCust && !empty($ord['customer_id']) && !empty($ord['shop_name'])) {
+            ai_push_inline_link($inlineLinks, (string)$ord['shop_name'], APP_URL . '/modules/customers/statement.php?view=single&id=' . (int)$ord['customer_id'], 'Open ' . $ord['shop_name'] . ' Ledger');
+        }
+    }
+    foreach ((array)($result['returns'] ?? []) as $ret) {
+        if ($canRet && !empty($ret['id']) && !empty($ret['return_number'])) {
+            ai_push_inline_link($inlineLinks, (string)$ret['return_number'], APP_URL . '/modules/returns/view.php?id=' . (int)$ret['id'], 'Open Sales Return ' . $ret['return_number']);
+        }
+        if ($canCust && !empty($ret['customer_id']) && !empty($ret['shop_name'])) {
+            ai_push_inline_link($inlineLinks, (string)$ret['shop_name'], APP_URL . '/modules/customers/statement.php?view=single&id=' . (int)$ret['customer_id'], 'Open ' . $ret['shop_name'] . ' Ledger');
+        }
+    }
+    foreach ((array)($result['customers'] ?? []) as $c) {
+        if ($canCust && !empty($c['id'])) {
+            $url = APP_URL . '/modules/customers/statement.php?view=single&id=' . (int)$c['id'];
+            if (!empty($c['shop_name'])) ai_push_inline_link($inlineLinks, (string)$c['shop_name'], $url, 'Open ' . $c['shop_name'] . ' Ledger');
+            if (!empty($c['customer_code'])) ai_push_inline_link($inlineLinks, (string)$c['customer_code'], $url, 'Open ' . $c['customer_code'] . ' Ledger');
+        }
+    }
+    foreach ((array)($result['bookers'] ?? []) as $b) {
+        if ($canBkr && !empty($b['booker_id']) && !empty($b['booker_name'])) {
+            $url = APP_URL . '/modules/reports/booker_sales.php?' . http_build_query(['booker_id' => (int)$b['booker_id'], 'from_date' => $from, 'to_date' => $to]);
+            ai_push_inline_link($inlineLinks, (string)$b['booker_name'], $url, 'Open ' . $b['booker_name'] . ' Booker Performance');
+        }
+    }
+    foreach ((array)($result['delivery_runs'] ?? []) as $dr) {
+        if (($isAdmin || has_any_permission(['delivery_view', 'delivery_runs_view'])) && !empty($dr['id']) && !empty($dr['run_number'])) {
+            ai_push_inline_link($inlineLinks, (string)$dr['run_number'], APP_URL . '/modules/delivery/view.php?id=' . (int)$dr['id'], 'Open Delivery Run ' . $dr['run_number']);
+        }
+        if ($canSm && !empty($dr['salesman_id']) && !empty($dr['salesman_name'])) {
+            $d = $result['date'] ?? date('Y-m-d');
+            ai_push_inline_link($inlineLinks, (string)$dr['salesman_name'], APP_URL . '/modules/reports/salesman_delivery.php?' . http_build_query(['salesman_id' => (int)$dr['salesman_id'], 'from_date' => $d, 'to_date' => $d]), 'Open ' . $dr['salesman_name'] . ' Delivery Report');
+        }
+    }
+    foreach ((array)($result['by_salesman'] ?? []) as $sm) {
+        if ($canSm && !empty($sm['salesman_id']) && !empty($sm['salesman_name'])) {
+            ai_push_inline_link($inlineLinks, (string)$sm['salesman_name'], APP_URL . '/modules/reports/salesman_delivery.php?' . http_build_query(['salesman_id' => (int)$sm['salesman_id'], 'from_date' => $from, 'to_date' => $to]), 'Open ' . $sm['salesman_name'] . ' Delivery Report');
+        }
+    }
+    foreach ((array)($result['suppliers'] ?? []) as $s) {
+        if ($canSup && !empty($s['id'])) {
+            $url = APP_URL . '/modules/suppliers/ledger.php?' . http_build_query(['id' => (int)$s['id'], 'from_date' => $from, 'to_date' => $to]);
+            if (!empty($s['supplier_name'])) ai_push_inline_link($inlineLinks, (string)$s['supplier_name'], $url, 'Open ' . $s['supplier_name'] . ' Ledger');
+            if (!empty($s['supplier_code'])) ai_push_inline_link($inlineLinks, (string)$s['supplier_code'], $url, 'Open ' . $s['supplier_code'] . ' Ledger');
+        }
+    }
+    foreach ((array)($result['partners'] ?? []) as $p) {
+        if ($canPart && !empty($p['id']) && !empty($p['partner_name'])) {
+            $url = APP_URL . '/modules/partners/ledger.php?' . http_build_query(['partner_id' => (int)$p['id'], 'from_date' => $from, 'to_date' => $to]);
+            ai_push_inline_link($inlineLinks, (string)$p['partner_name'], $url, 'Open ' . $p['partner_name'] . ' Khata');
+        }
+    }
+    foreach ((array)($result['accounts'] ?? []) as $a) {
+        if ($canAcc && !empty($a['id']) && !empty($a['account_name'])) {
+            $url = APP_URL . '/modules/accounts/ledger.php?' . http_build_query(['account_id' => (int)$a['id'], 'from_date' => $from, 'to_date' => $to]);
+            ai_push_inline_link($inlineLinks, (string)$a['account_name'], $url, 'Open ' . $a['account_name'] . ' Ledger');
+        }
+    }
+    foreach ((array)($result['products'] ?? []) as $pr) {
+        if ($canProd && !empty($pr['id'])) {
+            $url = APP_URL . '/modules/inventory/ledger.php?' . http_build_query(['product_id' => (int)$pr['id']]);
+            if (!empty($pr['product_name'])) ai_push_inline_link($inlineLinks, (string)$pr['product_name'], $url, 'Open ' . $pr['product_name'] . ' Stock Ledger');
+            if (!empty($pr['product_code'])) ai_push_inline_link($inlineLinks, (string)$pr['product_code'], $url, 'Open ' . $pr['product_code'] . ' Stock Ledger');
+        }
+    }
+    // Discrepancy audit lists
+    if ($toolName === 'audit_data_discrepancies') {
+        foreach ((array)($result['pending_stock_returns']['unsettled_invoices'] ?? []) as $ui) {
+            if ($canInv && !empty($ui['invoice_id']) && !empty($ui['invoice_number'])) {
+                ai_push_inline_link($inlineLinks, (string)$ui['invoice_number'], APP_URL . '/modules/invoices/view.php?id=' . (int)$ui['invoice_id']);
+            }
+            if ($canCust && !empty($ui['customer_id']) && !empty($ui['shop_name'])) {
+                ai_push_inline_link($inlineLinks, (string)$ui['shop_name'], APP_URL . '/modules/customers/statement.php?view=single&id=' . (int)$ui['customer_id']);
+            }
+        }
+        foreach ((array)($result['pending_stock_returns']['unsettled_vouchers'] ?? []) as $uv) {
+            if ($canRet && !empty($uv['id']) && !empty($uv['return_number'])) {
+                ai_push_inline_link($inlineLinks, (string)$uv['return_number'], APP_URL . '/modules/returns/view.php?id=' . (int)$uv['id']);
+            }
+        }
+        foreach ((array)($result['balance_mismatches']['customers'] ?? []) as $mc) {
+            if ($canCust && !empty($mc['id']) && !empty($mc['shop_name'])) {
+                ai_push_inline_link($inlineLinks, (string)$mc['shop_name'], APP_URL . '/modules/customers/statement.php?view=single&id=' . (int)$mc['id']);
+            }
+        }
+        foreach ((array)($result['stuck_orders']['draft_orders'] ?? []) as $do) {
+            if ($canOrd && !empty($do['id']) && !empty($do['order_number'])) {
+                ai_push_inline_link($inlineLinks, (string)$do['order_number'], APP_URL . '/modules/orders/view.php?id=' . (int)$do['id']);
+            }
+        }
+        foreach ((array)($result['pending_handovers']['open_settlements'] ?? []) as $os) {
+            if (($isAdmin || has_permission('settlements_view')) && !empty($os['id']) && !empty($os['settlement_number'])) {
+                ai_push_inline_link($inlineLinks, (string)$os['settlement_number'], APP_URL . '/modules/settlements/view.php?id=' . (int)$os['id']);
+            }
+        }
+        foreach ((array)($result['unbalanced_journals'] ?? []) as $jv) {
+            if (($isAdmin || has_permission('journal_entries')) && !empty($jv['id']) && !empty($jv['entry_number'])) {
+                ai_push_inline_link($inlineLinks, (string)$jv['entry_number'], APP_URL . '/modules/accounts/journal_view.php?id=' . (int)$jv['id']);
+            }
+        }
+    }
+}
+
+/**
+ * Scan the final AI reply text to resolve any document codes & report names mentioned in prose
+ * into deduplicated, longest-first inline links for the UI.
+ */
+function ai_resolve_reply_inline_links(string $replyText, array $collectedLinks, array $inlineLinks, array $ctx): array {
+    if (empty($ctx['can_erp'])) {
+        return array_values($inlineLinks);
+    }
+
+    // 1. Scan for any document codes mentioned anywhere in the reply
+    if (preg_match_all('/\b((?:INV|ORD|LOAD|RUN|SET|PUR|GRN|PRTN|RET|PAY|EXP|JV|ADJ)-[A-Z0-9-]{2,})\b/i', $replyText, $matches)) {
+        $missing = [];
+        foreach (array_unique($matches[1]) as $tok) {
+            $k = mb_strtolower(trim($tok));
+            if (!isset($inlineLinks[$k])) {
+                $missing[] = $tok;
+            }
+        }
+        if (!empty($missing)) {
+            foreach (ai_resolve_document_urls_batch($missing, $ctx) as $docKey => $info) {
+                ai_push_inline_link($inlineLinks, $info['doc_number'], $info['url'], $info['title']);
+            }
+        }
+    }
+
+    // 2. Match named reports / registers / operational screens mentioned in the reply
+    foreach (ai_get_report_link_map($ctx, $collectedLinks) as $rep) {
+        if (stripos($replyText, $rep['label']) !== false) {
+            ai_push_inline_link($inlineLinks, $rep['label'], $rep['url'], 'Open ' . $rep['label'] . ' in new tab');
+        }
+    }
+
+    // 3. Sort longest match first so compound names ("Booker Performance Register") win over short ones
+    $list = array_values($inlineLinks);
+    usort($list, static function (array $a, array $b): int {
+        return mb_strlen($b['match']) <=> mb_strlen($a['match']);
+    });
+
+    return array_slice($list, 0, 80);
+}
+
+/**
+ * Decode stored links_json supporting both legacy pill-only arrays and {pills, inline} objects.
+ */
+function ai_decode_stored_links(?string $rawJson): array {
+    if (empty($rawJson)) {
+        return ['pills' => [], 'inline' => []];
+    }
+    $decoded = json_decode($rawJson, true);
+    if (!is_array($decoded)) {
+        return ['pills' => [], 'inline' => []];
+    }
+    if (array_key_exists('pills', $decoded) || array_key_exists('inline', $decoded)) {
+        return [
+            'pills'  => is_array($decoded['pills'] ?? null) ? $decoded['pills'] : [],
+            'inline' => is_array($decoded['inline'] ?? null) ? $decoded['inline'] : [],
+        ];
+    }
+    return ['pills' => $decoded, 'inline' => []];
+}
+
+/**
  * Build exact DMS deep-links (with query filter variables) from a tool's arguments & result.
  */
 function ai_build_tool_links(string $toolName, array $args, array $result, array $ctx, array &$links): void {
@@ -855,7 +1389,8 @@ function ai_execute_tool(
     array &$collectedLinks = [],
     ?array &$pendingAction = null,
     array &$pendingActions = [],
-    array &$pendingDrafts = []
+    array &$pendingDrafts = [],
+    array &$inlineLinks = []
 ): array {
     $allowed = ai_get_allowed_tools($ctx);
     if (!isset($allowed[$name])) {
@@ -973,6 +1508,7 @@ function ai_execute_tool(
     }
 
     ai_build_tool_links($name, $args, $res, $ctx, $collectedLinks);
+    ai_collect_tool_inline_links($name, $args, $res, $ctx, $inlineLinks);
     return $res;
 }
 
@@ -1726,7 +2262,7 @@ function ai_tool_orders_and_invoices(array $args, array $ctx): array {
             $ow[] = '(' . implode(' OR ', $orParts) . ')';
         }
         $orders = db_fetch_all("
-            SELECT o.id, o.order_number, o.order_date, o.status, o.net_amount, o.total_cartons,
+            SELECT o.id, o.customer_id, o.order_number, o.order_date, o.status, o.net_amount, o.total_cartons,
                    c.shop_name, b.booker_name
             FROM orders o
             LEFT JOIN customers c ON c.id = o.customer_id
@@ -1772,7 +2308,7 @@ function ai_tool_orders_and_invoices(array $args, array $ctx): array {
             $iw[] = '(' . implode(' OR ', $orParts) . ')';
         }
         $invoices = db_fetch_all("
-            SELECT si.id, si.invoice_number, si.invoice_date, si.status, si.payment_status,
+            SELECT si.id, si.customer_id, si.invoice_number, si.invoice_date, si.status, si.payment_status,
                    si.net_amount, si.paid_amount, si.credit_amount, si.return_amount,
                    c.shop_name, b.booker_name
             FROM sales_invoices si
@@ -1803,7 +2339,7 @@ function ai_tool_orders_and_invoices(array $args, array $ctx): array {
             $rw[] = '(' . implode(' OR ', $orParts) . ')';
         }
         $returns = db_fetch_all("
-            SELECT sr.id, sr.return_number, sr.return_date, sr.total_amount, sr.status, sr.condition_type,
+            SELECT sr.id, sr.customer_id, sr.return_number, sr.return_date, sr.total_amount, sr.status, sr.condition_type,
                    c.shop_name
             FROM sales_returns sr
             LEFT JOIN customers c ON c.id = sr.customer_id
@@ -2894,8 +3430,11 @@ function ai_list_chat_sessions(int $userId, int $limit = 25): array {
     ", [$userId]);
 }
 
-function ai_load_chat_session(int $sessionId, int $userId): ?array {
+function ai_load_chat_session(int $sessionId, int $userId, ?array $ctx = null): ?array {
     ai_ensure_history_tables();
+    if ($ctx === null) {
+        $ctx = ai_get_user_context();
+    }
     $session = db_fetch_one("
         SELECT id, user_id, title, created_at, updated_at
         FROM ai_chat_sessions
@@ -2947,12 +3486,20 @@ function ai_load_chat_session(int $sessionId, int $userId): ?array {
             $pendingDraftsArr[] = $normalizeDraft($pending);
         }
 
+        $decodedLinks = ai_decode_stored_links($r['links_json'] ?? null);
+        $msgPills     = $decodedLinks['pills'];
+        $msgInline    = $decodedLinks['inline'];
+        if ($r['role'] === 'model' && empty($msgInline) && !empty($ctx['can_erp'])) {
+            $msgInline = ai_resolve_reply_inline_links((string)$r['message_text'], $msgPills, [], $ctx);
+        }
+
         $messages[] = [
             'id'              => (int)$r['id'],
             'role'            => $r['role'],
             'text'            => $r['message_text'],
             'tools_used'      => !empty($r['tools_json']) ? (json_decode((string)$r['tools_json'], true) ?: []) : [],
-            'links'           => !empty($r['links_json']) ? (json_decode((string)$r['links_json'], true) ?: []) : [],
+            'links'           => $msgPills,
+            'inline_links'    => $msgInline,
             'pending_draft'   => $pendingDraftsArr[0] ?? null,
             'pending_action'  => $pendingActionsArr[0] ?? null,
             'pending_drafts'  => $pendingDraftsArr,
@@ -3095,6 +3642,7 @@ function ai_handle_chat_turn(string $userMessage, array $history, array $ctx, in
     $pendingDrafts = [];
     $pendingActions = [];
     $collectedLinks = [];
+    $inlineLinks = [];
     $finalReply = '';
 
     for ($round = 0; $round < 5; $round++) {
@@ -3146,7 +3694,7 @@ function ai_handle_chat_turn(string $userMessage, array $history, array $ctx, in
             $fnArgs = is_array($fc['args'] ?? null) ? $fc['args'] : [];
             $toolsUsed[] = $fnName;
 
-            $toolResult = ai_execute_tool($fnName, $fnArgs, $ctx, $pendingDraft, $collectedLinks, $pendingAction, $pendingActions, $pendingDrafts);
+            $toolResult = ai_execute_tool($fnName, $fnArgs, $ctx, $pendingDraft, $collectedLinks, $pendingAction, $pendingActions, $pendingDrafts, $inlineLinks);
             $fnResponseParts[] = [
                 'functionResponse' => [
                     'name'     => $fnName,
@@ -3166,6 +3714,10 @@ function ai_handle_chat_turn(string $userMessage, array $history, array $ctx, in
     }
 
     $uniqueTools = array_values(array_unique($toolsUsed));
+    $resolvedInlineLinks = ai_resolve_reply_inline_links($finalReply, $collectedLinks, $inlineLinks, $ctx);
+    $linksToPersist = (!empty($collectedLinks) || !empty($resolvedInlineLinks))
+        ? json_encode(['pills' => $collectedLinks, 'inline' => $resolvedInlineLinks], JSON_UNESCAPED_UNICODE)
+        : null;
 
     // Persist chat session + messages for current user
     try {
@@ -3198,7 +3750,7 @@ function ai_handle_chat_turn(string $userMessage, array $history, array $ctx, in
             'model',
             $finalReply,
             !empty($uniqueTools) ? json_encode($uniqueTools, JSON_UNESCAPED_UNICODE) : null,
-            !empty($collectedLinks) ? json_encode($collectedLinks, JSON_UNESCAPED_UNICODE) : null,
+            $linksToPersist,
             $pendingPersist ? json_encode($pendingPersist, JSON_UNESCAPED_UNICODE) : null,
         ]);
     } catch (Throwable $e) {
@@ -3220,6 +3772,7 @@ function ai_handle_chat_turn(string $userMessage, array $history, array $ctx, in
         'reply'           => $finalReply,
         'tools_used'      => $uniqueTools,
         'links'           => $collectedLinks,
+        'inline_links'    => $resolvedInlineLinks,
         'pending_draft'   => $pendingDraft,
         'pending_action'  => $pendingAction,
         'pending_drafts'  => $pendingDrafts,

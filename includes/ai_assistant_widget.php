@@ -225,6 +225,34 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
     background: #dbeafe;
     color: #1e40af;
 }
+.dms-ai-inline-link {
+    color: #1d4ed8;
+    text-decoration: underline;
+    text-decoration-color: rgba(37, 99, 235, 0.45);
+    text-underline-offset: 2px;
+    font-weight: 600;
+    border-radius: 4px;
+    padding: 0 2px;
+    transition: background .12s ease, color .12s ease;
+}
+.dms-ai-inline-link:hover {
+    background: #dbeafe;
+    color: #1e40af;
+    text-decoration-color: #1e40af;
+}
+.dms-ai-inline-link .bi {
+    font-size: 0.65em;
+    margin-left: 2px;
+    vertical-align: 1px;
+    opacity: 0.78;
+}
+.dms-ai-md-heading {
+    font-weight: 700;
+    font-size: 0.86rem;
+    color: #1e293b;
+    margin: 7px 0 3px;
+}
+.dms-ai-md-heading:first-child { margin-top: 0; }
 .dms-ai-body-wrap {
     position: relative;
     flex: 1 1 auto;
@@ -417,6 +445,7 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
 (function () {
     const endpoint = <?= json_encode($aiEndpoint) ?>;
     const isMobileApp = <?= $aiIsMobile ? 'true' : 'false' ?>;
+    const canOpenInlineDocs = <?= !empty($aiCtx['can_erp']) ? 'true' : 'false' ?>;
     const storageKey = 'dms_ai_session_' + <?= (int)$aiCtx['user_id'] ?>;
     const aiReadModeOn  = <?= $aiReadOn ? 'true' : 'false' ?>;
     const aiWriteModeOn = <?= $aiWriteOn ? 'true' : 'false' ?>;
@@ -462,12 +491,93 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
             .replace(/'/g, '&#39;');
     }
 
-    function formatAiText(raw) {
+    function escapeRegex(s) {
+        return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+
+    function decodeBasicEntities(s) {
+        return String(s)
+            .replace(/&amp;/g, '&')
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;/g, "'");
+    }
+
+    function linkifyAiHtml(html, inlineLinks) {
+        const lookup = new Map();
+        const escapedMatches = [];
+
+        if (Array.isArray(inlineLinks)) {
+            inlineLinks.forEach(item => {
+                if (!item || !item.match || !item.url) return;
+                const escMatch = esc(String(item.match).trim());
+                if (!escMatch) return;
+                const key = escMatch.toLowerCase();
+                if (!lookup.has(key)) {
+                    lookup.set(key, { url: item.url, title: item.title || ('Open ' + item.match + ' in new tab') });
+                    escapedMatches.push(escapeRegex(escMatch));
+                }
+            });
+        }
+
+        // Longest matches first so full report/shop names win over shorter substrings
+        escapedMatches.sort((a, b) => b.length - a.length);
+        const docFallbackPattern = canOpenInlineDocs ? '(?:INV|ORD|LOAD|RUN|SET|PUR|GRN|PRTN|RET|PAY|EXP|JV|ADJ)-[A-Z0-9-]{2,}' : '';
+        if (escapedMatches.length === 0 && !docFallbackPattern) {
+            return html;
+        }
+        const combinedCore = escapedMatches.length > 0
+            ? (docFallbackPattern ? (escapedMatches.join('|') + '|' + docFallbackPattern) : escapedMatches.join('|'))
+            : docFallbackPattern;
+
+        let matchRegex = null;
+        try {
+            matchRegex = new RegExp('(?<![A-Za-z0-9_-])(' + combinedCore + ')(?![A-Za-z0-9_-])', 'gi');
+        } catch (e) {
+            matchRegex = new RegExp('\\b(' + docFallbackPattern + ')\\b', 'gi');
+        }
+
+        const parts = String(html).split(/(<[^>]+>)/g);
+        let anchorDepth = 0;
+
+        for (let i = 0; i < parts.length; i++) {
+            const part = parts[i];
+            if (!part) continue;
+            if (part.charAt(0) === '<') {
+                if (/^<a[\s>]/i.test(part)) anchorDepth++;
+                else if (/^<\/a>/i.test(part)) anchorDepth = Math.max(0, anchorDepth - 1);
+                continue;
+            }
+            if (anchorDepth > 0) continue;
+
+            parts[i] = part.replace(matchRegex, (full) => {
+                const entry = lookup.get(full.toLowerCase());
+                let href = '';
+                let title = '';
+                if (entry && entry.url) {
+                    href = entry.url;
+                    title = entry.title;
+                } else {
+                    const rawDoc = decodeBasicEntities(full).trim();
+                    href = endpoint + '?action=open_doc&doc=' + encodeURIComponent(rawDoc);
+                    title = 'Open ' + rawDoc + ' in new tab';
+                }
+                return '<a href="' + esc(href) + '" target="_blank" rel="noopener noreferrer" class="dms-ai-inline-link" title="' + esc(title) + '">' + full + '<i class="bi bi-box-arrow-up-right"></i></a>';
+            });
+        }
+        return parts.join('');
+    }
+
+    function formatAiText(raw, inlineLinks) {
         let html = esc(raw);
+        html = html.replace(/(?:^|\n)#{1,4}\s+([^\n]+)/g, '<div class="dms-ai-md-heading">$1</div>');
         html = html.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
         html = html.replace(/`([^`\n]+)`/g, '<code class="px-1 bg-light rounded">$1</code>');
         html = html.replace(/(?:^|\n)[-*]\s+([^\n]+)/g, '<br>&bull; $1');
         html = html.replace(/\n/g, '<br>');
+        html = html.replace(/<\/div><br>/g, '</div>');
+        html = linkifyAiHtml(html, inlineLinks);
         return html;
     }
 
@@ -658,7 +768,7 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
 
     renderWelcome();
 
-    function appendMessage(role, text, toolsUsed, links) {
+    function appendMessage(role, text, toolsUsed, links, inlineLinks) {
         const div = document.createElement('div');
         div.className = 'dms-ai-msg ' + (role === 'user' ? 'user' : 'model');
 
@@ -666,7 +776,7 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
             div.textContent = text;
         } else {
             const body = document.createElement('div');
-            body.innerHTML = formatAiText(text);
+            body.innerHTML = formatAiText(text, inlineLinks);
             div.appendChild(body);
 
             if (Array.isArray(links) && links.length > 0) {
@@ -687,10 +797,8 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
                         const a = document.createElement('a');
                         a.className = 'dms-ai-link-btn';
                         a.href = lnk.url;
-                        if (isMobileApp) {
-                            a.target = '_blank';
-                            a.rel = 'noopener';
-                        }
+                        a.target = '_blank';
+                        a.rel = 'noopener noreferrer';
                         a.innerHTML = `<i class="bi ${esc(lnk.icon || 'bi-box-arrow-up-right')}"></i><span>${esc(lnk.label)}</span>`;
                         linksWrap.appendChild(a);
                     }
@@ -1084,7 +1192,7 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
                     sessionRestored = true;
                 }
                 const reply = res.data.reply || 'Done.';
-                appendMessage('model', reply, res.data.tools_used || [], res.data.links || []);
+                appendMessage('model', reply, res.data.tools_used || [], res.data.links || [], res.data.inline_links || []);
                 renderTurnPendingCards(res.data);
                 chatHistory.push({ role: 'user', text: msg });
                 chatHistory.push({ role: 'model', text: reply });
@@ -1138,7 +1246,7 @@ $aiSettingsUrl = APP_URL . '/modules/settings/index.php#aiGeminiKeyInput';
             msgsBox.innerHTML = '';
 
             (sess.messages || []).forEach(m => {
-                appendMessage(m.role, m.text, m.tools_used || [], m.links || []);
+                appendMessage(m.role, m.text, m.tools_used || [], m.links || [], m.inline_links || []);
                 renderTurnPendingCards(m);
                 chatHistory.push({ role: m.role, text: m.text });
             });

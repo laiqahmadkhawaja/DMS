@@ -156,7 +156,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <th class="text-center" style="width: 100px;">Pack Qty</th>
                     <th class="text-center" style="width: 100px;">Pcs Qty</th>
                     <th class="text-end" style="width: 130px;"><?= ($order['pricing_mode'] ?? 'wholesale') === 'mrp' ? 'MRP Rate' : 'Wholesale Rate' ?></th>
-                    <th class="text-end" style="width: 90px;">Disc %</th>
+                    <th class="text-end" style="width: 115px;">Disc</th>
                     <th class="text-end" style="width: 140px;">Line Total</th>
                 </tr>
             </thead>
@@ -181,7 +181,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <?= format_currency($item['rate']) ?>
                             <small class="text-muted d-block" style="font-size: 0.72rem;"><?= ($item['unit_symbol'] === 'Pcs' || (int)$item['unit_id'] === 4) ? '/ Piece' : (((int)$item['unit_id'] === 3 || (int)$item['unit_id'] === 2 || in_array(strtolower($item['unit_symbol'] ?? ''), ['pck', 'pack', 'box'])) ? '/ Pack' : '/ Carton') ?></small>
                         </td>
-                        <td class="text-end"><?= (float)$item['discount_percent'] > 0 ? number_format((float)$item['discount_percent'], 1) . '%' : '-' ?></td>
+                        <td class="text-end"><?= (float)$item['discount_amount'] > 0 ? format_currency((float)$item['discount_amount']) . ((float)$item['discount_percent'] > 0 ? ' <small class="text-muted">(' . number_format((float)$item['discount_percent'], 1) . '%)</small>' : '') : ((float)$item['discount_percent'] > 0 ? number_format((float)$item['discount_percent'], 1) . '%' : '-') ?></td>
                         <td class="text-end fw-semibold"><?= format_currency($item['line_total']) ?></td>
                     </tr>
                 <?php endforeach; ?>

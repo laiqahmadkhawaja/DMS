@@ -60,6 +60,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($discountMode !== 'subtotal') {
         $discountMode = 'item_rate';
     }
+    $itemDiscountType = sanitize_input($_POST['item_discount_type'] ?? 'amount');
+    if ($itemDiscountType !== 'percent') {
+        $itemDiscountType = 'amount';
+    }
     $freeLoosePieces = !empty($_POST['free_loose_pieces']) ? 1 : 0;
     $subtotalDiscountPercent = (float)($_POST['subtotal_discount_percent'] ?? 0);
     $subtotalDiscountAmount  = (float)($_POST['subtotal_discount_amount'] ?? 0);
@@ -76,7 +80,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $pcsQty    = (float)($line['pcs_qty'] ?? 0);
         $unitCode  = strtolower(trim((string)($line['unit'] ?? 'ctn')));
         $rate      = (float)($line['rate'] ?? 0);
-        $discPct   = (float)($line['discount_percent'] ?? 0);
+        $hasDiscVal = array_key_exists('discount_value', $line);
+        $discInput  = (float)($hasDiscVal ? $line['discount_value'] : ($line['discount_percent'] ?? 0));
 
         if ($productId <= 0 || ($ctnQty <= 0 && $packQty <= 0 && $pcsQty <= 0)) {
             continue;
@@ -117,8 +122,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $lineDisc = 0.0;
             $lineNet = $lineGross;
         } else {
-            $itemDiscPct = $discPct;
-            $lineDisc = ($lineGross * $itemDiscPct) / 100.0;
+            if ($hasDiscVal && $itemDiscountType === 'amount') {
+                $lineDisc = min($lineGross, round(max(0.0, $discInput), 2));
+                $itemDiscPct = $lineGross > 0 ? round(($lineDisc / $lineGross) * 100.0, 2) : 0.0;
+            } else {
+                $itemDiscPct = max(0.0, min(100.0, $discInput));
+                $lineDisc = round(($lineGross * $itemDiscPct) / 100.0, 2);
+            }
             $lineNet = $lineGross - $lineDisc;
             $discountTotal += $lineDisc;
         }
@@ -684,6 +694,17 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     <input class="form-check-input cursor-pointer" type="radio" name="discount_mode" id="discountModeSubtotal" value="subtotal" onchange="onDiscountModeChange()">
                                     <label class="form-check-label small fw-semibold cursor-pointer" for="discountModeSubtotal">Discount from subtotal</label>
                                 </div>
+                                <div id="itemDiscountTypeWrap" class="d-inline-flex align-items-center gap-2 border-start ps-3 ms-1">
+                                    <span class="small fw-bold text-secondary">By:</span>
+                                    <div class="form-check form-check-inline m-0">
+                                        <input class="form-check-input cursor-pointer" type="radio" name="item_discount_type" id="itemDiscTypeAmount" value="amount" checked onchange="onItemDiscountTypeChange()">
+                                        <label class="form-check-label small fw-semibold cursor-pointer" for="itemDiscTypeAmount">Amount (<?= DEFAULT_CURRENCY ?>)</label>
+                                    </div>
+                                    <div class="form-check form-check-inline m-0">
+                                        <input class="form-check-input cursor-pointer" type="radio" name="item_discount_type" id="itemDiscTypePercent" value="percent" onchange="onItemDiscountTypeChange()">
+                                        <label class="form-check-label small fw-semibold cursor-pointer" for="itemDiscTypePercent">Percentage (%)</label>
+                                    </div>
+                                </div>
                                 <div class="form-check form-switch m-0 d-inline-flex align-items-center gap-2 border-start ps-3 ms-2">
                                     <input class="form-check-input cursor-pointer" type="checkbox" role="switch" name="free_loose_pieces" id="freeLoosePiecesToggle" value="1" onchange="onFreeLoosePiecesChange()">
                                     <label class="form-check-label small fw-bold text-success cursor-pointer" for="freeLoosePiecesToggle" title="Trade Scheme: Loose pieces will be free (Rs 0) in bill total, but will be dispatched on load form">
@@ -693,13 +714,13 @@ require_once INCLUDES_PATH . '/topbar.php';
                             </div>
                             <div id="subtotalDiscountInputs" class="d-none align-items-center gap-2">
                                 <span class="small fw-bold text-navy">Subtotal Disc:</span>
+                                <div class="input-group input-group-sm" style="width: 140px;">
+                                    <span class="input-group-text small"><?= DEFAULT_CURRENCY ?></span>
+                                    <input type="number" step="0.01" min="0" name="subtotal_discount_amount" id="subtotalDiscountAmount" class="form-control form-control-sm text-end" placeholder="0.00" oninput="onSubtotalAmountChange()">
+                                </div>
                                 <div class="input-group input-group-sm" style="width: 110px;">
                                     <input type="number" step="0.01" min="0" max="100" name="subtotal_discount_percent" id="subtotalDiscountPercent" class="form-control form-control-sm text-end" placeholder="0" oninput="onSubtotalPercentChange()">
                                     <span class="input-group-text small">%</span>
-                                </div>
-                                <div class="input-group input-group-sm" style="width: 140px;">
-                                    <span class="input-group-text small">Rs</span>
-                                    <input type="number" step="0.01" min="0" name="subtotal_discount_amount" id="subtotalDiscountAmount" class="form-control form-control-sm text-end" placeholder="0.00" oninput="onSubtotalAmountChange()">
                                 </div>
                             </div>
                         </div>
@@ -713,8 +734,8 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         <th style="width: 10%;" class="text-center">Ctn Qty</th>
                                         <th style="width: 9%;" class="text-center">Packs</th>
                                         <th style="width: 9%;" class="text-center">Extra Pcs</th>
-                                        <th style="width: 15%;" class="text-end">Rate</th>
-                                        <th style="width: 8%;" class="text-end">Disc %</th>
+                                        <th style="width: 14%;" class="text-end">Rate</th>
+                                        <th style="width: 9%;" class="text-end" id="discColHeader">Disc (<?= DEFAULT_CURRENCY ?>)</th>
                                         <th style="width: 12%;" class="text-end">Line Total</th>
                                         <th style="width: 30px;" class="text-center"></th>
                                     </tr>
@@ -930,9 +951,47 @@ function getDiscountMode() {
     return radio ? radio.value : 'item_rate';
 }
 
+function getItemDiscountType() {
+    const radio = document.querySelector('input[name="item_discount_type"]:checked');
+    return radio ? radio.value : 'amount';
+}
+
+function calculateLineDiscount(item, lineGross, mode) {
+    if (mode === 'subtotal') return 0;
+    if (getItemDiscountType() === 'amount') {
+        return Math.min(lineGross, Math.max(0, parseFloat(item.discount_amount) || 0));
+    }
+    const pct = Math.max(0, Math.min(100, parseFloat(item.discount_percent) || 0));
+    return Math.min(lineGross, (lineGross * pct) / 100.0);
+}
+
+function onItemDiscountTypeChange() {
+    const discType = getItemDiscountType();
+    const hdr = document.getElementById('discColHeader');
+    if (hdr) {
+        hdr.innerText = discType === 'percent' ? 'Disc %' : 'Disc (<?= DEFAULT_CURRENCY ?>)';
+    }
+    Object.keys(invoiceItems).forEach(productId => {
+        const item = invoiceItems[productId];
+        const inp = document.getElementById('inv_disc_' + productId);
+        if (inp) {
+            if (discType === 'percent') {
+                inp.max = '100';
+                inp.value = item.discount_percent || 0;
+            } else {
+                inp.removeAttribute('max');
+                inp.value = item.discount_amount || 0;
+            }
+        }
+    });
+    recalculateAllRows();
+    recalculateInvoiceSummary();
+}
+
 function onDiscountModeChange() {
     const mode = getDiscountMode();
     const subtotalBox = document.getElementById('subtotalDiscountInputs');
+    const discTypeWrap = document.getElementById('itemDiscountTypeWrap');
     const discInps = document.querySelectorAll('#invoiceTable input[id^="inv_disc_"]');
     const lblSummary = document.getElementById('lblSummaryDiscount');
 
@@ -940,6 +999,10 @@ function onDiscountModeChange() {
         if (subtotalBox) {
             subtotalBox.classList.remove('d-none');
             subtotalBox.classList.add('d-flex');
+        }
+        if (discTypeWrap) {
+            discTypeWrap.classList.add('opacity-50');
+            discTypeWrap.querySelectorAll('input').forEach(r => r.disabled = true);
         }
         discInps.forEach(inp => {
             inp.disabled = true;
@@ -949,15 +1012,19 @@ function onDiscountModeChange() {
         if (lblSummary) lblSummary.innerText = 'Subtotal Discount';
         const pctEl = document.getElementById('subtotalDiscountPercent');
         const amtEl = document.getElementById('subtotalDiscountAmount');
-        if (parseFloat(pctEl?.value) > 0) {
-            onSubtotalPercentChange();
-        } else if (parseFloat(amtEl?.value) > 0) {
+        if (parseFloat(amtEl?.value) > 0) {
             onSubtotalAmountChange();
+        } else if (parseFloat(pctEl?.value) > 0) {
+            onSubtotalPercentChange();
         }
     } else {
         if (subtotalBox) {
             subtotalBox.classList.remove('d-flex');
             subtotalBox.classList.add('d-none');
+        }
+        if (discTypeWrap) {
+            discTypeWrap.classList.remove('opacity-50');
+            discTypeWrap.querySelectorAll('input').forEach(r => r.disabled = false);
         }
         discInps.forEach(inp => {
             inp.disabled = false;
@@ -1046,7 +1113,7 @@ function recalculateAllRows() {
     Object.keys(invoiceItems).forEach(productId => {
         const item = invoiceItems[productId];
         const lineGross = calculateInvoiceLineGross(item);
-        const lineDisc = (mode === 'subtotal') ? 0 : ((lineGross * item.discount_percent) / 100.0);
+        const lineDisc = calculateLineDiscount(item, lineGross, mode);
         item.line_total = lineGross - lineDisc;
 
         const lblTotal = document.getElementById('inv_lbl_total_' + productId);
@@ -1211,6 +1278,7 @@ function addProductToInvoice(productId) {
             pcs_qty: 0,
             rate: rate,
             discount_percent: 0,
+            discount_amount: 0,
             line_total: rate
         };
 
@@ -1347,9 +1415,9 @@ function renderNewInvoiceRow(productId) {
             <span class="small text-muted" id="inv_lbl_rate_unit_${productId}" style="font-size: 10px;">/ ${item.unit === 'pcs' ? 'Piece' : (item.unit === 'pack' ? 'Pack' : 'Carton')}</span>
         </td>
         <td class="text-end">
-            <input type="number" step="0.01" name="items[${idx}][discount_percent]" id="inv_disc_${productId}" 
+            <input type="number" step="0.01" min="0" name="items[${idx}][discount_value]" id="inv_disc_${productId}" 
                    class="form-control form-control-sm text-end pos-cart-input" 
-                   value="${item.discount_percent}" 
+                   value="${getItemDiscountType() === 'percent' ? item.discount_percent : item.discount_amount}" 
                    oninput="onInvoiceRowChange(${productId})">
         </td>
         <td class="text-end fw-bold text-navy" id="inv_lbl_total_${productId}">
@@ -1391,12 +1459,18 @@ function updateInvoiceRow(productId) {
     if (inputPcs) inputPcs.value = item.pcs_qty;
     if (inputUnit) inputUnit.value = item.unit || 'ctn';
     if (inputRate) inputRate.value = item.rate.toFixed(2);
-    if (inputDisc) inputDisc.value = item.discount_percent;
+    if (inputDisc) inputDisc.value = getItemDiscountType() === 'percent' ? item.discount_percent : item.discount_amount;
     if (lblRateUnit) lblRateUnit.innerText = '/ ' + (item.unit === 'pcs' ? 'Piece' : (item.unit === 'pack' ? 'Pack' : 'Carton'));
 
     const lineGross = calculateInvoiceLineGross(item);
     const mode = getDiscountMode();
-    const lineDisc  = (mode === 'subtotal') ? 0 : ((lineGross * item.discount_percent) / 100.0);
+    if (getItemDiscountType() === 'amount') {
+        const effDisc = Math.min(lineGross, Math.max(0, parseFloat(item.discount_amount) || 0));
+        item.discount_percent = lineGross > 0 ? Math.round((effDisc / lineGross) * 10000) / 100 : 0;
+    } else {
+        item.discount_amount = Math.round(((lineGross * (parseFloat(item.discount_percent) || 0)) / 100.0) * 100) / 100;
+    }
+    const lineDisc  = calculateLineDiscount(item, lineGross, mode);
     item.line_total = lineGross - lineDisc;
 
     if (lblTotal) {
@@ -1418,7 +1492,6 @@ function onInvoiceRowChange(productId) {
     item.pack_qty = packVal;
     item.pcs_qty = pcsVal;
     item.rate = rateVal;
-    item.discount_percent = discVal;
 
     // Keep carton_rate, pack_rate, and piece_rate in sync if rate input was edited
     if (item.unit === 'pcs') {
@@ -1467,7 +1540,15 @@ function onInvoiceRowChange(productId) {
 
     const lineGross = calculateInvoiceLineGross(item);
     const mode = getDiscountMode();
-    const lineDisc  = (mode === 'subtotal') ? 0 : ((lineGross * item.discount_percent) / 100.0);
+    if (getItemDiscountType() === 'amount') {
+        item.discount_amount = Math.max(0, discVal);
+        const effDisc = Math.min(lineGross, item.discount_amount);
+        item.discount_percent = lineGross > 0 ? Math.round((effDisc / lineGross) * 10000) / 100 : 0;
+    } else {
+        item.discount_percent = Math.max(0, Math.min(100, discVal));
+        item.discount_amount = Math.round(((lineGross * item.discount_percent) / 100.0) * 100) / 100;
+    }
+    const lineDisc  = calculateLineDiscount(item, lineGross, mode);
     item.line_total = lineGross - lineDisc;
 
     const lblTotal = document.getElementById('inv_lbl_total_' + productId);
@@ -1562,7 +1643,7 @@ function recalculateInvoiceSummary() {
         totalPieces  += item.pcs_qty;
 
         const lineGross = calculateInvoiceLineGross(item);
-        const lineDisc  = (mode === 'subtotal') ? 0 : ((lineGross * item.discount_percent) / 100.0);
+        const lineDisc  = calculateLineDiscount(item, lineGross, mode);
 
         grossAmount += lineGross;
         itemDiscSum += lineDisc;
