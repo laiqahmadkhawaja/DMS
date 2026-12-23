@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.net.http.SslError
@@ -12,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.Settings
 import android.util.Base64
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -26,25 +28,48 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import org.json.JSONObject
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var web: WebView
     private lateinit var swipeRefresh: SwipeRefreshLayout
     private var fileCallback: ValueCallback<Array<Uri>>? = null
+    @Volatile
+    private var jsChildCanScrollUp: Boolean = false
 
     private val startUrl = "https://mobile.darearqamgrw.io/azeementerprises/"
     private val allowedHost = "mobile.darearqamgrw.io"
+    private val updateCheckUrl = "https://github.com/laiqahmadkhawaja/DMS/releases/download/latest-apk/version.json"
     private val keepInsideApp = false
+    private var pendingUpdateApkUrl: String? = null
+    private var pendingUpdateVersionName: String? = null
+
+    private val unknownSourcesLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val url = pendingUpdateApkUrl
+        val vName = pendingUpdateVersionName ?: ""
+        pendingUpdateApkUrl = null
+        pendingUpdateVersionName = null
+        if (url != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls())) {
+            downloadAndInstallApk(url, vName)
+        }
+    }
 
     private val chooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
@@ -127,7 +152,8 @@ class MainActivity : AppCompatActivity() {
 
         web.addJavascriptInterface(WebAppInterface(), "AndroidDownloader")
 
-        swipeRefresh.setOnChildScrollUpCallback { _, _ -> web.scrollY > 0 }
+        swipeRefresh.setDistanceToTriggerSync(260)
+        swipeRefresh.setOnChildScrollUpCallback { _, _ -> web.scrollY > 0 || jsChildCanScrollUp }
         swipeRefresh.setOnRefreshListener { web.reload() }
 
         web.setDownloadListener { url, _, _, _, _ ->
@@ -152,10 +178,43 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 swipeRefresh.isRefreshing = false
+                jsChildCanScrollUp = false
                 CookieManager.getInstance().flush()
                 
                 web.evaluateJavascript("""
                     (function() {
+                        if (!window.hasSwipeScrollTrackerInstalled) {
+                            window.hasSwipeScrollTrackerInstalled = true;
+                            var lastScrollFlag = null;
+                            var checkScrolled = function(target) {
+                                var scrolled = ((window.scrollY || document.documentElement.scrollTop || (document.body ? document.body.scrollTop : 0) || 0) > 1);
+                                if (!scrolled && target && target.nodeType === 1) {
+                                    var el = target;
+                                    while (el && el !== document.documentElement) {
+                                        if (el.scrollTop > 1) { scrolled = true; break; }
+                                        el = el.parentElement;
+                                    }
+                                }
+                                if (!scrolled) {
+                                    var scrollers = document.querySelectorAll('.dms-content, .dms-sidebar-nav, .dms-drawer-body, .modal-body, .sheet-container, .table-responsive');
+                                    for (var i = 0; i < scrollers.length; i++) {
+                                        if (scrollers[i].scrollTop > 1) { scrolled = true; break; }
+                                    }
+                                }
+                                if (!scrolled && document.querySelector('.modal-sheet.show, .modal.show, .dms-drawer.open')) {
+                                    scrolled = true;
+                                }
+                                if (scrolled !== lastScrollFlag) {
+                                    lastScrollFlag = scrolled;
+                                    if (window.AndroidDownloader && typeof window.AndroidDownloader.setChildScrolled === 'function') {
+                                        window.AndroidDownloader.setChildScrolled(scrolled);
+                                    }
+                                }
+                            };
+                            document.addEventListener('scroll', function(e) { checkScrolled(e.target); }, true);
+                            document.addEventListener('touchstart', function(e) { checkScrolled(e.target); }, { capture: true, passive: true });
+                            checkScrolled(document.body);
+                        }
                         if (window.hasDownloaderInstalled) return;
                         window.hasDownloaderInstalled = true;
                         document.addEventListener('click', function(e) {
@@ -250,9 +309,15 @@ class MainActivity : AppCompatActivity() {
         } else {
             web.restoreState(savedInstanceState)
         }
+        checkForAppUpdate()
     }
 
     inner class WebAppInterface {
+        @JavascriptInterface
+        fun setChildScrolled(scrolled: Boolean) {
+            jsChildCanScrollUp = scrolled
+        }
+
         @JavascriptInterface
         fun downloadBase64(filename: String, base64Data: String) {
             saveAndOptionallyShareBase64(filename, base64Data, filename.endsWith(".pdf", ignoreCase = true))
@@ -329,6 +394,194 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun getInstalledVersionCode(): Long {
+        return try {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(packageName, 0)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+        } catch (e: Exception) {
+            1L
+        }
+    }
+
+    private fun isTrustedUpdateUrl(url: String): Boolean {
+        return url.startsWith("https://github.com/laiqahmadkhawaja/DMS/")
+            || url.startsWith("https://objects.githubusercontent.com/")
+            || url.startsWith("https://release-assets.githubusercontent.com/")
+            || url.startsWith("https://mobile.darearqamgrw.io/")
+    }
+
+    private fun openConnectionFollowingRedirects(rawUrl: String): HttpURLConnection {
+        var currentUrl = rawUrl
+        for (hop in 0 until 5) {
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 10000
+                readTimeout = 20000
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/json,application/vnd.android.package-archive,*/*")
+            }
+            val code = conn.responseCode
+            if (code == HttpURLConnection.HTTP_MOVED_TEMP
+                || code == HttpURLConnection.HTTP_MOVED_PERM
+                || code == HttpURLConnection.HTTP_SEE_OTHER
+                || code == 307
+                || code == 308
+            ) {
+                val loc = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (loc.isNullOrBlank() || !isTrustedUpdateUrl(loc)) {
+                    throw SecurityException("Untrusted or empty redirect")
+                }
+                currentUrl = loc
+                continue
+            }
+            return conn
+        }
+        throw IllegalStateException("Too many redirects")
+    }
+
+    private fun checkForAppUpdate() {
+        val currentCode = getInstalledVersionCode()
+        Thread {
+            try {
+                val conn = openConnectionFollowingRedirects(updateCheckUrl)
+                if (conn.responseCode != 200) {
+                    conn.disconnect()
+                    return@Thread
+                }
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+
+                val json = JSONObject(body)
+                val remoteCode = json.optLong("versionCode", 0L)
+                val remoteName = json.optString("versionName", remoteCode.toString())
+                val apkUrl = json.optString("apkUrl", "")
+                val notes = json.optString("notes", "Latest bug fixes and improvements.")
+
+                if (remoteCode > currentCode && apkUrl.isNotBlank() && isTrustedUpdateUrl(apkUrl)) {
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("New App Update Available (v$remoteName)")
+                            .setMessage("$notes\n\nTap 'Update Now' to download and install automatically.")
+                            .setPositiveButton("Update Now") { _, _ ->
+                                startUpdateFlow(apkUrl, remoteName)
+                            }
+                            .setNegativeButton("Later", null)
+                            .show()
+                    }
+                }
+            } catch (_: Exception) {
+                // Silent if offline or release not yet published
+            }
+        }.start()
+    }
+
+    private fun startUpdateFlow(apkUrl: String, versionName: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            pendingUpdateApkUrl = apkUrl
+            pendingUpdateVersionName = versionName
+            Toast.makeText(this, "Enable 'Allow from this source' for app updates", Toast.LENGTH_LONG).show()
+            val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+            unknownSourcesLauncher.launch(intent)
+            return
+        }
+        downloadAndInstallApk(apkUrl, versionName)
+    }
+
+    private fun downloadAndInstallApk(apkUrl: String, versionName: String) {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(56, 36, 56, 24)
+        }
+        val statusText = TextView(this).apply {
+            text = "Downloading update v$versionName..."
+            textSize = 14f
+        }
+        val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            max = 100
+        }
+        container.addView(statusText)
+        container.addView(progressBar)
+
+        val progressDialog = AlertDialog.Builder(this)
+            .setTitle("Updating App")
+            .setView(container)
+            .setCancelable(false)
+            .create()
+        progressDialog.show()
+
+        Thread {
+            try {
+                val conn = openConnectionFollowingRedirects(apkUrl)
+                if (conn.responseCode != 200) {
+                    throw IllegalStateException("HTTP ${conn.responseCode}")
+                }
+                val totalBytes = conn.contentLengthLong
+                val exportDir = File(cacheDir, "exports").apply { if (!exists()) mkdirs() }
+                val apkFile = File(exportDir, "dms-update.apk")
+
+                BufferedInputStream(conn.inputStream).use { input ->
+                    FileOutputStream(apkFile).use { output ->
+                        val buf = ByteArray(8192)
+                        var downloaded = 0L
+                        var read: Int
+                        var firstChunk = true
+                        while (input.read(buf).also { read = it } != -1) {
+                            if (firstChunk) {
+                                firstChunk = false
+                                if (read < 2 || buf[0] != 0x50.toByte() || buf[1] != 0x4B.toByte()) {
+                                    throw IllegalStateException("Invalid APK package")
+                                }
+                            }
+                            output.write(buf, 0, read)
+                            downloaded += read
+                            if (totalBytes > 0) {
+                                val pct = ((downloaded * 100) / totalBytes).toInt().coerceIn(0, 100)
+                                runOnUiThread {
+                                    progressBar.isIndeterminate = false
+                                    progressBar.progress = pct
+                                    statusText.text = "Downloading v$versionName ($pct%)"
+                                }
+                            }
+                        }
+                    }
+                }
+                conn.disconnect()
+
+                if (apkFile.length() < 100_000L) {
+                    throw IllegalStateException("Incomplete APK download")
+                }
+
+                val apkUri = FileProvider.getUriForFile(
+                    this@MainActivity,
+                    "$packageName.fileprovider",
+                    apkFile
+                )
+
+                runOnUiThread {
+                    if (progressDialog.isShowing) progressDialog.dismiss()
+                    val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(apkUri, "application/vnd.android.package-archive")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(installIntent)
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+                runOnUiThread {
+                    if (progressDialog.isShowing) progressDialog.dismiss()
+                    Toast.makeText(this@MainActivity, "Update failed: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

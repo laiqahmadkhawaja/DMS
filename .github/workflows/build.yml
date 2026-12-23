@@ -2,7 +2,17 @@ name: Build signed APK
 on:
   push:
     branches: [main, master]
+    paths:
+      - 'app/**'
+      - 'build.gradle.kts'
+      - 'gradle.properties'
+      - 'settings.gradle.kts'
+      - '.github/workflows/build.yml'
   workflow_dispatch:
+
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -15,6 +25,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+      - name: Set auto-incrementing APK version
+        run: |
+          VER_CODE=$((10 + GITHUB_RUN_NUMBER))
+          VER_NAME="1.0.${VER_CODE}"
+          echo "APP_VERSION_CODE=${VER_CODE}" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=${VER_NAME}" >> "$GITHUB_ENV"
       - name: Prepare signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -38,6 +54,37 @@ jobs:
           echo "KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
       - name: Build release APK
         run: gradle :app:assembleRelease --no-daemon
+      - name: Prepare release update bundle (dms-mobile.apk + version.json)
+        run: |
+          mkdir -p release_assets
+          APK_SRC=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+          cp "$APK_SRC" release_assets/dms-mobile.apk
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+          export COMMIT_MSG
+          python3 - <<'PY'
+          import json, os
+          data = {
+              "versionCode": int(os.environ["APP_VERSION_CODE"]),
+              "versionName": os.environ["APP_VERSION_NAME"],
+              "apkUrl": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/latest-apk/dms-mobile.apk",
+              "notes": os.environ.get("COMMIT_MSG", "Updated DMS Mobile App")
+          }
+          with open("release_assets/version.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2)
+          print(json.dumps(data, indent=2))
+          PY
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+      - name: Publish latest-apk GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view latest-apk >/dev/null 2>&1; then
+            gh release upload latest-apk release_assets/dms-mobile.apk release_assets/version.json --clobber
+            gh release edit latest-apk --title "DMS Mobile APK v${APP_VERSION_NAME}" --notes "Auto-built signed APK (versionCode ${APP_VERSION_CODE})"
+          else
+            gh release create latest-apk release_assets/dms-mobile.apk release_assets/version.json --target "${{ github.sha }}" --title "DMS Mobile APK v${APP_VERSION_NAME}" --notes "Auto-built signed APK (versionCode ${APP_VERSION_CODE})"
+          fi
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:

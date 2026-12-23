@@ -11,8 +11,10 @@ android {
         applicationId = "io.darearqamgrw.mobile.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        val envVerCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull()
+        val envVerName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
+        versionCode = envVerCode ?: 2
+        versionName = envVerName ?: "1.0.${versionCode}"
     }
 
     signingConfigs {
