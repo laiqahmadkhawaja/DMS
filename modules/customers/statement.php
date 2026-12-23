@@ -108,11 +108,37 @@ if ($viewMode === 'parties_credit') {
             <small class="text-muted">Master list of customer outstanding balances, credit terms, and shop addresses</small>
         </div>
         <div class="d-flex gap-2 no-print">
+            <button type="button" class="btn btn-sm btn-danger" onclick="exportPartiesCreditPdf('download', this)" title="Download Parties Credit Report as PDF">
+                <i class="bi bi-file-earmark-pdf me-1"></i> Download PDF
+            </button>
+            <button type="button" class="btn btn-sm btn-outline-danger" onclick="exportPartiesCreditPdf('share', this)" title="Share PDF via device share menu or download">
+                <i class="bi bi-share me-1"></i> Share PDF
+            </button>
             <button type="button" class="btn btn-sm btn-outline-secondary" onclick="window.print()">
                 <i class="bi bi-printer me-1"></i> Print List (F10)
             </button>
         </div>
     </div>
+    <script>
+    function exportPartiesCreditPdf(mode, btn) {
+        const dtInput = document.querySelector('.dms-dt-search, #partiesCreditTable_filter input');
+        const q = dtInput ? dtInput.value.trim() : '';
+        const params = new URLSearchParams({
+            mode: 'parties_credit',
+            area_id: <?= json_encode((int)$areaFilter) ?>,
+            booker_id: <?= json_encode((int)$bookerFilter) ?>,
+            balance_type: <?= json_encode((string)$balanceFilter) ?>
+        });
+        if (q) params.set('q', q);
+        window.dmsExportPdf({
+            url: <?= json_encode(APP_URL . '/modules/customers/export_pdf.php') ?> + '?' + params.toString(),
+            mode: mode,
+            filename: 'Parties_Credit_Report.pdf',
+            title: 'Parties Credit Report',
+            btn: btn
+        });
+    }
+    </script>
 
     <?php if ($scopedBookerId < 0): ?>
     <div class="alert alert-warning py-2 small mb-3 no-print">
@@ -341,16 +367,41 @@ require_once INCLUDES_PATH . '/topbar.php';
         <a href="<?= APP_URL ?>/modules/customers/statement.php?view=parties_credit" class="btn btn-sm btn-outline-primary">
             &larr; Parties Credit Summary
         </a>
-        <?php if ($selectedCust && function_exists('is_whatsapp_feature_enabled') && is_whatsapp_feature_enabled()): ?>
-            <button type="button" class="btn btn-sm btn-success" title="Send WhatsApp Statement via Open-WA" onclick="openWhatsAppDrawer({
-                customerId: <?= $selectedCust['id'] ?>,
-                phone: '<?= addslashes(htmlspecialchars($selectedCust['phone'] ?? '')) ?>',
-                recipientName: '<?= addslashes(htmlspecialchars($selectedCust['shop_name'] ?? '')) ?>',
-                title: 'WhatsApp Statement: <?= addslashes(htmlspecialchars($selectedCust['shop_name'])) ?>',
-                contextNote: 'Balance: <?= format_currency((float)$selectedCust['current_balance']) ?>'
-            })">
-                <i class="bi bi-whatsapp me-1"></i> WhatsApp Statement
+        <?php if ($selectedCust): ?>
+            <button type="button" class="btn btn-sm btn-danger" onclick="exportSingleLedgerPdf('download', this)" title="Download Customer Statement PDF">
+                <i class="bi bi-file-earmark-pdf me-1"></i> Download PDF
             </button>
+            <button type="button" class="btn btn-sm btn-outline-danger" onclick="exportSingleLedgerPdf('share', this)" title="Share PDF Statement">
+                <i class="bi bi-share me-1"></i> Share PDF
+            </button>
+            <?php if (function_exists('is_whatsapp_feature_enabled') && is_whatsapp_feature_enabled()): ?>
+                <button type="button" class="btn btn-sm btn-success" title="Send WhatsApp Statement via Open-WA" onclick="openWhatsAppDrawer({
+                    customerId: <?= $selectedCust['id'] ?>,
+                    phone: '<?= addslashes(htmlspecialchars($selectedCust['phone'] ?? '')) ?>',
+                    recipientName: '<?= addslashes(htmlspecialchars($selectedCust['shop_name'] ?? '')) ?>',
+                    title: 'WhatsApp Statement: <?= addslashes(htmlspecialchars($selectedCust['shop_name'])) ?>',
+                    contextNote: 'Balance: <?= format_currency((float)$selectedCust['current_balance']) ?>'
+                })">
+                    <i class="bi bi-whatsapp me-1"></i> WhatsApp Statement
+                </button>
+            <?php endif; ?>
+            <script>
+            function exportSingleLedgerPdf(mode, btn) {
+                const params = new URLSearchParams({
+                    mode: 'single',
+                    id: <?= json_encode((int)$selectedCust['id']) ?>,
+                    from_date: <?= json_encode((string)$fromDate) ?>,
+                    to_date: <?= json_encode((string)$toDate) ?>
+                });
+                window.dmsExportPdf({
+                    url: <?= json_encode(APP_URL . '/modules/customers/export_pdf.php') ?> + '?' + params.toString(),
+                    mode: mode,
+                    filename: 'Customer_Ledger_<?= (int)$selectedCust['id'] ?>.pdf',
+                    title: <?= json_encode('Account Statement - ' . (string)$selectedCust['shop_name']) ?>,
+                    btn: btn
+                });
+            }
+            </script>
         <?php endif; ?>
         <button type="button" class="btn btn-sm btn-outline-secondary" onclick="window.print()">
             <i class="bi bi-printer me-1"></i> Print Statement (F10)

@@ -1598,9 +1598,17 @@ $mobilePermissionsPayload = [
                     <h6 class="fw-bold mb-0"><i class="bi bi-journal-text text-primary me-1"></i> Customer Ledgers &amp; Balances</h6>
                     <small class="text-muted" style="font-size:11px;"><?= $mobIsBookerScoped ? 'Strictly showing customers linked to your Order Booker' : 'Search party khata &amp; live balances' ?></small>
                 </div>
-                <button class="btn btn-sm btn-outline-primary rounded-pill py-1 px-2" onclick="loadLedgerDirectory(true)" title="Refresh">
-                    <i class="bi bi-arrow-clockwise"></i>
-                </button>
+                <div class="d-flex gap-1 align-items-center flex-shrink-0">
+                    <button class="btn btn-xs btn-danger rounded-pill py-1 px-2" onclick="exportMobilePartiesCreditPdf('download', this)" title="Download Parties Credit PDF">
+                        <i class="bi bi-file-earmark-pdf me-1"></i>PDF
+                    </button>
+                    <button class="btn btn-xs btn-outline-danger rounded-pill py-1 px-2" onclick="exportMobilePartiesCreditPdf('share', this)" title="Share PDF">
+                        <i class="bi bi-share"></i>
+                    </button>
+                    <button class="btn btn-sm btn-outline-primary rounded-pill py-1 px-2" onclick="loadLedgerDirectory(true)" title="Refresh">
+                        <i class="bi bi-arrow-clockwise"></i>
+                    </button>
+                </div>
             </div>
 
             <div class="row g-2 mb-2">
@@ -1755,6 +1763,12 @@ $navCount = 1 + ($mobCanOrderBook ? 1 : 0) + ($mobCanCustomerLedger ? 1 : 0) + (
                 <small class="text-muted d-block text-truncate" id="mdlLedgerMeta">—</small>
             </div>
             <div class="d-flex align-items-center gap-1 flex-shrink-0">
+                <button type="button" class="btn btn-xs btn-danger" onclick="exportMobileSingleLedgerPdf('download', this)" title="Download Customer Ledger PDF">
+                    <i class="bi bi-file-earmark-pdf me-1"></i>PDF
+                </button>
+                <button type="button" class="btn btn-xs btn-outline-danger" onclick="exportMobileSingleLedgerPdf('share', this)" title="Share PDF">
+                    <i class="bi bi-share"></i>
+                </button>
                 <a href="#" target="_blank" rel="noopener" class="btn btn-xs btn-outline-secondary d-none" id="mdlLedgerErpLink" title="Open Printable Statement">
                     <i class="bi bi-printer"></i>
                 </a>
@@ -4543,6 +4557,92 @@ async function reloadCustomerLedgerModal() {
         console.error(err);
         bodyEl.innerHTML = '<div class="alert alert-danger small">Network error loading ledger entries.</div>';
     }
+}
+
+async function mobileExportPdf(url, mode = 'download', fallbackName = 'Statement.pdf', btn = null) {
+    let origHtml = '';
+    if (btn) {
+        origHtml = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+    }
+    const triggerDownload = (blob, name) => {
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = name;
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => {
+            URL.revokeObjectURL(blobUrl);
+            a.remove();
+        }, 4000);
+    };
+    try {
+        const res = await fetch(url, { credentials: 'same-origin' });
+        if (!res.ok) {
+            const msg = await res.text();
+            throw new Error(msg || ('PDF export error (' + res.status + ')'));
+        }
+        const filename = (res.headers.get('X-PDF-Filename') || fallbackName).trim();
+        const title    = (res.headers.get('X-PDF-Title') || 'Customer Statement').trim();
+        const rawBlob  = await res.blob();
+        const pdfBlob  = new Blob([rawBlob], { type: 'application/pdf' });
+
+        if (mode === 'share' && typeof File !== 'undefined' && navigator.share) {
+            const file = new File([pdfBlob], filename, { type: 'application/pdf' });
+            if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+                try {
+                    await navigator.share({ title, text: title, files: [file] });
+                    showToast('PDF shared successfully.');
+                    return;
+                } catch (e) {
+                    if (e && e.name === 'AbortError') return;
+                }
+            }
+        }
+        triggerDownload(pdfBlob, filename);
+        showToast(mode === 'share' ? `Saved PDF (${filename}) — share from Downloads.` : `Downloaded ${filename}`);
+    } catch (err) {
+        showToast(err && err.message ? err.message : 'Unable to export PDF.');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = origHtml;
+        }
+    }
+}
+
+function exportMobilePartiesCreditPdf(mode, btn) {
+    const areaId = parseInt(document.getElementById('ledgerAreaFilter')?.value || '0') || 0;
+    const q = (document.getElementById('ledgerCustSearchInput')?.value || '').trim();
+    const balMap = {
+        all: 'all_customers',
+        debtors: 'debit_only',
+        advance: 'credit_only',
+        zero: 'all_customers',
+    };
+    const qs = new URLSearchParams({
+        mode: 'parties_credit',
+        area_id: String(areaId),
+        balance_type: balMap[LEDGER_BAL_FILTER] || 'all_balances',
+    });
+    if (q) qs.set('q', q);
+    mobileExportPdf(`${APP_CONFIG.appUrl}/modules/customers/export_pdf.php?${qs.toString()}`, mode, 'Parties_Credit_Report.pdf', btn);
+}
+
+function exportMobileSingleLedgerPdf(mode, btn) {
+    if (ACTIVE_LEDGER_CUSTOMER_ID <= 0) return;
+    const fromDate = document.getElementById('mdlLedgerFromDate')?.value || '';
+    const toDate   = document.getElementById('mdlLedgerToDate')?.value || '';
+    const qs = new URLSearchParams({
+        mode: 'single',
+        id: String(ACTIVE_LEDGER_CUSTOMER_ID),
+    });
+    if (fromDate) qs.set('from_date', fromDate);
+    if (toDate) qs.set('to_date', toDate);
+    mobileExportPdf(`${APP_CONFIG.appUrl}/modules/customers/export_pdf.php?${qs.toString()}`, mode, `Customer_Ledger_${ACTIVE_LEDGER_CUSTOMER_ID}.pdf`, btn);
 }
 </script>
 <?php

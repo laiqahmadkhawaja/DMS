@@ -6,17 +6,21 @@ import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Base64
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -26,8 +30,6 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import java.io.File
 import java.io.FileOutputStream
@@ -70,36 +72,60 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         
         val rootLayout = FrameLayout(this)
-        rootLayout.setBackgroundColor(Color.parseColor("#1a66ff"))
+        rootLayout.setBackgroundColor(Color.parseColor("#0f1e36"))
 
-        swipeRefresh = SwipeRefreshLayout(this)
-        web = WebView(this)
-        swipeRefresh.addView(web)
-        rootLayout.addView(swipeRefresh, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        swipeRefresh = SwipeRefreshLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#0f1e36"))
+        }
+        web = WebView(this).apply {
+            setBackgroundColor(Color.parseColor("#0f1e36"))
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        swipeRefresh.addView(
+            web,
+            ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        rootLayout.addView(
+            swipeRefresh,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
 
         setContentView(rootLayout)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        val controller = WindowInsetsControllerCompat(window, window.decorView)
-        controller.hide(WindowInsetsCompat.Type.systemBars())
-        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        WindowCompat.setDecorFitsSystemWindows(window, true)
+
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(web, true)
+
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
+            databaseEnabled = true
+            javaScriptCanOpenWindowsAutomatically = true
             allowFileAccess = true
             allowContentAccess = true
             allowFileAccessFromFileURLs = true
             allowUniversalAccessFromFileURLs = true
             setSupportMultipleWindows(false)
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            
+
             useWideViewPort = true
             loadWithOverviewMode = true
             mediaPlaybackRequiresUserGesture = false
-            userAgentString = userAgentString.replace("Android", "Mobile")
         }
 
         web.addJavascriptInterface(WebAppInterface(), "AndroidDownloader")
 
+        swipeRefresh.setOnChildScrollUpCallback { _, _ -> web.scrollY > 0 }
         swipeRefresh.setOnRefreshListener { web.reload() }
 
         web.setDownloadListener { url, _, _, _, _ ->
@@ -124,6 +150,7 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 swipeRefresh.isRefreshing = false
+                CookieManager.getInstance().flush()
                 
                 web.evaluateJavascript("""
                     (function() {
@@ -152,8 +179,32 @@ class MainActivity : AppCompatActivity() {
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame) {
+                    swipeRefresh.isRefreshing = false
                     view.loadUrl("file:///android_asset/offline.html")
                 }
+            }
+
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+                if (request.isForMainFrame && errorResponse.statusCode >= 500) {
+                    swipeRefresh.isRefreshing = false
+                }
+            }
+
+            override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+                handler.cancel()
+                swipeRefresh.isRefreshing = false
+                val errHtml = """
+                    <!doctype html>
+                    <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+                    <title>Connection Security Error</title>
+                    <style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:sans-serif;background:#0f1e36;color:#f8fafc;text-align:center;padding:24px}
+                    .card{max-width:360px;background:#1a3158;padding:24px;border-radius:12px}
+                    a{display:inline-block;margin-top:16px;padding:12px 24px;border-radius:8px;background:#1a66ff;color:#fff;text-decoration:none;font-weight:600}</style></head>
+                    <body><div class="card"><h3>Secure Connection Issue</h3>
+                    <p style="font-size:14px;opacity:.9">Unable to verify HTTPS certificate (Code ${error.primaryError}). Check that your phone date &amp; time are correct and retry.</p>
+                    <a href="$startUrl">Retry</a></div></body></html>
+                """.trimIndent()
+                view.loadDataWithBaseURL(null, errHtml, "text/html", "utf-8", null)
             }
         }
 

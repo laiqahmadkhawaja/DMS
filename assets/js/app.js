@@ -1676,6 +1676,91 @@
         initTable: initSingleDmsDataTable
     };
 
+    /**
+     * Fetch a server-generated PDF blob and either share it natively (OS Share Sheet)
+     * or trigger download (with AndroidDownloader / browser Blob fallback).
+     */
+    window.dmsExportPdf = async function ({ url, mode = 'download', filename = 'Statement.pdf', title = 'Customer Statement PDF', btn = null }) {
+        if (!url) return;
+        let origHtml = '';
+        if (btn) {
+            origHtml = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>PDF...';
+        }
+
+        const triggerBlobDownload = (blob, dlName) => {
+            const blobUrl = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = blobUrl;
+            a.download = dlName;
+            a.style.display = 'none';
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(() => {
+                URL.revokeObjectURL(blobUrl);
+                a.remove();
+            }, 4000);
+        };
+
+        try {
+            const res = await fetch(url, { credentials: 'same-origin' });
+            if (!res.ok) {
+                const errText = await res.text();
+                throw new Error(errText || ('Failed to generate PDF (HTTP ' + res.status + ')'));
+            }
+
+            const hdrName = res.headers.get('X-PDF-Filename');
+            const hdrTitle = res.headers.get('X-PDF-Title');
+            const finalName = (hdrName && hdrName.trim()) ? hdrName.trim() : filename;
+            const finalTitle = (hdrTitle && hdrTitle.trim()) ? hdrTitle.trim() : title;
+            const rawBlob = await res.blob();
+            const pdfBlob = new Blob([rawBlob], { type: 'application/pdf' });
+
+            if (mode === 'share' && typeof File !== 'undefined' && navigator.share) {
+                const pdfFile = new File([pdfBlob], finalName, { type: 'application/pdf' });
+                if (!navigator.canShare || navigator.canShare({ files: [pdfFile] })) {
+                    try {
+                        await navigator.share({
+                            title: finalTitle,
+                            text: finalTitle,
+                            files: [pdfFile],
+                        });
+                        if (typeof window.showToast === 'function') {
+                            window.showToast('PDF shared successfully.', 'success');
+                        }
+                        return;
+                    } catch (shareErr) {
+                        if (shareErr && shareErr.name === 'AbortError') {
+                            return; // User cancelled share sheet
+                        }
+                    }
+                }
+            }
+
+            triggerBlobDownload(pdfBlob, finalName);
+            if (typeof window.showToast === 'function') {
+                window.showToast(
+                    mode === 'share'
+                        ? 'PDF downloaded (' + finalName + ') — attach/share it from Downloads.'
+                        : 'PDF downloaded: ' + finalName,
+                    'success'
+                );
+            }
+        } catch (err) {
+            if (typeof window.showToast === 'function') {
+                window.showToast(err && err.message ? err.message : 'Unable to generate PDF.', 'danger');
+            } else {
+                alert(err && err.message ? err.message : 'Unable to generate PDF.');
+            }
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = origHtml;
+            }
+        }
+    };
+
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', () => {
             initSidebarCollapse();

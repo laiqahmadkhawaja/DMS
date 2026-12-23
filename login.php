@@ -51,9 +51,15 @@ $pageTitle = 'Sign In — ' . APP_NAME;
     <link rel="stylesheet" href="<?= APP_URL ?>/assets/icons/bootstrap-icons.css">
     <link rel="stylesheet" href="<?= APP_URL ?>/assets/css/app.css">
     <style>
+        html, body {
+            height: 100%;
+            margin: 0;
+        }
         body {
             background: linear-gradient(135deg, #0f1e36 0%, #1e3a6a 100%);
             min-height: 100vh;
+            min-height: 100dvh;
+            padding: 16px;
             display: flex;
             align-items: center;
             justify-content: center;
