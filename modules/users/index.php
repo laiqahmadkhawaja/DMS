@@ -61,12 +61,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (empty($fullName)) {
             $errors[] = "Full Name is required.";
         }
-        if ($email !== null) {
-            $dupEmail = db_fetch_one("SELECT id FROM users WHERE email = ? AND id != ? AND is_deleted = 0", [$email, $userId]);
-            if ($dupEmail) {
-                $errors[] = "Email address '{$email}' is already registered to another user.";
-            }
-        }
         if (empty($roleIds)) {
             $errors[] = "Please select at least one role.";
         }
@@ -136,12 +130,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if (empty($fullName)) {
             $errors[] = "Full Name is required.";
-        }
-        if ($email !== null) {
-            $dupEmail = db_fetch_one("SELECT id FROM users WHERE email = ? AND id != ? AND is_deleted = 0", [$email, $userId]);
-            if ($dupEmail) {
-                $errors[] = "Email address '{$email}' is already registered to another user.";
-            }
         }
         if (empty($roleIds)) {
             $errors[] = "Please assign at least one role.";
@@ -336,6 +324,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             $canErp = in_array('admin', $codes, true) || in_array('erp', $scopes, true) || in_array('both', $scopes, true);
                             $canMob = in_array('admin', $codes, true) || in_array('mobile', $scopes, true) || in_array('both', $scopes, true);
                             $roleIdsArr = array_values(array_filter(array_map('intval', explode(',', (string)$u['role_ids_csv']))));
+                            $needsBookerLink = (in_array('sro', $codes, true) || in_array('booker', $codes, true)) && empty($u['linked_booker_id']);
                             ?>
                             <tr>
                                 <td class="text-muted"><?= $idx + 1 ?></td>
@@ -366,6 +355,8 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <td>
                                     <?php if (!empty($u['linked_booker_name'])): ?>
                                         <div class="small"><span class="badge bg-warning-subtle text-dark border">Booker: <?= htmlspecialchars($u['linked_booker_name']) ?></span></div>
+                                    <?php elseif ($needsBookerLink): ?>
+                                        <div class="small"><span class="badge bg-danger-subtle text-danger border border-danger-subtle"><i class="bi bi-exclamation-triangle me-1"></i>Link Order Booker!</span></div>
                                     <?php endif; ?>
                                     <?php if (!empty($u['linked_salesman_name'])): ?>
                                         <div class="small mt-1"><span class="badge bg-info-subtle text-dark border">Salesman: <?= htmlspecialchars($u['linked_salesman_name']) ?></span></div>
@@ -514,7 +505,7 @@ require_once INCLUDES_PATH . '/topbar.php';
             </div>
             <div class="row g-2 mb-3">
                 <div class="col-md-6">
-                    <label class="form-label small fw-semibold">Link Order Booker (Optional)</label>
+                    <label class="form-label small fw-semibold">Link Order Booker (Required for SRO)</label>
                     <select name="linked_booker_id" class="form-select form-select-sm">
                         <option value="0">-- None --</option>
                         <?php foreach ($allBookers as $bk): ?>
@@ -593,7 +584,7 @@ require_once INCLUDES_PATH . '/topbar.php';
             </div>
             <div class="row g-2 mb-3">
                 <div class="col-md-6">
-                    <label class="form-label small fw-semibold">Link Order Booker</label>
+                    <label class="form-label small fw-semibold">Link Order Booker <span class="text-muted fw-normal">(Required for SRO)</span></label>
                     <select name="linked_booker_id" id="editLinkedBooker" class="form-select form-select-sm">
                         <option value="0">-- None --</option>
                         <?php foreach ($allBookers as $bk): ?>

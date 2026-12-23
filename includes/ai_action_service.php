@@ -616,7 +616,9 @@ function ai_tool_prepare_order_status_change(array $args, array $ctx, ?array &$p
 
     $where = ["1=1"];
     $params = [];
-    if (!empty($ctx['scoped_booker_id'])) {
+    if ((int)($ctx['scoped_booker_id'] ?? 0) < 0) {
+        $where[] = "1=0";
+    } elseif (!empty($ctx['scoped_booker_id'])) {
         $where[] = "o.booker_id = ?";
         $params[] = (int)$ctx['scoped_booker_id'];
     }
@@ -651,7 +653,9 @@ function ai_tool_prepare_order_status_change(array $args, array $ctx, ?array &$p
         // Fuzzy fallback on recent orders by shop name
         $poolWhere = ["o.order_date >= DATE_SUB(CURDATE(), INTERVAL 60 DAY)"];
         $poolParams = [];
-        if (!empty($ctx['scoped_booker_id'])) {
+        if ((int)($ctx['scoped_booker_id'] ?? 0) < 0) {
+            $poolWhere[] = "1=0";
+        } elseif (!empty($ctx['scoped_booker_id'])) {
             $poolWhere[] = "o.booker_id = ?";
             $poolParams[] = (int)$ctx['scoped_booker_id'];
         }
@@ -954,11 +958,11 @@ function ai_tool_prepare_customer_receipt(array $args, array $ctx, ?array &$pend
     // 1. Resolve Customer (exact/LIKE + fuzzy)
     $cWhere = ["c.is_deleted = 0"];
     $cParams = [];
-    if (!empty($ctx['scoped_booker_id'])) {
-        $bid = (int)$ctx['scoped_booker_id'];
-        $cWhere[] = "(c.booker_id = ? OR c.area_id IN (SELECT area_id FROM booker_areas WHERE booker_id = ?))";
-        $cParams[] = $bid;
-        $cParams[] = $bid;
+    if ((int)($ctx['scoped_booker_id'] ?? 0) < 0) {
+        $cWhere[] = "1=0";
+    } elseif (!empty($ctx['scoped_booker_id'])) {
+        $cWhere[] = "c.booker_id = ?";
+        $cParams[] = (int)$ctx['scoped_booker_id'];
     }
     $like = '%' . $custQuery . '%';
     $cWhere[] = "(c.shop_name LIKE ? OR c.customer_code LIKE ? OR c.phone LIKE ?)";
@@ -976,11 +980,11 @@ function ai_tool_prepare_customer_receipt(array $args, array $ctx, ?array &$pend
     if (empty($custMatches)) {
         $fWhere = ["c.is_deleted = 0"];
         $fParams = [];
-        if (!empty($ctx['scoped_booker_id'])) {
-            $bid = (int)$ctx['scoped_booker_id'];
-            $fWhere[] = "(c.booker_id = ? OR c.area_id IN (SELECT area_id FROM booker_areas WHERE booker_id = ?))";
-            $fParams[] = $bid;
-            $fParams[] = $bid;
+        if ((int)($ctx['scoped_booker_id'] ?? 0) < 0) {
+            $fWhere[] = "1=0";
+        } elseif (!empty($ctx['scoped_booker_id'])) {
+            $fWhere[] = "c.booker_id = ?";
+            $fParams[] = (int)$ctx['scoped_booker_id'];
         }
         $allC = db_fetch_all("
             SELECT c.id, c.customer_code, c.shop_name, c.owner_name, c.current_balance, a.area_name

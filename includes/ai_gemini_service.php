@@ -71,19 +71,24 @@ function ai_get_user_context(): array {
 
     $isAdmin = has_role('admin');
     $canErp = function_exists('can_access_erp') ? can_access_erp() : $isAdmin;
+    $isBookerScoped = function_exists('is_booker_scoped_user') && is_booker_scoped_user();
 
     $booker = null;
     $salesman = null;
-    if (in_array('booker', $roles, true) || !$canErp) {
+    if ($isBookerScoped) {
+        $booker = function_exists('get_scoped_booker_record') ? get_scoped_booker_record() : get_current_booker();
+    } elseif (in_array('booker', $roles, true) || !$canErp) {
         $booker = get_current_booker();
     }
-    if (in_array('salesman', $roles, true) || !$canErp) {
+    if (!$isBookerScoped && (in_array('salesman', $roles, true) || !$canErp)) {
         $salesman = get_current_salesman();
     }
 
-    // Field staff without ERP-wide reporting access are isolated to their own records
+    // Field staff / SRO without ERP-wide reporting access are isolated strictly to their linked booker
     $scopedBookerId = 0;
-    if (!$isAdmin && $booker && !has_any_permission(['reports_booker_sales', 'reports_sales', 'orders_view', 'customers_ledger'])) {
+    if ($isBookerScoped) {
+        $scopedBookerId = function_exists('get_scoped_booker_id') ? get_scoped_booker_id() : ($booker ? (int)$booker['id'] : -1);
+    } elseif (!$isAdmin && $booker && !has_any_permission(['reports_booker_sales', 'reports_sales', 'orders_view', 'customers_ledger'])) {
         $scopedBookerId = (int)$booker['id'];
     }
 
@@ -160,7 +165,7 @@ function ai_get_allowed_tools(array $ctx): array {
     }
 
     // 2. Customer Ledger / Udhaar Lookup
-    if ($isAdmin || has_any_permission(['customers_view', 'customers_ledger', 'recovery_view', 'orders_create', 'mobile_order_book', 'mobile_recovery', 'sales_invoices_view'])) {
+    if ($isAdmin || has_any_permission(['customers_view', 'customers_statement', 'customers_ledger', 'mobile_customer_ledger', 'recovery_view', 'orders_create', 'mobile_order_book', 'mobile_recovery', 'sales_invoices_view'])) {
         $tools['lookup_customer_ledger'] = [
             'name'        => 'lookup_customer_ledger',
             'description' => 'Search customers/shops by name, code, owner, or phone to inspect current ledger balance (udhaar), OR leave query empty to get the authoritative Total Market Credit summary (matching the Parties Credit & Aging Report) plus top receivable shops.',
@@ -1548,7 +1553,10 @@ function ai_tool_sales_summary(array $args, array $ctx): array {
     $params = [$from, $to];
     $scopeLabel = 'Company-wide';
 
-    if ($ctx['scoped_booker_id'] > 0) {
+    if ($ctx['scoped_booker_id'] < 0) {
+        $where[] = "1=0";
+        $scopeLabel = 'Unlinked SRO / Order Booker (Restricted)';
+    } elseif ($ctx['scoped_booker_id'] > 0) {
         $where[] = "si.booker_id = ?";
         $params[] = $ctx['scoped_booker_id'];
         $scopeLabel = 'Booker: ' . $ctx['booker_name'];
@@ -1572,7 +1580,9 @@ function ai_tool_sales_summary(array $args, array $ctx): array {
 
     $ordersWhere = ["o.order_date BETWEEN ? AND ?", "o.status != 'cancelled'"];
     $ordersParams = [$from, $to];
-    if ($ctx['scoped_booker_id'] > 0) {
+    if ($ctx['scoped_booker_id'] < 0) {
+        $ordersWhere[] = "1=0";
+    } elseif ($ctx['scoped_booker_id'] > 0) {
         $ordersWhere[] = "o.booker_id = ?";
         $ordersParams[] = $ctx['scoped_booker_id'];
     } elseif ($ctx['scoped_salesman_id'] > 0) {
@@ -1638,11 +1648,11 @@ function ai_tool_customer_ledger(array $args, array $ctx): array {
 
     $scopeWhere = ["c.is_deleted = 0"];
     $scopeParams = [];
-    if ($ctx['scoped_booker_id'] > 0) {
-        $bid = $ctx['scoped_booker_id'];
-        $scopeWhere[] = "(c.booker_id = ? OR c.area_id IN (SELECT area_id FROM booker_areas WHERE booker_id = ?))";
-        $scopeParams[] = $bid;
-        $scopeParams[] = $bid;
+    if ($ctx['scoped_booker_id'] < 0) {
+        $scopeWhere[] = "1=0";
+    } elseif ($ctx['scoped_booker_id'] > 0) {
+        $scopeWhere[] = "c.booker_id = ?";
+        $scopeParams[] = (int)$ctx['scoped_booker_id'];
     }
 
     // Authoritative Market Credit Summary matching modules/reports/customer_aging.php (current_balance >= 1)
@@ -1701,11 +1711,11 @@ function ai_tool_customer_ledger(array $args, array $ctx): array {
     if (empty($rows) && $q !== '') {
         $fWhere = ["c.is_deleted = 0"];
         $fParams = [];
-        if ($ctx['scoped_booker_id'] > 0) {
-            $bid = $ctx['scoped_booker_id'];
-            $fWhere[] = "(c.booker_id = ? OR c.area_id IN (SELECT area_id FROM booker_areas WHERE booker_id = ?))";
-            $fParams[] = $bid;
-            $fParams[] = $bid;
+        if ($ctx['scoped_booker_id'] < 0) {
+            $fWhere[] = "1=0";
+        } elseif ($ctx['scoped_booker_id'] > 0) {
+            $fWhere[] = "c.booker_id = ?";
+            $fParams[] = (int)$ctx['scoped_booker_id'];
         }
         $allCusts = db_fetch_all("
             SELECT c.id, c.customer_code, c.shop_name, c.owner_name, c.phone, c.credit_limit,
@@ -1791,7 +1801,9 @@ function ai_tool_booker_performance(array $args, array $ctx): array {
     $where = ["b.is_deleted = 0", "b.is_active = 1"];
     $params = [];
 
-    if ($ctx['scoped_booker_id'] > 0) {
+    if ($ctx['scoped_booker_id'] < 0) {
+        $where[] = "1=0";
+    } elseif ($ctx['scoped_booker_id'] > 0) {
         $where[] = "b.id = ?";
         $params[] = $ctx['scoped_booker_id'];
     } elseif ($bookerQuery !== '') {
@@ -2319,7 +2331,9 @@ function ai_tool_orders_and_invoices(array $args, array $ctx): array {
             $op[] = $from;
             $op[] = $to;
         }
-        if ($ctx['scoped_booker_id'] > 0) {
+        if ($ctx['scoped_booker_id'] < 0) {
+            $ow[] = "1=0";
+        } elseif ($ctx['scoped_booker_id'] > 0) {
             $ow[] = "o.booker_id = ?";
             $op[] = $ctx['scoped_booker_id'];
         }
@@ -2360,7 +2374,9 @@ function ai_tool_orders_and_invoices(array $args, array $ctx): array {
             $ip[] = $from;
             $ip[] = $to;
         }
-        if ($ctx['scoped_booker_id'] > 0) {
+        if ($ctx['scoped_booker_id'] < 0) {
+            $iw[] = "1=0";
+        } elseif ($ctx['scoped_booker_id'] > 0) {
             $iw[] = "si.booker_id = ?";
             $ip[] = $ctx['scoped_booker_id'];
         } elseif ($ctx['scoped_salesman_id'] > 0) {
@@ -2511,7 +2527,10 @@ function ai_tool_returns_and_salesman_summary(array $args, array $ctx): array {
     $siWhere = ["si.status IN ('finalized', 'settled')", "si.invoice_date BETWEEN ? AND ?"];
     $siParams = [$from, $to];
 
-    if ($ctx['scoped_booker_id'] > 0) {
+    if ($ctx['scoped_booker_id'] < 0) {
+        $srWhere[] = "1=0";
+        $siWhere[] = "1=0";
+    } elseif ($ctx['scoped_booker_id'] > 0) {
         $srWhere[] = "COALESCE(si.booker_id, c.booker_id) = ?";
         $srParams[] = $ctx['scoped_booker_id'];
         $siWhere[] = "si.booker_id = ?";
@@ -2603,7 +2622,9 @@ function ai_tool_returns_and_salesman_summary(array $args, array $ctx): array {
     if ($ctx['scoped_salesman_id'] === 0) {
         $bkWhere = ["b.is_deleted = 0"];
         $bkParams = [$from, $to, $from, $to];
-        if ($ctx['scoped_booker_id'] > 0) {
+        if ($ctx['scoped_booker_id'] < 0) {
+            $bkWhere[] = "1=0";
+        } elseif ($ctx['scoped_booker_id'] > 0) {
             $bkWhere[] = "b.id = ?";
             $bkParams[] = $ctx['scoped_booker_id'];
         }
@@ -2913,11 +2934,11 @@ function ai_tool_prepare_draft_order(array $args, array $ctx, ?array &$pendingDr
     // 1. Resolve Customer
     $cWhere = ["c.is_deleted = 0", "c.is_active = 1"];
     $cParams = [];
-    if ($ctx['scoped_booker_id'] > 0) {
-        $bid = $ctx['scoped_booker_id'];
-        $cWhere[] = "(c.booker_id = ? OR c.area_id IN (SELECT area_id FROM booker_areas WHERE booker_id = ?))";
-        $cParams[] = $bid;
-        $cParams[] = $bid;
+    if ($ctx['scoped_booker_id'] < 0) {
+        $cWhere[] = "1=0";
+    } elseif ($ctx['scoped_booker_id'] > 0) {
+        $cWhere[] = "c.booker_id = ?";
+        $cParams[] = (int)$ctx['scoped_booker_id'];
     }
     $like = '%' . $customerQuery . '%';
     $cWhere[] = "(c.shop_name LIKE ? OR c.customer_code LIKE ? OR c.phone LIKE ?)";
@@ -2935,11 +2956,11 @@ function ai_tool_prepare_draft_order(array $args, array $ctx, ?array &$pendingDr
     if (empty($custMatches)) {
         $fWhere = ["c.is_deleted = 0", "c.is_active = 1"];
         $fParams = [];
-        if ($ctx['scoped_booker_id'] > 0) {
-            $bid = $ctx['scoped_booker_id'];
-            $fWhere[] = "(c.booker_id = ? OR c.area_id IN (SELECT area_id FROM booker_areas WHERE booker_id = ?))";
-            $fParams[] = $bid;
-            $fParams[] = $bid;
+        if ($ctx['scoped_booker_id'] < 0) {
+            $fWhere[] = "1=0";
+        } elseif ($ctx['scoped_booker_id'] > 0) {
+            $fWhere[] = "c.booker_id = ?";
+            $fParams[] = (int)$ctx['scoped_booker_id'];
         }
         $allC = db_fetch_all("
             SELECT c.id, c.customer_code, c.shop_name, c.area_id, c.booker_id, c.current_balance, a.area_name
@@ -3650,7 +3671,9 @@ function ai_handle_chat_turn(string $userMessage, array $history, array $ctx, in
     $allowedTools = ai_get_allowed_tools($ctx);
     $today = date('Y-m-d');
     $scopeNote = 'Full ERP permission-scoped access';
-    if ($ctx['scoped_booker_id'] > 0) {
+    if ($ctx['scoped_booker_id'] < 0) {
+        $scopeNote = "Order Booker scoped user WITHOUT linked Order Booker (0 customers visible)";
+    } elseif ($ctx['scoped_booker_id'] > 0) {
         $scopeNote = "Order Booker scoped strictly to Booker ID {$ctx['scoped_booker_id']} ({$ctx['booker_name']})";
     } elseif ($ctx['scoped_salesman_id'] > 0) {
         $scopeNote = "Salesman scoped strictly to Salesman ID {$ctx['scoped_salesman_id']} ({$ctx['salesman_name']})";

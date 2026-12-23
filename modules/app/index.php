@@ -41,11 +41,14 @@ if (!can_access_mobile_app()) {
 $pageTitle = 'Field Sales & Delivery Mobile App';
 $activeUser = current_user();
 
+$mobIsBookerScoped      = is_booker_scoped_user();
+$mobScopedBookerId      = get_scoped_booker_id();
 $mobCanHomeKpis         = has_permission('mobile_home_kpis');
 $mobCanOrderBook        = has_permission('mobile_order_book');
 $mobCanPricingMode      = has_permission('mobile_order_pricing_mode');
 $mobCanFreeLoose        = has_permission('mobile_order_free_loose');
 $mobCanBookerAnalytics  = has_permission('mobile_booker_analytics');
+$mobCanCustomerLedger   = has_any_permission(['mobile_customer_ledger', 'customers_statement']);
 $mobCanDeliveryView     = has_permission('mobile_delivery_view');
 $mobCanDeliveryUpdate   = has_permission('mobile_delivery_update');
 $mobCanDeliveryHandover = has_permission('mobile_delivery_handover');
@@ -55,10 +58,10 @@ $mobCanReturnsView      = has_any_permission(['mobile_returns_view', 'mobile_ret
 $mobCanReturnsCreate    = has_permission('mobile_returns_create');
 $mobCanVerifyWh         = has_permission('mobile_verify_warehouse');
 $mobCanVerifyCashier    = has_permission('mobile_verify_cashier');
-$mobCanReportsView      = has_permission('mobile_reports_view');
-$mobCanReviewApprovals  = has_any_permission(['mobile_verify_cashier', 'mobile_reports_view', 'settlements_create', 'payments_manage']);
+$mobCanReportsView      = !$mobIsBookerScoped && has_permission('mobile_reports_view');
+$mobCanReviewApprovals  = !$mobIsBookerScoped && has_any_permission(['mobile_verify_cashier', 'mobile_reports_view', 'settlements_create', 'payments_manage']);
 $mobCanVerify           = $mobCanVerifyWh || $mobCanVerifyCashier || $mobCanReviewApprovals;
-$mobCanSwitchStaff      = has_permission('mobile_switch_staff') || can_access_erp();
+$mobCanSwitchStaff      = !$mobIsBookerScoped && (has_permission('mobile_switch_staff') || can_access_erp());
 
 $mobilePermissionsPayload = [
     'home_kpis'         => $mobCanHomeKpis,
@@ -66,6 +69,7 @@ $mobilePermissionsPayload = [
     'order_pricing'     => $mobCanPricingMode,
     'order_free_loose'  => $mobCanFreeLoose,
     'booker_analytics'  => $mobCanBookerAnalytics,
+    'customer_ledger'   => $mobCanCustomerLedger,
     'delivery_view'     => $mobCanDeliveryView,
     'delivery_update'   => $mobCanDeliveryUpdate,
     'delivery_handover' => $mobCanDeliveryHandover,
@@ -79,6 +83,8 @@ $mobilePermissionsPayload = [
     'review_approvals'  => $mobCanReviewApprovals,
     'verify_any'        => $mobCanVerify,
     'switch_staff'      => $mobCanSwitchStaff,
+    'is_booker_scoped'  => $mobIsBookerScoped,
+    'scoped_booker_id'  => $mobScopedBookerId,
 ];
 ?>
 <!DOCTYPE html>
@@ -836,9 +842,17 @@ $mobilePermissionsPayload = [
             <p class="mb-0 opacity-75 small" id="welcomeSubText">Daily field order booking, delivery run sheets, and recovery management.</p>
         </div>
 
+        <?php if ($mobIsBookerScoped && $mobScopedBookerId < 0): ?>
+        <div class="alert alert-warning small py-2 mb-2">
+            <i class="bi bi-exclamation-triangle-fill me-1"></i>
+            Your SRO / Order Booker account is not linked to an Order Booker profile yet. Ask your administrator to link your Order Booker in <strong>Users &amp; Roles</strong>.
+        </div>
+        <?php endif; ?>
+
         <?php if ($mobCanHomeKpis): ?>
         <?php
         $statCardCount = ($mobCanOrderBook ? 1 : 0)
+            + ($mobCanCustomerLedger ? 1 : 0)
             + ($mobCanBookerAnalytics ? 1 : 0)
             + (($mobCanDeliveryView || $mobCanVerifyCashier) ? 1 : 0)
             + ($mobCanDeliveryView ? 1 : 0)
@@ -849,6 +863,18 @@ $mobilePermissionsPayload = [
         ?>
         <!-- Stat Counters (Filtered by Enabled Modules) -->
         <div class="app-stat-grid <?= $statCardCount === 1 ? 'grid-single' : '' ?>">
+            <?php if ($mobCanCustomerLedger): $statIndex++; ?>
+            <div class="app-stat-card <?= ($statCardCount > 1 && $statCardCount % 2 === 1 && $statIndex === $statCardCount) ? 'span-full' : '' ?>" onclick="switchTab('ledger')" style="cursor:pointer;">
+                <div class="app-stat-icon bg-danger bg-opacity-10 text-danger">
+                    <i class="bi bi-journal-text"></i>
+                </div>
+                <div class="min-w-0">
+                    <div class="text-muted" style="font-size: 11px;">Linked Udhaar</div>
+                    <div class="fw-bold fs-6 text-danger" id="statLedgerMarketCredit">Rs. 0</div>
+                    <small class="text-muted fw-bold" id="statAssignedCustCount">0 Customers</small>
+                </div>
+            </div>
+            <?php endif; ?>
             <?php if ($mobCanOrderBook): $statIndex++; ?>
             <div class="app-stat-card <?= ($statCardCount > 1 && $statCardCount % 2 === 1 && $statIndex === $statCardCount) ? 'span-full' : '' ?>">
                 <div class="app-stat-icon bg-primary bg-opacity-10 text-primary">
@@ -945,6 +971,7 @@ $mobilePermissionsPayload = [
         <!-- Quick Action Buttons -->
         <?php
         $actionCount = ($mobCanOrderBook ? 1 : 0)
+            + ($mobCanCustomerLedger ? 1 : 0)
             + ($mobCanBookerAnalytics ? 1 : 0)
             + ($mobCanDeliveryView ? 1 : 0)
             + ($mobCanRecoveryView ? 1 : 0)
@@ -955,6 +982,18 @@ $mobilePermissionsPayload = [
         ?>
         <h6 class="fw-bold mb-2 text-navy"><i class="bi bi-lightning-charge me-1 text-warning"></i> Quick Actions</h6>
         <div class="action-grid <?= $actionCount === 1 ? 'grid-single' : '' ?>">
+            <?php if ($mobCanCustomerLedger): $actionIdx++; ?>
+            <div class="action-btn <?= ($actionCount === 1 || ($actionCount % 2 === 1 && $actionIdx === $actionCount)) ? 'span-full' : '' ?>" onclick="switchTab('ledger')">
+                <div class="action-icon bg-primary bg-opacity-10 text-primary">
+                    <i class="bi bi-journal-text"></i>
+                </div>
+                <div>
+                    <span class="d-block">Customer Ledgers</span>
+                    <small class="text-muted fw-normal" style="font-size: 10px;">Balances &amp; Full Khata</small>
+                </div>
+            </div>
+            <?php endif; ?>
+
             <?php if ($mobCanOrderBook): $actionIdx++; ?>
             <div class="action-btn <?= ($actionCount === 1 || ($actionCount % 2 === 1 && $actionIdx === $actionCount)) ? 'span-full' : '' ?>" onclick="switchTab('order')">
                 <div class="action-icon bg-primary bg-opacity-10 text-primary">
@@ -1040,7 +1079,7 @@ $mobilePermissionsPayload = [
             <?php endif; ?>
         </div>
 
-        <?php if (!$mobCanOrderBook && !$mobCanBookerAnalytics && !$mobCanDeliveryView && !$mobCanRecoveryView && !$mobCanReturnsView && !$mobCanVerify && !$mobCanReportsView): ?>
+        <?php if (!$mobCanOrderBook && !$mobCanCustomerLedger && !$mobCanBookerAnalytics && !$mobCanDeliveryView && !$mobCanRecoveryView && !$mobCanReturnsView && !$mobCanVerify && !$mobCanReportsView): ?>
         <div class="app-card text-center text-muted small">
             No mobile operations are enabled for your role yet. Ask your administrator to enable Mobile App tabs in Roles &amp; Permissions.
         </div>
@@ -1548,6 +1587,68 @@ $mobilePermissionsPayload = [
     </div>
     <?php endif; ?>
 
+    <!-- ================================================================= -->
+    <!-- TAB 9: CUSTOMER LEDGERS & BALANCES (LINKED KHATA VIEW)            -->
+    <!-- ================================================================= -->
+    <?php if ($mobCanCustomerLedger): ?>
+    <div class="tab-pane" id="tab-ledger">
+        <div class="app-card mb-2">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <div>
+                    <h6 class="fw-bold mb-0"><i class="bi bi-journal-text text-primary me-1"></i> Customer Ledgers &amp; Balances</h6>
+                    <small class="text-muted" style="font-size:11px;"><?= $mobIsBookerScoped ? 'Strictly showing customers linked to your Order Booker' : 'Search party khata &amp; live balances' ?></small>
+                </div>
+                <button class="btn btn-sm btn-outline-primary rounded-pill py-1 px-2" onclick="loadLedgerDirectory(true)" title="Refresh">
+                    <i class="bi bi-arrow-clockwise"></i>
+                </button>
+            </div>
+
+            <div class="row g-2 mb-2">
+                <div class="col-7">
+                    <input type="text" class="form-control form-control-sm" id="ledgerCustSearchInput" placeholder="Search shop, code, phone..." oninput="renderLedgerDirectory()">
+                </div>
+                <div class="col-5">
+                    <select class="form-select form-select-sm" id="ledgerAreaFilter" onchange="renderLedgerDirectory()">
+                        <option value="0">All Areas</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="btn-group btn-group-sm w-100 mb-2" role="group">
+                <button type="button" class="btn btn-primary active" id="btnLedgerFiltAll" onclick="setLedgerBalanceFilter('all')">All</button>
+                <button type="button" class="btn btn-outline-danger" id="btnLedgerFiltDr" onclick="setLedgerBalanceFilter('debtors')">Udhaar (Dr)</button>
+                <button type="button" class="btn btn-outline-info" id="btnLedgerFiltCr" onclick="setLedgerBalanceFilter('advance')">Advance (Cr)</button>
+                <button type="button" class="btn btn-outline-secondary" id="btnLedgerFiltZero" onclick="setLedgerBalanceFilter('zero')">Zero</button>
+            </div>
+
+            <div class="row g-2 text-center">
+                <div class="col-4">
+                    <div class="p-2 bg-light rounded-3">
+                        <small class="text-muted d-block" style="font-size:10px;">Customers</small>
+                        <strong class="fs-6 text-navy" id="ledgerSummaryCount">0</strong>
+                    </div>
+                </div>
+                <div class="col-4">
+                    <div class="p-2 bg-danger bg-opacity-10 rounded-3">
+                        <small class="text-muted d-block" style="font-size:10px;">Total Udhaar</small>
+                        <strong class="text-danger" style="font-size:12px;" id="ledgerSummaryDr">Rs. 0</strong>
+                    </div>
+                </div>
+                <div class="col-4">
+                    <div class="p-2 bg-primary bg-opacity-10 rounded-3">
+                        <small class="text-muted d-block" style="font-size:10px;">Net Balance</small>
+                        <strong class="text-primary" style="font-size:12px;" id="ledgerSummaryNet">Rs. 0</strong>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="ledgerCustomersList">
+            <div class="text-center text-muted small py-4">Loading linked customers...</div>
+        </div>
+    </div>
+    <?php endif; ?>
+
 </main>
 
 <!-- Sticky Floating Cart Bar -->
@@ -1564,7 +1665,7 @@ $mobilePermissionsPayload = [
 <?php endif; ?>
 
 <?php
-$navCount = 1 + ($mobCanOrderBook ? 1 : 0) + ($mobCanBookerAnalytics ? 1 : 0)
+$navCount = 1 + ($mobCanOrderBook ? 1 : 0) + ($mobCanCustomerLedger ? 1 : 0) + ($mobCanBookerAnalytics ? 1 : 0)
     + ($mobCanDeliveryView ? 1 : 0) + ($mobCanRecoveryView ? 1 : 0)
     + ($mobCanReturnsView ? 1 : 0) + ($mobCanVerify ? 1 : 0) + ($mobCanReportsView ? 1 : 0);
 ?>
@@ -1574,6 +1675,12 @@ $navCount = 1 + ($mobCanOrderBook ? 1 : 0) + ($mobCanBookerAnalytics ? 1 : 0)
         <i class="bi bi-house-door"></i>
         <span>Home</span>
     </button>
+    <?php if ($mobCanCustomerLedger): ?>
+    <button class="nav-item-btn" id="btnNavLedger" onclick="switchTab('ledger')">
+        <i class="bi bi-journal-text"></i>
+        <span>Ledgers</span>
+    </button>
+    <?php endif; ?>
     <?php if ($mobCanOrderBook): ?>
     <button class="nav-item-btn" id="btnNavOrder" onclick="switchTab('order')">
         <i class="bi bi-cart-plus"></i>
@@ -1632,6 +1739,54 @@ $navCount = 1 + ($mobCanOrderBook ? 1 : 0) + ($mobCanBookerAnalytics ? 1 : 0)
         <input type="text" class="app-input" id="custSearchInput" placeholder="Search customer name, phone, or route..." oninput="filterCustomerList()">
         <div class="overflow-auto" style="max-height: 55vh;" id="customerListContainer">
             <div class="text-center py-4 text-muted">Loading customer directory...</div>
+        </div>
+    </div>
+</div>
+
+<!-- ================================================================= -->
+<!-- MODAL: CUSTOMER FULL KHATA / LEDGER STATEMENT VIEWER              -->
+<!-- ================================================================= -->
+<div class="modal-sheet" id="modalCustomerLedgerSheet">
+    <div class="sheet-container" style="max-height: 92vh; display:flex; flex-direction:column;">
+        <div class="sheet-handle"></div>
+        <div class="d-flex justify-content-between align-items-start mb-2">
+            <div class="min-w-0">
+                <h6 class="fw-bold mb-0 text-truncate" id="mdlLedgerShopName">Customer Ledger</h6>
+                <small class="text-muted d-block text-truncate" id="mdlLedgerMeta">—</small>
+            </div>
+            <div class="d-flex align-items-center gap-1 flex-shrink-0">
+                <a href="#" target="_blank" rel="noopener" class="btn btn-xs btn-outline-secondary d-none" id="mdlLedgerErpLink" title="Open Printable Statement">
+                    <i class="bi bi-printer"></i>
+                </a>
+                <button type="button" class="btn-close" onclick="closeCustomerLedgerModal()"></button>
+            </div>
+        </div>
+
+        <div class="row g-1 align-items-end mb-2">
+            <div class="col-5">
+                <label class="form-label mb-0 text-muted" style="font-size:10px;">From</label>
+                <input type="date" class="form-control form-control-sm" id="mdlLedgerFromDate">
+            </div>
+            <div class="col-5">
+                <label class="form-label mb-0 text-muted" style="font-size:10px;">To</label>
+                <input type="date" class="form-control form-control-sm" id="mdlLedgerToDate">
+            </div>
+            <div class="col-2">
+                <button type="button" class="btn btn-sm btn-primary w-100 px-1" onclick="reloadCustomerLedgerModal()">
+                    <i class="bi bi-funnel"></i>
+                </button>
+            </div>
+        </div>
+
+        <div class="row g-1 text-center mb-2" style="font-size:11px;">
+            <div class="col-3"><div class="p-1 bg-light rounded-2"><div class="text-muted" style="font-size:9px;">Opening</div><strong id="mdlLedgerOpening">Rs. 0</strong></div></div>
+            <div class="col-3"><div class="p-1 bg-danger bg-opacity-10 rounded-2"><div class="text-muted" style="font-size:9px;">Billed (Dr)</div><strong class="text-danger" id="mdlLedgerDebit">Rs. 0</strong></div></div>
+            <div class="col-3"><div class="p-1 bg-success bg-opacity-10 rounded-2"><div class="text-muted" style="font-size:9px;">Paid (Cr)</div><strong class="text-success" id="mdlLedgerCredit">Rs. 0</strong></div></div>
+            <div class="col-3"><div class="p-1 bg-primary bg-opacity-10 rounded-2"><div class="text-muted" style="font-size:9px;">Live Bal</div><strong class="text-primary" id="mdlLedgerClosing">Rs. 0</strong></div></div>
+        </div>
+
+        <div class="overflow-auto flex-grow-1" style="max-height: 55vh;" id="mdlLedgerEntriesBody">
+            <div class="text-center py-4 text-muted small">Loading khata entries...</div>
         </div>
     </div>
 </div>
@@ -1945,6 +2100,7 @@ $navCount = 1 + ($mobCanOrderBook ? 1 : 0) + ($mobCanBookerAnalytics ? 1 : 0)
  * DMS Mobile App JavaScript Controller (English)
  */
 window.APP_CONFIG = {
+    appUrl: "<?= APP_URL ?>",
     apiUrl: "<?= APP_URL ?>/modules/app/api.php",
     currency: "Rs.",
     userId: <?= (int)$activeUser['id'] ?>,
@@ -2032,6 +2188,8 @@ function switchTab(tabId) {
 
     if (tabId === 'delivery') {
         loadDeliveryRuns();
+    } else if (tabId === 'ledger') {
+        loadLedgerDirectory();
     } else if (tabId === 'returns') {
         loadFieldReturns();
     } else if (tabId === 'verify') {
@@ -2080,6 +2238,10 @@ async function fetchInitialData() {
             if (areaSel && APP_STATE.areas.length) {
                 areaSel.innerHTML = '<option value="0">All Routes</option>' + APP_STATE.areas.map(a => `<option value="${a.id}">${escHtml(a.area_name)}</option>`).join('');
             }
+            const ledgerAreaSel = document.getElementById('ledgerAreaFilter');
+            if (ledgerAreaSel && APP_STATE.areas.length) {
+                ledgerAreaSel.innerHTML = '<option value="0">All Areas</option>' + APP_STATE.areas.map(a => `<option value="${a.id}">${escHtml(a.area_name)}</option>`).join('');
+            }
             const bkSel = document.getElementById('bkStaffFilter');
             if (bkSel && APP_STATE.bookers.length) {
                 bkSel.innerHTML = '<option value="0">-- All Order Bookers --</option>' + APP_STATE.bookers.map(b => `<option value="${b.id}">${escHtml(b.booker_name)}</option>`).join('');
@@ -2089,11 +2251,14 @@ async function fetchInitialData() {
                 recAccSel.innerHTML = '<option value="0">Auto (Cash/Bank)</option>' + APP_STATE.accounts.map(ac => `<option value="${ac.id}">${escHtml(ac.account_code + ' - ' + ac.account_name)}</option>`).join('');
             }
 
-            updateSalesmanDisplay(json.data.staff_name, json.data.staff_vehicle);
+            updateSalesmanDisplay(json.data.staff_name, json.data.staff_vehicle, json.data.is_booker_scoped);
             if (APP_CONFIG.permissions && APP_CONFIG.permissions.order_book) {
                 renderCategories();
                 renderProducts();
                 await fetchCustomers();
+            }
+            if (APP_CONFIG.permissions && APP_CONFIG.permissions.customer_ledger) {
+                loadLedgerDirectory();
             }
         }
     } catch (err) {
@@ -2102,12 +2267,16 @@ async function fetchInitialData() {
     }
 }
 
-function updateSalesmanDisplay(name, vehicle) {
+function updateSalesmanDisplay(name, vehicle, isBookerScoped = false) {
     if (name) {
         document.getElementById('welcomeSalesmanName').textContent = name;
-        document.getElementById('welcomeSubText').textContent = vehicle
-            ? 'Vehicle: ' + vehicle + ' • Field sales & delivery active.'
-            : 'Field sales & delivery active.';
+        if (isBookerScoped) {
+            document.getElementById('welcomeSubText').textContent = 'Linked customer balances & khata statement.';
+        } else {
+            document.getElementById('welcomeSubText').textContent = vehicle
+                ? 'Vehicle: ' + vehicle + ' • Field sales & delivery active.'
+                : 'Field sales & delivery active.';
+        }
     }
 }
 
@@ -2131,6 +2300,12 @@ async function loadDailySummary() {
             if (document.getElementById('statDeliveredPct')) document.getElementById('statDeliveredPct').textContent = pct + '% Completed';
             if (document.getElementById('statPendingReturns')) document.getElementById('statPendingReturns').textContent = `${retCnt} ${retCnt === 1 ? 'Item' : 'Items'}`;
             if (document.getElementById('statMarketCredit')) document.getElementById('statMarketCredit').textContent = fmtRs(d.market_credit);
+            if (document.getElementById('statLedgerMarketCredit')) document.getElementById('statLedgerMarketCredit').textContent = fmtRs(d.market_credit);
+            if (document.getElementById('statAssignedCustCount')) {
+                const ac = parseInt(d.assigned_customers_count) || 0;
+                const dc = parseInt(d.debtor_customers_count) || 0;
+                document.getElementById('statAssignedCustCount').textContent = `${ac} Shops (${dc} Dr)`;
+            }
             if (document.getElementById('statExcessSub') && Number(d.excess_collected) > 0) {
                 document.getElementById('statExcessSub').textContent = `Incl. ${fmtRs(d.excess_collected)} Ledger Recovery`;
             }
@@ -4152,6 +4327,221 @@ async function loadAdminReports() {
         `;
     } catch (err) {
         console.error(err);
+    }
+}
+
+// -----------------------------------------------------------------
+// 9. LINKED CUSTOMER LEDGERS & FULL KHATA VIEWER
+// -----------------------------------------------------------------
+let LEDGER_DIR_CACHE = [];
+let LEDGER_DIR_LOADED = false;
+let LEDGER_BAL_FILTER = 'all';
+let ACTIVE_LEDGER_CUSTOMER_ID = 0;
+
+function setLedgerBalanceFilter(mode) {
+    LEDGER_BAL_FILTER = mode || 'all';
+    const map = {
+        all: 'btnLedgerFiltAll',
+        debtors: 'btnLedgerFiltDr',
+        advance: 'btnLedgerFiltCr',
+        zero: 'btnLedgerFiltZero',
+    };
+    Object.entries(map).forEach(([k, id]) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.classList.toggle('active', k === LEDGER_BAL_FILTER);
+    });
+    renderLedgerDirectory();
+}
+
+async function loadLedgerDirectory(forceReload = false) {
+    const container = document.getElementById('ledgerCustomersList');
+    if (!container) return;
+    if (LEDGER_DIR_LOADED && !forceReload) {
+        renderLedgerDirectory();
+        return;
+    }
+    container.innerHTML = '<div class="text-center text-muted small py-4">Loading linked customers...</div>';
+    try {
+        const res = await fetch(`${APP_CONFIG.apiUrl}?action=customers&include_inactive=1`);
+        const json = await res.json();
+        if (!json.success) {
+            container.innerHTML = `<div class="app-card text-center text-danger small">${escHtml(json.message || 'Unable to load customers.')}</div>`;
+            return;
+        }
+        LEDGER_DIR_CACHE = Array.isArray(json.data) ? json.data : [];
+        LEDGER_DIR_LOADED = true;
+        renderLedgerDirectory();
+    } catch (err) {
+        console.error(err);
+        container.innerHTML = '<div class="app-card text-center text-danger small">Network error loading customer list.</div>';
+    }
+}
+
+function renderLedgerDirectory() {
+    const container = document.getElementById('ledgerCustomersList');
+    if (!container) return;
+
+    const q = (document.getElementById('ledgerCustSearchInput')?.value || '').trim().toLowerCase();
+    const areaId = parseInt(document.getElementById('ledgerAreaFilter')?.value || '0') || 0;
+
+    const filtered = LEDGER_DIR_CACHE.filter(c => {
+        if (areaId > 0 && parseInt(c.area_id) !== areaId) return false;
+        const bal = Number(c.current_balance || 0);
+        if (LEDGER_BAL_FILTER === 'debtors' && bal <= 0.01) return false;
+        if (LEDGER_BAL_FILTER === 'advance' && bal >= -0.01) return false;
+        if (LEDGER_BAL_FILTER === 'zero' && Math.abs(bal) > 0.01) return false;
+        if (q) {
+            const hay = `${c.shop_name || ''} ${c.owner_name || ''} ${c.customer_code || ''} ${c.phone || ''} ${c.area_name || ''}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+        }
+        return true;
+    });
+
+    let totalDr = 0;
+    let totalNet = 0;
+    filtered.forEach(c => {
+        const b = Number(c.current_balance || 0);
+        if (b > 0) totalDr += b;
+        totalNet += b;
+    });
+    if (document.getElementById('ledgerSummaryCount')) document.getElementById('ledgerSummaryCount').textContent = filtered.length;
+    if (document.getElementById('ledgerSummaryDr')) document.getElementById('ledgerSummaryDr').textContent = fmtRs(totalDr);
+    if (document.getElementById('ledgerSummaryNet')) document.getElementById('ledgerSummaryNet').textContent = fmtRs(totalNet);
+
+    if (filtered.length === 0) {
+        container.innerHTML = `<div class="app-card text-center text-muted small py-4">${LEDGER_DIR_CACHE.length === 0 ? 'No customers are currently linked to your Order Booker.' : 'No linked customers match your filter.'}</div>`;
+        return;
+    }
+
+    container.innerHTML = filtered.map(c => {
+        const bal = Number(c.current_balance || 0);
+        const balCls = bal > 0.01 ? 'text-danger' : (bal < -0.01 ? 'text-primary' : 'text-muted');
+        const badgeHtml = bal > 0.01
+            ? '<span class="badge bg-danger-subtle text-danger" style="font-size:10px;">Receivable (Dr)</span>'
+            : (bal < -0.01
+                ? '<span class="badge bg-primary-subtle text-primary" style="font-size:10px;">Advance (Cr)</span>'
+                : '<span class="badge bg-light text-muted border" style="font-size:10px;">Settled</span>');
+        const inactiveBadge = (c.is_active !== undefined && parseInt(c.is_active) === 0)
+            ? '<span class="badge bg-secondary-subtle text-secondary ms-1" style="font-size:9px;">Inactive</span>'
+            : '';
+
+        return `
+            <div class="app-card mb-2 p-2">
+                <div class="d-flex justify-content-between align-items-start gap-2">
+                    <div class="min-w-0">
+                        <strong class="d-block text-truncate">${escHtml(c.shop_name)}${inactiveBadge}</strong>
+                        <small class="text-muted d-block text-truncate">${escHtml(c.customer_code || '')} • ${escHtml(c.area_name || 'No Area')}${c.owner_name ? ' • ' + escHtml(c.owner_name) : ''}</small>
+                        <div class="mt-1 d-flex align-items-center gap-2 flex-wrap">
+                            ${badgeHtml}
+                            ${c.phone ? `<a href="tel:${escHtml(c.phone)}" class="badge bg-light text-dark border text-decoration-none"><i class="bi bi-telephone me-1"></i>${escHtml(c.phone)}</a>` : ''}
+                        </div>
+                    </div>
+                    <div class="text-end flex-shrink-0">
+                        <div class="fw-bold ${balCls}" style="font-size:14px;">${fmtRs(bal)}</div>
+                        <button type="button" class="btn btn-xs btn-primary rounded-pill mt-1 px-2 py-1" onclick="openCustomerLedgerModal(${parseInt(c.id)})">
+                            <i class="bi bi-journal-text me-1"></i>Ledger
+                        </button>
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+async function openCustomerLedgerModal(customerId) {
+    ACTIVE_LEDGER_CUSTOMER_ID = parseInt(customerId) || 0;
+    if (ACTIVE_LEDGER_CUSTOMER_ID <= 0) return;
+
+    document.getElementById('mdlLedgerFromDate').value = '';
+    document.getElementById('mdlLedgerToDate').value = '';
+    document.getElementById('mdlLedgerShopName').textContent = 'Loading Ledger...';
+    document.getElementById('mdlLedgerMeta').textContent = '—';
+    document.getElementById('mdlLedgerEntriesBody').innerHTML = '<div class="text-center py-4 text-muted small">Loading customer khata...</div>';
+
+    const erpLink = document.getElementById('mdlLedgerErpLink');
+    if (erpLink) {
+        <?php if (can_access_erp() && has_permission('customers_statement')): ?>
+        erpLink.href = `${APP_CONFIG.appUrl}/modules/customers/statement.php?view=single&id=${ACTIVE_LEDGER_CUSTOMER_ID}`;
+        erpLink.classList.remove('d-none');
+        <?php endif; ?>
+    }
+
+    document.getElementById('modalCustomerLedgerSheet').classList.add('show');
+    await reloadCustomerLedgerModal();
+}
+
+function closeCustomerLedgerModal() {
+    document.getElementById('modalCustomerLedgerSheet').classList.remove('show');
+}
+
+async function reloadCustomerLedgerModal() {
+    if (ACTIVE_LEDGER_CUSTOMER_ID <= 0) return;
+    const bodyEl = document.getElementById('mdlLedgerEntriesBody');
+    bodyEl.innerHTML = '<div class="text-center py-4 text-muted small">Loading khata entries...</div>';
+
+    const fromDate = document.getElementById('mdlLedgerFromDate').value || '';
+    const toDate   = document.getElementById('mdlLedgerToDate').value || '';
+    const qs = new URLSearchParams({
+        action: 'customer_ledger',
+        customer_id: String(ACTIVE_LEDGER_CUSTOMER_ID),
+    });
+    if (fromDate) qs.set('from_date', fromDate);
+    if (toDate) qs.set('to_date', toDate);
+
+    try {
+        const res = await fetch(`${APP_CONFIG.apiUrl}?${qs.toString()}`);
+        const json = await res.json();
+        if (!json.success) {
+            bodyEl.innerHTML = `<div class="alert alert-danger small">${escHtml(json.message || 'Access denied or ledger unavailable.')}</div>`;
+            return;
+        }
+        const d = json.data;
+        const c = d.customer || {};
+        document.getElementById('mdlLedgerShopName').textContent = c.shop_name || 'Customer Ledger';
+        document.getElementById('mdlLedgerMeta').textContent = `${c.customer_code || ''} • ${c.area_name || '-'} • Booker: ${c.booker_name || '-'}`;
+        document.getElementById('mdlLedgerFromDate').value = d.from_date || '';
+        document.getElementById('mdlLedgerToDate').value   = d.to_date || '';
+
+        document.getElementById('mdlLedgerOpening').textContent = fmtRs(d.opening_balance);
+        document.getElementById('mdlLedgerDebit').textContent   = fmtRs(d.total_debit);
+        document.getElementById('mdlLedgerCredit').textContent  = fmtRs(d.total_credit);
+        document.getElementById('mdlLedgerClosing').textContent = fmtRs(d.live_balance);
+
+        const entries = Array.isArray(d.entries) ? d.entries : [];
+        if (entries.length === 0) {
+            bodyEl.innerHTML = '<div class="text-center py-4 text-muted small">No ledger transactions found in the selected period.</div>';
+            return;
+        }
+
+        bodyEl.innerHTML = `
+            <div class="list-group list-group-flush">
+                ${entries.map(e => {
+                    const dr = Number(e.debit || 0);
+                    const cr = Number(e.credit || 0);
+                    const rb = Number(e.running_balance || 0);
+                    const rbCls = rb > 0.01 ? 'text-danger' : (rb < -0.01 ? 'text-primary' : 'text-muted');
+                    return `
+                        <div class="list-group-item px-1 py-2">
+                            <div class="d-flex justify-content-between align-items-start gap-2">
+                                <div class="min-w-0">
+                                    <div class="fw-semibold small text-truncate">${escHtml(e.entry_number || e.reference_type || 'Entry')}</div>
+                                    <div class="text-muted" style="font-size:11px;">${escHtml(e.entry_date)} • ${escHtml(e.description || '')}</div>
+                                </div>
+                                <div class="text-end flex-shrink-0" style="font-size:12px;">
+                                    ${dr > 0 ? `<div class="text-danger fw-bold">+ ${fmtRs(dr)}</div>` : ''}
+                                    ${cr > 0 ? `<div class="text-success fw-bold">- ${fmtRs(cr)}</div>` : ''}
+                                    <div class="fw-semibold ${rbCls}" style="font-size:10px;">Bal: ${fmtRs(rb)}</div>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                }).join('')}
+            </div>
+        `;
+    } catch (err) {
+        console.error(err);
+        bodyEl.innerHTML = '<div class="alert alert-danger small">Network error loading ledger entries.</div>';
     }
 }
 </script>

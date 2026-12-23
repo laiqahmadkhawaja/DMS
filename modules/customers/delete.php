@@ -14,6 +14,11 @@ if (!$customer) {
     redirect(APP_URL . '/modules/customers/index.php');
 }
 
+if (!can_user_access_customer($id)) {
+    set_flash_message('danger', 'Access denied: You can only manage customers linked to your Order Booker account.');
+    redirect(APP_URL . '/modules/customers/index.php');
+}
+
 // Check transactions: orders, invoices, settlements, balance
 $orderCount = (int)db_fetch_val("SELECT COUNT(*) FROM orders WHERE customer_id = ?", [$id]);
 $invCount   = (int)db_fetch_val("SELECT COUNT(*) FROM sales_invoices WHERE customer_id = ?", [$id]);

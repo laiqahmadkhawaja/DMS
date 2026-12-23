@@ -115,17 +115,17 @@ function get_current_booker(): ?array {
     $bk = db_fetch_one("SELECT * FROM bookers WHERE user_id = ? AND is_deleted = 0", [$userId]);
     if ($bk) return $bk;
 
-    // 2. Link by phone or full_name / username
+    // 2. Auto-link unlinked bookers by phone or full_name / username
     $u = db_fetch_one("SELECT id, username, full_name, phone FROM users WHERE id = ?", [$userId]);
     if ($u) {
         if (!empty($u['phone'])) {
-            $bk = db_fetch_one("SELECT * FROM bookers WHERE phone = ? AND is_deleted = 0", [$u['phone']]);
+            $bk = db_fetch_one("SELECT * FROM bookers WHERE phone = ? AND (user_id IS NULL OR user_id = 0) AND is_deleted = 0", [$u['phone']]);
             if ($bk) {
                 db()->prepare("UPDATE bookers SET user_id = ? WHERE id = ?")->execute([$userId, $bk['id']]);
                 return $bk;
             }
         }
-        $bk = db_fetch_one("SELECT * FROM bookers WHERE (booker_name = ? OR booker_code = ?) AND is_deleted = 0", [$u['full_name'], $u['username']]);
+        $bk = db_fetch_one("SELECT * FROM bookers WHERE (booker_name = ? OR booker_code = ?) AND (user_id IS NULL OR user_id = 0) AND is_deleted = 0", [$u['full_name'], $u['username']]);
         if ($bk) {
             db()->prepare("UPDATE bookers SET user_id = ? WHERE id = ?")->execute([$userId, $bk['id']]);
             return $bk;

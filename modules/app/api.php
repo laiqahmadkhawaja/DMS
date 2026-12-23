@@ -25,8 +25,10 @@ if (!can_access_mobile_app()) {
 
 $action = $_GET['action'] ?? $_POST['action'] ?? '';
 
-$canSwitchMobileStaff = has_permission('mobile_switch_staff') || can_access_erp();
-$isFieldOnlyUser      = is_field_staff();
+$isBookerScoped       = is_booker_scoped_user();
+$scopedBookerId       = get_scoped_booker_id(); // 0 = unrestricted, >0 = strict booker_id, -1 = unlinked SRO/booker fail-closed
+$canSwitchMobileStaff = !$isBookerScoped && (has_permission('mobile_switch_staff') || can_access_erp());
+$isFieldOnlyUser      = is_field_staff() || $isBookerScoped;
 
 try {
     switch ($action) {
@@ -41,10 +43,11 @@ try {
             $canCreateRet       = has_permission('mobile_returns_create');
             $canCollectRecovery = has_permission('mobile_recovery_collect');
             $canViewRecovery    = has_permission('mobile_recovery_view');
-            $canViewReports     = has_permission('mobile_reports_view');
+            $canViewReports     = !$isBookerScoped && has_permission('mobile_reports_view');
             $canVerifyCashier   = has_permission('mobile_verify_cashier');
+            $canCustomerLedger  = has_any_permission(['mobile_customer_ledger', 'customers_statement']);
             $needCatalog        = $canBookOrder || $canCreateRet;
-            $needAreas          = $needCatalog || $canViewRecovery || $canCollectRecovery || $canViewReports;
+            $needAreas          = $needCatalog || $canViewRecovery || $canCollectRecovery || $canViewReports || $canCustomerLedger;
 
             $salesmen = $canSwitchMobileStaff ? db_fetch_all("
                 SELECT id, employee_code, salesman_name, phone, vehicle_number, assigned_area_id 
@@ -135,8 +138,10 @@ try {
             unset($p);
 
             // Resolve staff identity & linked salesman/booker records
-            $linkedSalesman = function_exists('get_current_salesman') ? get_current_salesman() : null;
-            $linkedBooker   = function_exists('get_current_booker') ? get_current_booker() : null;
+            $linkedSalesman = (!$isBookerScoped && function_exists('get_current_salesman')) ? get_current_salesman() : null;
+            $linkedBooker   = $isBookerScoped
+                ? get_scoped_booker_record()
+                : (function_exists('get_current_booker') ? get_current_booker() : null);
 
             $assignedSalesmanId = $linkedSalesman ? (int)$linkedSalesman['id'] : 0;
             $assignedBookerId   = $linkedBooker ? (int)$linkedBooker['id'] : 0;
@@ -146,7 +151,12 @@ try {
             $staffName = $currentUser['full_name'] ?? 'Staff';
             $staffVehicle = '';
 
-            if (in_array('salesman', $_SESSION['roles'] ?? [], true)) {
+            if ($isBookerScoped) {
+                $staffRole = has_role('sro') ? 'SRO / Order Booker' : 'Order Booker';
+                if ($linkedBooker) {
+                    $staffName = $linkedBooker['booker_name'];
+                }
+            } elseif (in_array('salesman', $_SESSION['roles'] ?? [], true)) {
                 $staffRole = 'Delivery Salesman';
                 if ($linkedSalesman) {
                     $staffName = $linkedSalesman['salesman_name'];
@@ -170,6 +180,8 @@ try {
             json_success('Initial app data loaded', [
                 'user'                 => $currentUser,
                 'is_field_staff'       => $isField,
+                'is_booker_scoped'     => $isBookerScoped,
+                'scoped_booker_id'     => $scopedBookerId,
                 'can_switch_staff'     => $canSwitchMobileStaff,
                 'staff_name'           => $staffName,
                 'staff_role'           => $staffRole,
@@ -192,6 +204,7 @@ try {
                     'order_pricing'     => has_permission('mobile_order_pricing_mode'),
                     'order_free_loose'  => has_permission('mobile_order_free_loose'),
                     'booker_analytics'  => has_permission('mobile_booker_analytics'),
+                    'customer_ledger'   => $canCustomerLedger,
                     'delivery_view'     => has_permission('mobile_delivery_view'),
                     'delivery_update'   => has_permission('mobile_delivery_update'),
                     'delivery_handover' => has_permission('mobile_delivery_handover'),
@@ -213,35 +226,42 @@ try {
         // -------------------------------------------------------------
         case 'customers':
         case 'debtor_customers':
-            if (!has_any_permission(['mobile_order_book', 'mobile_recovery_view', 'mobile_recovery_collect', 'mobile_booker_analytics', 'mobile_reports_view', 'customers_view'])) {
+            if (!has_any_permission(['mobile_order_book', 'mobile_recovery_view', 'mobile_recovery_collect', 'mobile_booker_analytics', 'mobile_reports_view', 'mobile_customer_ledger', 'customers_statement', 'customers_view'])) {
                 json_error('Permission denied to view mobile customer directory.', [], 403);
             }
-            $areaId      = isset($_GET['area_id']) ? (int)$_GET['area_id'] : 0;
-            $bookerId    = isset($_GET['booker_id']) ? (int)$_GET['booker_id'] : 0;
-            $debtorsOnly = ($action === 'debtor_customers')
+            $areaId          = isset($_GET['area_id']) ? (int)$_GET['area_id'] : 0;
+            $bookerId        = isset($_GET['booker_id']) ? (int)$_GET['booker_id'] : 0;
+            $includeInactive = !empty($_GET['include_inactive']);
+            $debtorsOnly     = ($action === 'debtor_customers')
                 ? (isset($_GET['debtors_only']) ? (int)$_GET['debtors_only'] : 1)
                 : (int)($_GET['debtors_only'] ?? 0);
-            $search      = isset($_GET['q']) ? trim($_GET['q']) : '';
+            $search          = isset($_GET['q']) ? trim($_GET['q']) : '';
 
             $sql = "
                 SELECT 
                     c.id, c.customer_code, c.shop_name, c.owner_name, c.phone, c.address,
                     c.area_id, a.area_name, c.booker_id, b.booker_name,
-                    c.credit_limit, c.current_balance, c.default_discount_percent
+                    c.credit_limit, c.current_balance, c.default_discount_percent, c.is_active
                 FROM customers c
-                JOIN areas a ON a.id = c.area_id
+                LEFT JOIN areas a ON a.id = c.area_id
                 LEFT JOIN bookers b ON b.id = c.booker_id
-                WHERE c.is_deleted = 0 AND c.is_active = 1
+                WHERE c.is_deleted = 0
             ";
+            if (!$includeInactive && $debtorsOnly !== 1) {
+                $sql .= " AND c.is_active = 1";
+            }
             $params = [];
+
+            if ($scopedBookerId !== 0) {
+                $sql .= apply_customer_booker_scope_sql('c', $params, $scopedBookerId);
+            } elseif ($bookerId > 0) {
+                $sql .= " AND c.booker_id = ?";
+                $params[] = $bookerId;
+            }
 
             if ($areaId > 0) {
                 $sql .= " AND c.area_id = ?";
                 $params[] = $areaId;
-            }
-            if ($bookerId > 0) {
-                $sql .= " AND c.booker_id = ?";
-                $params[] = $bookerId;
             }
             if ($debtorsOnly === 1) {
                 $sql .= " AND c.current_balance > 0.01";
@@ -262,6 +282,85 @@ try {
             $customers = db_fetch_all($sql, $params);
 
             json_success('Customers retrieved', $customers);
+            break;
+
+        // -------------------------------------------------------------
+        // 2B. CUSTOMER FULL KHATA / LEDGER STATEMENT (BOOKER-SCOPED SAFE)
+        // -------------------------------------------------------------
+        case 'customer_ledger':
+            if (!has_any_permission(['mobile_customer_ledger', 'customers_statement', 'customers_ledger', 'customers_view'])) {
+                json_error('Permission denied to view customer ledger statement.', [], 403);
+            }
+            $customerId = (int)($_GET['customer_id'] ?? 0);
+            if ($customerId <= 0) {
+                json_error('Customer ID is required.');
+            }
+            if (!can_user_access_customer($customerId)) {
+                json_error('Access denied: This customer is not linked to your Order Booker account.', [], 403);
+            }
+
+            $custRow = db_fetch_one("
+                SELECT c.id, c.customer_code, c.shop_name, c.owner_name, c.phone, c.address,
+                       c.credit_limit, c.credit_days, c.current_balance, c.opening_balance,
+                       a.area_name, b.booker_name
+                FROM customers c
+                LEFT JOIN areas a ON a.id = c.area_id
+                LEFT JOIN bookers b ON b.id = c.booker_id
+                WHERE c.id = ? AND c.is_deleted = 0
+            ", [$customerId]);
+            if (!$custRow) {
+                json_error('Customer not found.', [], 404);
+            }
+
+            $rawFrom = trim((string)($_GET['from_date'] ?? ''));
+            $rawTo   = trim((string)($_GET['to_date'] ?? ''));
+            [$fromDate, $toDate] = resolve_customer_ledger_date_range(
+                $customerId,
+                $rawFrom !== '' ? clean_input($rawFrom) : null,
+                $rawTo !== '' ? clean_input($rawTo) : null
+            );
+
+            $liveBalance    = recalculate_customer_balance($customerId);
+            $ledgerData     = get_customer_ledger_statement($customerId, $fromDate, $toDate);
+            $openingBalance = (float)($ledgerData['opening_balance'] ?? 0);
+            $runningBal     = $openingBalance;
+            $totalDebit     = 0.0;
+            $totalCredit    = 0.0;
+            $formattedRows  = [];
+
+            foreach (($ledgerData['entries'] ?? []) as $entry) {
+                $dr = (float)($entry['debit'] ?? 0);
+                $cr = (float)($entry['credit'] ?? 0);
+                $totalDebit  += $dr;
+                $totalCredit += $cr;
+                $runningBal  += ($dr - $cr);
+
+                $formattedRows[] = [
+                    'id'              => (int)($entry['id'] ?? 0),
+                    'entry_date'      => (string)($entry['entry_date'] ?? ''),
+                    'entry_number'    => (string)($entry['entry_number'] ?? ''),
+                    'reference_type'  => (string)($entry['reference_type'] ?? ''),
+                    'reference_id'    => (int)($entry['reference_id'] ?? 0),
+                    'description'     => (string)($entry['description'] ?? ''),
+                    'debit'           => round($dr, 2),
+                    'credit'          => round($cr, 2),
+                    'running_balance' => round($runningBal, 2),
+                ];
+            }
+
+            $custRow['current_balance'] = round((float)$liveBalance, 2);
+
+            json_success('Customer ledger statement loaded', [
+                'customer'        => $custRow,
+                'from_date'       => $fromDate,
+                'to_date'         => $toDate,
+                'opening_balance' => round($openingBalance, 2),
+                'total_debit'     => round($totalDebit, 2),
+                'total_credit'    => round($totalCredit, 2),
+                'closing_balance' => round($runningBal, 2),
+                'live_balance'    => round((float)$liveBalance, 2),
+                'entries'         => $formattedRows,
+            ]);
             break;
 
         // -------------------------------------------------------------
@@ -305,18 +404,23 @@ try {
                 json_error('Please add at least one product to the order cart.');
             }
 
-            $customer = db_fetch_one("SELECT id, area_id, booker_id FROM customers WHERE id = ?", [$customerId]);
+            $customer = db_fetch_one("SELECT id, area_id, booker_id FROM customers WHERE id = ? AND is_deleted = 0", [$customerId]);
             if (!$customer) {
                 json_error('Selected customer does not exist.');
             }
+            if (!can_user_access_customer($customerId)) {
+                json_error('Access denied: This customer is not linked to your Order Booker account.', [], 403);
+            }
 
             $areaId = (int)$customer['area_id'];
-            if ($bookerId <= 0) {
+            if ($scopedBookerId > 0) {
+                $bookerId = $scopedBookerId;
+            } elseif ($bookerId <= 0) {
                 $bookerId = (int)($customer['booker_id'] ?: 1);
             }
 
             // Strictly lock salesman and booker IDs unless permitted to act across all staff
-            if (!$canSwitchMobileStaff && $isFieldOnlyUser) {
+            if ($scopedBookerId === 0 && !$canSwitchMobileStaff && $isFieldOnlyUser) {
                 $mySm = function_exists('get_current_salesman') ? get_current_salesman() : null;
                 $myBk = function_exists('get_current_booker') ? get_current_booker() : null;
                 if ($myBk) {
@@ -1162,7 +1266,11 @@ try {
             $statusFilter = clean_input($_GET['status'] ?? '');
             $bookerId     = isset($_GET['booker_id']) ? (int)$_GET['booker_id'] : 0;
 
-            if (!$canSwitchMobileStaff && $isFieldOnlyUser) {
+            if ($scopedBookerId < 0) {
+                json_error('Your account is not linked to an Order Booker profile.', [], 403);
+            } elseif ($scopedBookerId > 0) {
+                $bookerId = $scopedBookerId;
+            } elseif (!$canSwitchMobileStaff && $isFieldOnlyUser) {
                 $myBk = function_exists('get_current_booker') ? get_current_booker() : null;
                 if (!$myBk) {
                     json_error('Your account is not linked to an Order Booker profile.', [], 403);
@@ -1344,6 +1452,9 @@ try {
             if (!$cust) {
                 json_error('Customer not found.');
             }
+            if (!can_user_access_customer($customerId)) {
+                json_error('Access denied: This customer is not linked to your Order Booker account.', [], 403);
+            }
 
             $mySm = function_exists('get_current_salesman') ? get_current_salesman() : null;
             $salesmanId = !empty($input['salesman_id']) && $canSwitchMobileStaff
@@ -1494,7 +1605,7 @@ try {
         // 12. SUPER ADMIN EXECUTIVE MOBILE REPORTS & PENDING QUEUE
         // -------------------------------------------------------------
         case 'admin_reports':
-            if (!has_permission('mobile_reports_view') && !can_access_erp()) {
+            if ($isBookerScoped || (!has_permission('mobile_reports_view') && !can_access_erp())) {
                 json_error('Permission denied to access Executive Mobile Reports.', [], 403);
             }
             $fromDate = clean_input($_GET['from_date'] ?? date('Y-m-01'));
@@ -1756,7 +1867,10 @@ try {
         case 'daily_summary':
             $salesmanId = isset($_GET['salesman_id']) ? (int)$_GET['salesman_id'] : 0;
             $bookerId   = isset($_GET['booker_id']) ? (int)$_GET['booker_id'] : 0;
-            if (!$canSwitchMobileStaff && $isFieldOnlyUser) {
+            if ($scopedBookerId !== 0) {
+                $bookerId = $scopedBookerId;
+                $salesmanId = 0;
+            } elseif (!$canSwitchMobileStaff && $isFieldOnlyUser) {
                 $mySm = function_exists('get_current_salesman') ? get_current_salesman() : null;
                 if ($mySm) $salesmanId = (int)$mySm['id'];
                 $myBk = function_exists('get_current_booker') ? get_current_booker() : null;
@@ -1767,7 +1881,9 @@ try {
             // Orders booked today
             $ordSql = "SELECT COUNT(*) as cnt, COALESCE(SUM(net_amount), 0) as total FROM orders WHERE order_date = ? AND status != 'cancelled'";
             $ordParams = [$date];
-            if ($bookerId > 0) {
+            if ($scopedBookerId < 0) {
+                $ordSql .= " AND 1=0";
+            } elseif ($bookerId > 0) {
                 $ordSql .= " AND booker_id = ?";
                 $ordParams[] = $bookerId;
             } elseif ($salesmanId > 0) {
@@ -1833,40 +1949,56 @@ try {
             $recRes = db_fetch_one($recSql, $recParams);
 
             // Booker Market Credit (Udhaar under this booker's shops, or total company receivables for managers)
-            $mktSql = "SELECT COALESCE(SUM(CASE WHEN current_balance > 0 THEN current_balance ELSE 0 END), 0) FROM customers WHERE is_deleted = 0";
+            $mktSql = "
+                SELECT
+                    COUNT(*) as total_customers,
+                    SUM(CASE WHEN c.current_balance > 0.01 THEN 1 ELSE 0 END) as debtor_customers,
+                    COALESCE(SUM(CASE WHEN c.current_balance > 0 THEN c.current_balance ELSE 0 END), 0) as market_credit
+                FROM customers c
+                WHERE c.is_deleted = 0
+            ";
             $mktParams = [];
-            if ($bookerId > 0 && !$canSwitchMobileStaff) {
-                $mktSql .= " AND booker_id = ?";
+            if ($scopedBookerId !== 0) {
+                $mktSql .= apply_customer_booker_scope_sql('c', $mktParams, $scopedBookerId);
+            } elseif ($bookerId > 0 && !$canSwitchMobileStaff) {
+                $mktSql .= " AND c.booker_id = ?";
                 $mktParams[] = $bookerId;
             }
-            $marketCredit = (float)db_fetch_val($mktSql, $mktParams);
+            $mktRow = db_fetch_one($mktSql, $mktParams) ?: [];
+            $marketCredit = (float)($mktRow['market_credit'] ?? 0);
+            $assignedCustomersCount = (int)($mktRow['total_customers'] ?? 0);
+            $debtorCustomersCount   = (int)($mktRow['debtor_customers'] ?? 0);
 
             // Pending approvals count for Super Admin / Head Office reviewers
             $pendingApprovalsCount = 0;
-            if (can_review_field_approvals()) {
+            if (!$isBookerScoped && can_review_field_approvals()) {
                 $pRuns = (int)db_fetch_val("SELECT COUNT(*) FROM delivery_runs WHERE handover_status = 'pending_approval' AND status != 'completed'");
                 $pRecs = (int)db_fetch_val("SELECT COUNT(*) FROM field_recoveries WHERE status = 'pending_approval'");
                 $pendingApprovalsCount = $pRuns + $pRecs;
             }
 
             json_success('Daily summary KPIs', [
-                'orders_count'            => (int)($ordRes['cnt'] ?? 0),
-                'orders_amount'           => (float)($ordRes['total'] ?? 0),
-                'runs_count'              => (int)($delRes['runs_count'] ?? 0),
-                'total_bills'             => (int)($delRes['total_bills'] ?? 0),
-                'delivered_bills'         => (int)($delRes['delivered_bills'] ?? 0),
-                'cash_collected'          => (float)($delRes['cash_collected'] ?? 0),
-                'excess_collected'        => (float)($delRes['excess_collected'] ?? 0),
-                'credit_given'            => (float)($delRes['credit_given'] ?? 0),
-                'returns_value'           => (float)($delRes['return_value'] ?? 0),
-                'pending_returns'         => (int)($retRes['pending_items'] ?? 0),
-                'verified_returns'        => (int)($retRes['verified_items'] ?? 0),
-                'recovery_count'          => (int)($recRes['count_all'] ?? 0),
-                'recovery_amount'         => (float)($recRes['amount_all'] ?? 0),
-                'recovery_pending_count'  => (int)($recRes['pending_cnt'] ?? 0),
-                'recovery_pending_amount' => (float)($recRes['pending_amt'] ?? 0),
-                'market_credit'           => $marketCredit,
-                'pending_approvals_count' => $pendingApprovalsCount,
+                'orders_count'             => (int)($ordRes['cnt'] ?? 0),
+                'orders_amount'            => (float)($ordRes['total'] ?? 0),
+                'runs_count'               => (int)($delRes['runs_count'] ?? 0),
+                'total_bills'              => (int)($delRes['total_bills'] ?? 0),
+                'delivered_bills'          => (int)($delRes['delivered_bills'] ?? 0),
+                'cash_collected'           => (float)($delRes['cash_collected'] ?? 0),
+                'excess_collected'         => (float)($delRes['excess_collected'] ?? 0),
+                'credit_given'             => (float)($delRes['credit_given'] ?? 0),
+                'returns_value'            => (float)($delRes['return_value'] ?? 0),
+                'pending_returns'          => (int)($retRes['pending_items'] ?? 0),
+                'verified_returns'         => (int)($retRes['verified_items'] ?? 0),
+                'recovery_count'           => (int)($recRes['count_all'] ?? 0),
+                'recovery_amount'          => (float)($recRes['amount_all'] ?? 0),
+                'recovery_pending_count'   => (int)($recRes['pending_cnt'] ?? 0),
+                'recovery_pending_amount'  => (float)($recRes['pending_amt'] ?? 0),
+                'market_credit'            => $marketCredit,
+                'assigned_customers_count' => $assignedCustomersCount,
+                'debtor_customers_count'   => $debtorCustomersCount,
+                'is_booker_scoped'         => $isBookerScoped,
+                'scoped_booker_id'         => $scopedBookerId,
+                'pending_approvals_count'  => $pendingApprovalsCount,
             ]);
             break;
 

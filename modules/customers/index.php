@@ -15,6 +15,12 @@ $bookerFilter = (int)($_GET['booker_id'] ?? 0);
 $statusFilter = clean_input($_GET['status'] ?? 'all');
 $balanceFilter = clean_input($_GET['balance_filter'] ?? 'all');
 
+$scopedBookerId = get_scoped_booker_id();
+$scopedBooker   = get_scoped_booker_record();
+if ($scopedBookerId !== 0) {
+    $bookerFilter = $scopedBookerId > 0 ? $scopedBookerId : 0;
+}
+
 $sql = "
     SELECT 
         c.*, 
@@ -26,6 +32,8 @@ $sql = "
     WHERE c.is_deleted = 0
 ";
 $params = [];
+
+$sql .= apply_customer_booker_scope_sql('c', $params, $scopedBookerId);
 
 if ($search !== '') {
     $sql .= " AND (c.shop_name LIKE ? OR c.owner_name LIKE ? OR c.phone LIKE ? OR c.customer_code LIKE ?)";
@@ -40,7 +48,7 @@ if ($areaFilter > 0) {
     $params[] = $areaFilter;
 }
 
-if ($bookerFilter > 0) {
+if ($scopedBookerId === 0 && $bookerFilter > 0) {
     $sql .= " AND c.booker_id = ?";
     $params[] = $bookerFilter;
 }
@@ -84,9 +92,11 @@ require_once INCLUDES_PATH . '/topbar.php';
         <small class="text-muted">Master database of shops, credit limits, booker routes, and outstanding khata</small>
     </div>
     <div class="d-flex gap-2">
+        <?php if (has_permission('customers_statement')): ?>
         <a href="<?= APP_URL ?>/modules/customers/statement.php" class="btn btn-sm btn-outline-warning text-dark">
             <i class="bi bi-receipt-cutoff me-1"></i> Parties Credit List
         </a>
+        <?php endif; ?>
         <?php if (has_permission('customers_create')): ?>
         <a href="<?= APP_URL ?>/modules/customers/create.php" class="btn btn-sm btn-primary">
             <i class="bi bi-plus-lg me-1"></i> Add Retailer (Ctrl+N)
@@ -94,6 +104,13 @@ require_once INCLUDES_PATH . '/topbar.php';
         <?php endif; ?>
     </div>
 </div>
+
+<?php if ($scopedBookerId < 0): ?>
+<div class="alert alert-warning py-2 small mb-3">
+    <i class="bi bi-exclamation-triangle-fill me-1"></i>
+    Your account has the <strong>SRO / Order Booker</strong> role, but is not linked to any Order Booker profile yet. Ask your administrator to link your account in <strong>Users &amp; Roles</strong> to view your assigned customers.
+</div>
+<?php endif; ?>
 
 <!-- Search & Filter Bar -->
 <div class="card-dms p-2 mb-3">
@@ -115,14 +132,18 @@ require_once INCLUDES_PATH . '/topbar.php';
             </select>
         </div>
         <div class="col-md-2">
-            <select name="booker_id" class="form-select form-select-sm" onchange="this.form.submit()">
-                <option value="0">All Order Bookers</option>
-                <?php foreach ($bookers as $bk): ?>
-                    <option value="<?= $bk['id'] ?>" <?= $bk['id'] == $bookerFilter ? 'selected' : '' ?>>
-                        <?= e($bk['booker_name']) ?>
-                    </option>
-                <?php endforeach; ?>
-            </select>
+            <?php if ($scopedBookerId !== 0): ?>
+                <input type="text" class="form-control form-control-sm bg-light fw-semibold" value="<?= $scopedBooker ? ('Booker: ' . e($scopedBooker['booker_name'])) : 'No Booker Linked' ?>" readonly title="Restricted to your linked Order Booker's customers">
+            <?php else: ?>
+                <select name="booker_id" class="form-select form-select-sm" onchange="this.form.submit()">
+                    <option value="0">All Order Bookers</option>
+                    <?php foreach ($bookers as $bk): ?>
+                        <option value="<?= $bk['id'] ?>" <?= $bk['id'] == $bookerFilter ? 'selected' : '' ?>>
+                            <?= e($bk['booker_name']) ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            <?php endif; ?>
         </div>
         <div class="col-md-2">
             <select name="balance_filter" class="form-select form-select-sm" onchange="this.form.submit()">

@@ -33,6 +33,11 @@ if (!$customer) {
     redirect(APP_URL . '/modules/customers/index.php');
 }
 
+if (!can_user_access_customer($customerId)) {
+    set_flash('danger', 'Access denied: You can only view customers linked to your Order Booker account.');
+    redirect(APP_URL . '/modules/customers/index.php');
+}
+
 // Ensure balance is strictly synchronized
 $auditedBalance = recalculate_customer_balance($customerId);
 $customer['current_balance'] = $auditedBalance;
@@ -202,24 +207,36 @@ require_once INCLUDES_PATH . '/topbar.php';
 
                 <!-- Quick Action Hub Buttons -->
                 <div class="d-flex flex-wrap gap-2 mt-4 pt-3 border-top">
+                    <?php if (has_permission('orders_create')): ?>
                     <a href="<?= APP_URL ?>/modules/orders/create.php?customer_id=<?= $customer['id'] ?>" class="btn btn-sm btn-primary fw-bold shadow-sm">
                         <i class="bi bi-cart-plus me-1"></i> New Market Order (F6)
                     </a>
+                    <?php endif; ?>
+                    <?php if (has_permission('invoices_create')): ?>
                     <a href="<?= APP_URL ?>/modules/invoices/create.php?customer_id=<?= $customer['id'] ?>" class="btn btn-sm btn-navy fw-bold shadow-sm">
                         <i class="bi bi-receipt me-1"></i> New Direct Bill (F7)
                     </a>
+                    <?php endif; ?>
+                    <?php if (has_permission('payments_manage')): ?>
                     <a href="<?= APP_URL ?>/modules/accounts/create_customer_payment.php?customer_id=<?= $customer['id'] ?>" class="btn btn-sm btn-success fw-bold shadow-sm">
                         <i class="bi bi-cash-stack me-1"></i> Receive Payment
                     </a>
+                    <?php endif; ?>
+                    <?php if (has_permission('returns_create')): ?>
                     <a href="<?= APP_URL ?>/modules/returns/create.php?customer_id=<?= $customer['id'] ?>" class="btn btn-sm btn-outline-danger fw-bold shadow-sm">
                         <i class="bi bi-arrow-return-left me-1"></i> Sales Return
                     </a>
+                    <?php endif; ?>
+                    <?php if (has_permission('customers_statement')): ?>
                     <a href="<?= APP_URL ?>/modules/customers/statement.php?view=single&id=<?= $customer['id'] ?>" class="btn btn-sm btn-outline-secondary">
                         <i class="bi bi-printer me-1"></i> Print Statement (F10)
                     </a>
+                    <?php endif; ?>
+                    <?php if (has_permission('customers_edit')): ?>
                     <a href="<?= APP_URL ?>/modules/customers/edit.php?id=<?= $customer['id'] ?>" class="btn btn-sm btn-outline-secondary">
                         <i class="bi bi-pencil me-1"></i> Edit Info
                     </a>
+                    <?php endif; ?>
                 </div>
             </div>
         </div>

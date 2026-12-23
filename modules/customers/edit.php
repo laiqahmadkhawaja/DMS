@@ -14,6 +14,11 @@ if (!$customer) {
     redirect(APP_URL . '/modules/customers/index.php');
 }
 
+if (!can_user_access_customer($id)) {
+    set_flash_message('danger', 'Access denied: You can only manage customers linked to your Order Booker account.');
+    redirect(APP_URL . '/modules/customers/index.php');
+}
+
 $areas = db_fetch_all("SELECT id, area_name, city FROM areas WHERE is_deleted = 0 AND is_active = 1 ORDER BY area_name ASC");
 $bookers = db_fetch_all("SELECT id, booker_name FROM bookers WHERE is_deleted = 0 AND is_active = 1 ORDER BY booker_name ASC");
 

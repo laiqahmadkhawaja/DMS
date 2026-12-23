@@ -11,24 +11,34 @@ require_permission('customers_statement');
 $customerId = (int)($_GET['id'] ?? 0);
 $viewMode = clean_input($_GET['view'] ?? ($customerId > 0 ? 'single' : 'parties_credit'));
 
+$scopedBookerId = get_scoped_booker_id();
+$scopedBooker   = get_scoped_booker_record();
+
+if ($customerId > 0 && !can_user_access_customer($customerId)) {
+    set_flash_message('danger', 'Access denied: You can only view ledgers and balances for customers linked to your Order Booker account.');
+    redirect(APP_URL . '/modules/customers/statement.php?view=parties_credit');
+}
+
 [$fromDate, $toDate] = resolve_customer_ledger_date_range(
     $customerId,
     $_GET['from_date'] ?? null,
     $_GET['to_date'] ?? null
 );
 
+$allCustParams = [];
+$allCustWhere  = "c.is_deleted = 0" . apply_customer_booker_scope_sql('c', $allCustParams, $scopedBookerId);
 $allCustomers = db_fetch_all("
     SELECT c.id, c.shop_name, c.customer_code, a.area_name, c.current_balance 
     FROM customers c 
     JOIN areas a ON a.id = c.area_id 
-    WHERE c.is_deleted = 0 
+    WHERE {$allCustWhere}
     ORDER BY c.shop_name ASC
-");
+", $allCustParams);
 
 // 1. PARTIES CREDIT VIEW (Matching Image 6)
 if ($viewMode === 'parties_credit') {
     $areaFilter    = (int)($_GET['area_id'] ?? 0);
-    $bookerFilter  = (int)($_GET['booker_id'] ?? 0);
+    $bookerFilter  = $scopedBookerId !== 0 ? ($scopedBookerId > 0 ? $scopedBookerId : 0) : (int)($_GET['booker_id'] ?? 0);
     $balanceFilter = clean_input($_GET['balance_type'] ?? 'all_balances');
 
     $sqlParties = "
@@ -42,6 +52,8 @@ if ($viewMode === 'parties_credit') {
         WHERE c.is_deleted = 0
     ";
     $paramsParties = [];
+
+    $sqlParties .= apply_customer_booker_scope_sql('c', $paramsParties, $scopedBookerId);
 
     if ($balanceFilter === 'debit_only') {
         $sqlParties .= " AND c.current_balance > 0";
@@ -58,7 +70,7 @@ if ($viewMode === 'parties_credit') {
         $sqlParties .= " AND c.area_id = ?";
         $paramsParties[] = $areaFilter;
     }
-    if ($bookerFilter > 0) {
+    if ($scopedBookerId === 0 && $bookerFilter > 0) {
         $sqlParties .= " AND c.booker_id = ?";
         $paramsParties[] = $bookerFilter;
     }
@@ -102,6 +114,13 @@ if ($viewMode === 'parties_credit') {
         </div>
     </div>
 
+    <?php if ($scopedBookerId < 0): ?>
+    <div class="alert alert-warning py-2 small mb-3 no-print">
+        <i class="bi bi-exclamation-triangle-fill me-1"></i>
+        Your account has the <strong>SRO / Order Booker</strong> role, but is not linked to any Order Booker profile yet. Contact your administrator in <strong>Users &amp; Roles</strong> to link your Order Booker record.
+    </div>
+    <?php endif; ?>
+
     <!-- Filter Bar -->
     <div class="card-dms p-2 mb-3 no-print">
         <form method="GET" action="<?= APP_URL ?>/modules/customers/statement.php" class="row g-2 align-items-center">
@@ -117,14 +136,18 @@ if ($viewMode === 'parties_credit') {
                 </select>
             </div>
             <div class="col-md-3">
-                <select name="booker_id" class="form-select form-select-sm" onchange="this.form.submit()">
-                    <option value="0">All Bookers</option>
-                    <?php foreach ($bookers as $bk): ?>
-                        <option value="<?= $bk['id'] ?>" <?= $bk['id'] == $bookerFilter ? 'selected' : '' ?>>
-                            <?= e($bk['booker_name']) ?>
-                        </option>
-                    <?php endforeach; ?>
-                </select>
+                <?php if ($scopedBookerId !== 0): ?>
+                    <input type="text" class="form-control form-control-sm bg-light fw-semibold" value="<?= $scopedBooker ? ('Booker: ' . e($scopedBooker['booker_name'])) : 'No Booker Linked' ?>" readonly title="Restricted to your linked Order Booker's customers">
+                <?php else: ?>
+                    <select name="booker_id" class="form-select form-select-sm" onchange="this.form.submit()">
+                        <option value="0">All Bookers</option>
+                        <?php foreach ($bookers as $bk): ?>
+                            <option value="<?= $bk['id'] ?>" <?= $bk['id'] == $bookerFilter ? 'selected' : '' ?>>
+                                <?= e($bk['booker_name']) ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                <?php endif; ?>
             </div>
             <div class="col-md-3">
                 <select name="balance_type" class="form-select form-select-sm" onchange="this.form.submit()">

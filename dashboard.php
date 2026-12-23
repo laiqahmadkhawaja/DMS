@@ -7,6 +7,181 @@
 require_once __DIR__ . '/config/config.php';
 require_login();
 
+// Booker-scoped roles (e.g. SRO) see only their own linked customers' balances & ledgers on ERP Dashboard
+if (is_booker_scoped_user()) {
+    $scopedBookerId = get_scoped_booker_id();
+    $scopedBooker   = get_scoped_booker_record();
+    $custParams     = [];
+    $custScopeSql   = apply_customer_booker_scope_sql('c', $custParams, $scopedBookerId);
+
+    $myCustomers = db_fetch_all("
+        SELECT c.id, c.customer_code, c.shop_name, c.owner_name, c.phone, c.current_balance, c.credit_limit, a.area_name
+        FROM customers c
+        LEFT JOIN areas a ON a.id = c.area_id
+        WHERE c.is_deleted = 0 {$custScopeSql}
+        ORDER BY c.current_balance DESC, c.shop_name ASC
+    ", $custParams);
+
+    $totalAssigned   = count($myCustomers);
+    $totalReceivable = 0.0;
+    $totalAdvance    = 0.0;
+    $debtorCount     = 0;
+    foreach ($myCustomers as $mc) {
+        $b = (float)$mc['current_balance'];
+        if ($b > 0.01) {
+            $totalReceivable += $b;
+            $debtorCount++;
+        } elseif ($b < -0.01) {
+            $totalAdvance += abs($b);
+        }
+    }
+    $netBalance = round($totalReceivable - $totalAdvance, 2);
+
+    $pageTitle  = 'SRO Customer Balances — ' . APP_NAME;
+    $activeMenu = 'dashboard';
+    require_once INCLUDES_PATH . '/header.php';
+    require_once INCLUDES_PATH . '/sidebar.php';
+    require_once INCLUDES_PATH . '/topbar.php';
+    ?>
+
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 pb-2 border-bottom">
+        <div>
+            <h5 class="mb-0 fw-bold text-dark">
+                <i class="bi bi-person-badge-fill me-2 text-primary"></i>
+                My Linked Customers &amp; Khata Overview
+            </h5>
+            <small class="text-muted">
+                <?= $scopedBooker ? ('Order Booker: <strong>' . e($scopedBooker['booker_name']) . '</strong> (' . e($scopedBooker['booker_code']) . ')') : 'Scoped Customer Access' ?>
+            </small>
+        </div>
+        <div class="d-flex gap-2">
+            <?php if (has_permission('customers_statement')): ?>
+            <a href="<?= APP_URL ?>/modules/customers/statement.php" class="btn btn-sm btn-primary">
+                <i class="bi bi-journal-text me-1"></i> Customer Ledgers / Khata
+            </a>
+            <?php endif; ?>
+            <?php if (has_permission('customers_view')): ?>
+            <a href="<?= APP_URL ?>/modules/customers/index.php" class="btn btn-sm btn-outline-secondary">
+                <i class="bi bi-shop me-1"></i> Customer Directory
+            </a>
+            <?php endif; ?>
+            <?php if (can_access_mobile_app()): ?>
+            <a href="<?= APP_URL ?>/modules/app/index.php" class="btn btn-sm btn-outline-info text-dark">
+                <i class="bi bi-phone me-1"></i> Open Mobile App
+            </a>
+            <?php endif; ?>
+        </div>
+    </div>
+
+    <?php if ($scopedBookerId < 0): ?>
+        <div class="alert alert-warning small">
+            <i class="bi bi-exclamation-triangle-fill me-1"></i>
+            Your SRO user account is not linked to an Order Booker profile yet. Contact your administrator to link your Order Booker in <strong>Users &amp; Roles</strong>.
+        </div>
+    <?php endif; ?>
+
+    <div class="row g-2 mb-3">
+        <div class="col-md-3 col-6">
+            <div class="card-dms p-3">
+                <div class="text-muted small fw-semibold text-uppercase">Assigned Customers</div>
+                <h4 class="mb-0 fw-bold text-primary mt-1"><?= $totalAssigned ?> Shops</h4>
+                <small class="text-muted"><?= $debtorCount ?> with open udhaar</small>
+            </div>
+        </div>
+        <div class="col-md-3 col-6">
+            <div class="card-dms p-3">
+                <div class="text-muted small fw-semibold text-uppercase">Market Receivables (Dr)</div>
+                <h4 class="mb-0 fw-bold text-danger mt-1"><?= format_currency($totalReceivable) ?></h4>
+                <small class="text-muted">Total receivable from your shops</small>
+            </div>
+        </div>
+        <div class="col-md-3 col-6">
+            <div class="card-dms p-3">
+                <div class="text-muted small fw-semibold text-uppercase">Customer Advances (Cr)</div>
+                <h4 class="mb-0 fw-bold text-success mt-1"><?= format_currency($totalAdvance) ?></h4>
+                <small class="text-muted">Prepaid / advance balances</small>
+            </div>
+        </div>
+        <div class="col-md-3 col-6">
+            <div class="card-dms p-3">
+                <div class="text-muted small fw-semibold text-uppercase">Net Linked Balance</div>
+                <h4 class="mb-0 fw-bold text-dark mt-1"><?= format_currency($netBalance) ?></h4>
+                <small class="text-muted">Strictly scoped to your booker</small>
+            </div>
+        </div>
+    </div>
+
+    <div class="card-dms">
+        <div class="card-dms-header">
+            <span><i class="bi bi-journal-bookmark-fill me-1 text-primary"></i> My Linked Customers &amp; Live Balances (<?= $totalAssigned ?>)</span>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-compact table-hover align-middle mb-0 dms-datatable">
+                <thead class="table-light text-muted small text-uppercase">
+                    <tr>
+                        <th>Code</th>
+                        <th>Shop / Retailer</th>
+                        <th>Area / Route</th>
+                        <th>Phone</th>
+                        <th class="text-end" data-dt-type="number">Current Balance</th>
+                        <th class="text-end" data-orderable="false">Ledger</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php if (empty($myCustomers)): ?>
+                        <tr>
+                            <td colspan="6" class="text-center py-4 text-muted">
+                                No customers are currently linked to your Order Booker profile.
+                            </td>
+                        </tr>
+                    <?php else: ?>
+                        <?php foreach ($myCustomers as $mc):
+                            $bal = (float)$mc['current_balance'];
+                        ?>
+                            <tr>
+                                <td><span class="badge bg-light text-dark border font-monospace"><?= e($mc['customer_code']) ?></span></td>
+                                <td>
+                                    <div class="fw-semibold text-dark"><?= e($mc['shop_name']) ?></div>
+                                    <?php if (!empty($mc['owner_name'])): ?>
+                                        <small class="text-muted"><?= e($mc['owner_name']) ?></small>
+                                    <?php endif; ?>
+                                </td>
+                                <td><span class="badge bg-light text-dark border"><?= e($mc['area_name'] ?? '-') ?></span></td>
+                                <td class="small"><?= e($mc['phone'] ?: '-') ?></td>
+                                <td class="text-end fw-bold" data-sort="<?= $bal ?>">
+                                    <?php if ($bal > 0): ?>
+                                        <span class="text-danger"><?= format_currency($bal) ?></span>
+                                    <?php elseif ($bal < 0): ?>
+                                        <span class="text-primary"><?= format_currency($bal) ?> <small>(Adv)</small></span>
+                                    <?php else: ?>
+                                        <span class="text-muted">0.00</span>
+                                    <?php endif; ?>
+                                </td>
+                                <td class="text-end text-nowrap">
+                                    <?php if (has_permission('customers_statement')): ?>
+                                    <a href="<?= APP_URL ?>/modules/customers/statement.php?view=single&id=<?= $mc['id'] ?>" class="btn btn-xs btn-outline-primary py-0 px-2">
+                                        <i class="bi bi-journal-text me-1"></i>View Ledger
+                                    </a>
+                                    <?php endif; ?>
+                                    <?php if (has_permission('customers_view')): ?>
+                                    <a href="<?= APP_URL ?>/modules/customers/view.php?id=<?= $mc['id'] ?>" class="btn btn-xs btn-outline-secondary py-0 px-2" title="Customer 360 Profile">
+                                        <i class="bi bi-person-bounding-box"></i>
+                                    </a>
+                                    <?php endif; ?>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                    <?php endif; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <?php
+    require_once INCLUDES_PATH . '/footer.php';
+    exit;
+}
+
 $pageTitle = 'Operations Dashboard — ' . APP_NAME;
 $activeMenu = 'dashboard';
 

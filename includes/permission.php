@@ -28,6 +28,7 @@ function get_granular_permission_catalog(): array {
         ['mobile_app', 'mobile_verify_cashier', 'Cashier Handover Verify (Mobile)', 'Access Verify -> Cashier Handover sub-tab and settle route cash', []],
         ['mobile_app', 'mobile_switch_staff', 'View All Staff Runs (Mobile)', 'View runs, bookings, and summaries across all salesmen/bookers in Mobile App', []],
         ['mobile_app', 'mobile_booker_analytics', 'Order Booker Analytics & Market Credit', 'View booked orders register, date-filtered charts, and assigned market udhaar balance', []],
+        ['mobile_app', 'mobile_customer_ledger', 'Customer Ledgers & Balances (Mobile)', 'Browse assigned customers live balances and full itemized debit/credit ledger in Mobile App', ['customers_statement']],
         ['mobile_app', 'mobile_delivery_handover', 'Submit Cash Handover (Mobile)', 'Submit completed delivery run cash handover for Head Office approval and track status', []],
         ['mobile_app', 'mobile_recovery_view', 'View Field Recoveries (Mobile)', 'Browse market debtor shops and track submitted field payment recoveries and approval status', []],
         ['mobile_app', 'mobile_recovery_collect', 'Record Customer Recovery (Mobile)', 'Collect customer receipts / extra payments in field and submit for Head Office approval', []],
@@ -160,7 +161,7 @@ function ensure_granular_rbac_schema(bool $forceReseed = false): void {
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
         ");
 
-        // 3. Ensure built-in Recovery Officer mobile role exists idempotently
+        // 3. Ensure built-in Recovery Officer and SRO roles exist idempotently
         $roCheck = $db->prepare("SELECT id FROM `roles` WHERE `role_code` = 'recovery_officer' LIMIT 1");
         $roCheck->execute();
         if (!$roCheck->fetchColumn()) {
@@ -170,8 +171,17 @@ function ensure_granular_rbac_schema(bool $forceReseed = false): void {
             ");
         }
 
-        // 4. One-time granular permission catalog & role backfill (v6 adds AI write-action permissions)
-        $alreadySeeded = !$forceReseed && get_setting('rbac_granular_v6_seeded', '0') === '1';
+        $sroCheck = $db->prepare("SELECT id FROM `roles` WHERE `role_code` = 'sro' LIMIT 1");
+        $sroCheck->execute();
+        if (!$sroCheck->fetchColumn()) {
+            $db->exec("
+                INSERT INTO `roles` (`role_code`, `role_name`, `description`, `access_scope`, `is_system`, `created_at`)
+                VALUES ('sro', 'SRO', 'Sales Recovery Officer / Booker view strictly scoped to linked customers balances and ledgers across ERP and Mobile App', 'both', 1, NOW())
+            ");
+        }
+
+        // 4. One-time granular permission catalog & role backfill (v7 adds SRO role & mobile customer ledger)
+        $alreadySeeded = !$forceReseed && get_setting('rbac_granular_v7_seeded', '0') === '1';
         if ($alreadySeeded) {
             return;
         }
@@ -277,6 +287,11 @@ function ensure_granular_rbac_schema(bool $forceReseed = false): void {
                 'mobile_app_access', 'mobile_home_kpis', 'mobile_recovery_view', 'mobile_recovery_collect',
                 'customers_view', 'ai_assistant_use', 'ai_assistant_write_finance'
             ],
+            'sro' => [
+                'customers_view', 'customers_statement',
+                'mobile_app_access', 'mobile_home_kpis', 'mobile_customer_ledger',
+                'ai_assistant_use'
+            ],
             'storekeeper' => [
                 'mobile_app_access', 'mobile_home_kpis', 'mobile_returns_view', 'mobile_verify_warehouse',
                 'ai_assistant_use'
@@ -308,6 +323,7 @@ function ensure_granular_rbac_schema(bool $forceReseed = false): void {
         update_setting('rbac_granular_v4_seeded', '1', 'security');
         update_setting('rbac_granular_v5_seeded', '1', 'security');
         update_setting('rbac_granular_v6_seeded', '1', 'security');
+        update_setting('rbac_granular_v7_seeded', '1', 'security');
     } catch (\Throwable $e) {
         error_log('RBAC schema check warning: ' . $e->getMessage());
     }
@@ -520,4 +536,94 @@ function require_any_permission(array $permissionCodes, string $customMessage = 
             redirect(APP_URL . '/dashboard.php');
         }
     }
+}
+
+/**
+ * Determine whether the current user must be strictly isolated to customers
+ * linked to their Order Booker account (e.g., SRO role, or field Order Booker).
+ */
+function is_booker_scoped_user(): bool {
+    if (!is_logged_in()) {
+        return false;
+    }
+    sync_current_user_rbac();
+    $roles = $_SESSION['roles'] ?? [];
+    if (in_array('admin', $roles, true)) {
+        return false;
+    }
+    if (in_array('sro', $roles, true)) {
+        return true;
+    }
+    if (
+        in_array('booker', $roles, true)
+        && empty(array_intersect($roles, ['manager', 'accountant', 'operator']))
+        && !in_array('mobile_switch_staff', $_SESSION['permissions'] ?? [], true)
+    ) {
+        return true;
+    }
+    return false;
+}
+
+/**
+ * Return the linked booker row for a booker-scoped user (null if unrestricted or unlinked).
+ */
+function get_scoped_booker_record(): ?array {
+    if (!is_booker_scoped_user()) {
+        return null;
+    }
+    if (!function_exists('get_current_booker')) {
+        return null;
+    }
+    $bk = get_current_booker();
+    return ($bk && !empty($bk['id'])) ? $bk : null;
+}
+
+/**
+ * Resolve customer scoping state for the current user:
+ *   0  = Unrestricted (admin / manager / accountant / etc.)
+ *  >0  = Strictly restricted to this booker_id
+ *  -1  = Scoped role (SRO / Booker) with NO linked booker -> fail-closed (0 customers)
+ */
+function get_scoped_booker_id(): int {
+    if (!is_booker_scoped_user()) {
+        return 0;
+    }
+    $bk = get_scoped_booker_record();
+    return $bk ? (int)$bk['id'] : -1;
+}
+
+/**
+ * Append a parameterized SQL filter restricting customers to the user's linked booker.
+ */
+function apply_customer_booker_scope_sql(string $customerAlias, array &$params, ?int $scopedBookerId = null): string {
+    $sid = $scopedBookerId ?? get_scoped_booker_id();
+    if ($sid === 0) {
+        return '';
+    }
+    if ($sid < 0) {
+        return ' AND 1=0';
+    }
+    $params[] = $sid;
+    return " AND {$customerAlias}.booker_id = ?";
+}
+
+/**
+ * Check whether the current user is permitted to inspect a specific customer's balance or ledger.
+ */
+function can_user_access_customer(int $customerId): bool {
+    if ($customerId <= 0) {
+        return false;
+    }
+    $sid = get_scoped_booker_id();
+    if ($sid === 0) {
+        return true;
+    }
+    if ($sid < 0) {
+        return false;
+    }
+    $ownerBookerId = db_fetch_val(
+        "SELECT booker_id FROM customers WHERE id = ? AND is_deleted = 0 LIMIT 1",
+        [$customerId]
+    );
+    return $ownerBookerId !== false && (int)$ownerBookerId === $sid;
 }

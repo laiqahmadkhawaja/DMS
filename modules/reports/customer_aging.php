@@ -47,6 +47,12 @@ function ca_build_url(array $overrides = []): string {
     return 'customer_aging.php' . (!empty($params) ? '?' . http_build_query($params) : '');
 }
 
+$scopedBookerId = get_scoped_booker_id();
+$scopedBooker   = get_scoped_booker_record();
+if ($scopedBookerId !== 0) {
+    $bookerId = $scopedBookerId > 0 ? $scopedBookerId : null;
+}
+
 $suppliers = db_fetch_all("SELECT id, supplier_name, company_name FROM suppliers WHERE is_deleted = 0 ORDER BY id ASC");
 
 // Fetch open invoices with remaining credit partitioned by supplier in a single fast query
@@ -145,7 +151,7 @@ foreach ($nonInvoiceDebitsRaw as $nd) {
 }
 
 $params = [];
-$where = "c.is_deleted = 0";
+$where = "c.is_deleted = 0" . apply_customer_booker_scope_sql('c', $params, $scopedBookerId);
 
 if ($supplierFilter == 0) {
     $where .= " AND c.current_balance >= ?";
@@ -156,7 +162,7 @@ if ($areaId) {
     $where .= " AND c.area_id = ?";
     $params[] = $areaId;
 }
-if ($bookerId) {
+if ($scopedBookerId === 0 && $bookerId) {
     $where .= " AND c.booker_id = ?";
     $params[] = $bookerId;
 }
@@ -636,14 +642,18 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </div>
                     <div class="col-xl col-md-4 col-sm-6">
                         <label class="form-label small text-muted mb-1">Order Booker</label>
-                        <select name="booker_id" class="form-select form-select-sm">
-                            <option value="">-- All Bookers --</option>
-                            <?php foreach ($bookers as $b): ?>
-                                <option value="<?= $b['id'] ?>" <?= $bookerId === (int)$b['id'] ? 'selected' : '' ?>>
-                                    <?= htmlspecialchars($b['booker_name']) ?>
-                                </option>
-                            <?php endforeach; ?>
-                        </select>
+                        <?php if ($scopedBookerId !== 0): ?>
+                            <input type="text" class="form-control form-control-sm bg-light fw-semibold" value="<?= $scopedBooker ? e($scopedBooker['booker_name']) : 'No Booker Linked' ?>" readonly title="Restricted to your linked Order Booker's customers">
+                        <?php else: ?>
+                            <select name="booker_id" class="form-select form-select-sm">
+                                <option value="">-- All Bookers --</option>
+                                <?php foreach ($bookers as $b): ?>
+                                    <option value="<?= $b['id'] ?>" <?= $bookerId === (int)$b['id'] ? 'selected' : '' ?>>
+                                        <?= htmlspecialchars($b['booker_name']) ?>
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        <?php endif; ?>
                     </div>
                     <div class="col-xl col-md-3 col-sm-6">
                         <label class="form-label small text-muted mb-1">From Date</label>
