@@ -379,6 +379,11 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <i class="bi bi-shield-fill-check me-2"></i>
                             <strong>Administrator</strong> always retains full unrestricted access to every ERP page, feature, and Mobile App tab to prevent accidental lockout.
                         </div>
+                    <?php elseif ($selectedRole['role_code'] === 'sro'): ?>
+                        <div class="alert alert-primary border-0 shadow-sm py-2 mb-3 small">
+                            <i class="bi bi-sliders me-2"></i>
+                            <strong>SRO Channel &amp; Isolation Control:</strong> Use <strong>Channel Access</strong> above to decide whether SRO users can open Desktop ERP (<em>Mobile App Only</em> blocks ERP completely; <em>ERP + Mobile App</em> allows both while landing on Mobile App by default). SRO accounts always remain strictly limited to their linked Order Booker's customers.
+                        </div>
                     <?php endif; ?>
 
                     <!-- Permission Matrix Form -->

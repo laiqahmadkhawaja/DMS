@@ -176,12 +176,12 @@ function ensure_granular_rbac_schema(bool $forceReseed = false): void {
         if (!$sroCheck->fetchColumn()) {
             $db->exec("
                 INSERT INTO `roles` (`role_code`, `role_name`, `description`, `access_scope`, `is_system`, `created_at`)
-                VALUES ('sro', 'SRO', 'Sales Recovery Officer / Booker view strictly scoped to linked customers balances and ledgers across ERP and Mobile App', 'both', 1, NOW())
+                VALUES ('sro', 'SRO', 'Sales Recovery Officer / Booker view strictly scoped to linked customers balances and ledgers', 'mobile', 1, NOW())
             ");
         }
 
-        // 4. One-time granular permission catalog & role backfill (v7 adds SRO role & mobile customer ledger)
-        $alreadySeeded = !$forceReseed && get_setting('rbac_granular_v7_seeded', '0') === '1';
+        // 4. One-time granular permission catalog & role backfill (v8 defaults SRO channel scope to mobile-only unless Admin enables ERP)
+        $alreadySeeded = !$forceReseed && get_setting('rbac_granular_v8_seeded', '0') === '1';
         if ($alreadySeeded) {
             return;
         }
@@ -318,12 +318,17 @@ function ensure_granular_rbac_schema(bool $forceReseed = false): void {
             }
         }
 
+        if (get_setting('rbac_granular_v8_seeded', '0') !== '1' && isset($roleCodeToId['sro'])) {
+            $db->prepare("UPDATE `roles` SET `access_scope` = 'mobile' WHERE `id` = ?")->execute([$roleCodeToId['sro']]);
+        }
+
         update_setting('rbac_granular_v2_seeded', '1', 'security');
         update_setting('rbac_granular_v3_seeded', '1', 'security');
         update_setting('rbac_granular_v4_seeded', '1', 'security');
         update_setting('rbac_granular_v5_seeded', '1', 'security');
         update_setting('rbac_granular_v6_seeded', '1', 'security');
         update_setting('rbac_granular_v7_seeded', '1', 'security');
+        update_setting('rbac_granular_v8_seeded', '1', 'security');
     } catch (\Throwable $e) {
         error_log('RBAC schema check warning: ' . $e->getMessage());
     }
@@ -504,6 +509,19 @@ function can_access_mobile_app(): bool {
         return false;
     }
     return has_permission('mobile_app_access');
+}
+
+/**
+ * Determine the default landing URL right after login or root / access.
+ */
+function get_default_landing_url(): string {
+    if (!can_access_erp()) {
+        return can_access_mobile_app() ? (APP_URL . '/modules/app/index.php') : (APP_URL . '/logout.php');
+    }
+    if (function_exists('is_booker_scoped_user') && is_booker_scoped_user() && can_access_mobile_app()) {
+        return APP_URL . '/modules/app/index.php';
+    }
+    return APP_URL . '/dashboard.php';
 }
 
 /**

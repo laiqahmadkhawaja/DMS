@@ -2,6 +2,7 @@ package io.darearqamgrw.mobile.app
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Color
@@ -29,6 +30,7 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import java.io.File
@@ -253,31 +255,71 @@ class MainActivity : AppCompatActivity() {
     inner class WebAppInterface {
         @JavascriptInterface
         fun downloadBase64(filename: String, base64Data: String) {
+            saveAndOptionallyShareBase64(filename, base64Data, filename.endsWith(".pdf", ignoreCase = true))
+        }
+
+        @JavascriptInterface
+        fun downloadAndShareBase64(filename: String, base64Data: String) {
+            saveAndOptionallyShareBase64(filename, base64Data, true)
+        }
+
+        private fun saveAndOptionallyShareBase64(rawFilename: String, base64Data: String, autoOpenShare: Boolean) {
             try {
+                val safeName = rawFilename.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "DMS_Statement.pdf" }
+                val isPdf = safeName.endsWith(".pdf", ignoreCase = true)
+                val mimeType = if (isPdf) "application/pdf" else "application/octet-stream"
                 val decodedBytes = Base64.decode(base64Data, Base64.DEFAULT)
+
+                // 1. Save permanent copy into device Downloads
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     val contentValues = ContentValues().apply {
-                        put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
-                        put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
+                        put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
                         put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
                     }
-                    val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues)
-                    if (uri != null) {
-                        val outputStream = contentResolver.openOutputStream(uri)
-                        outputStream?.write(decodedBytes)
-                        outputStream?.close()
-                        runOnUiThread {
-                            Toast.makeText(this@MainActivity, "Saved to Downloads: $filename", Toast.LENGTH_LONG).show()
-                        }
+                    val dlUri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues)
+                    if (dlUri != null) {
+                        contentResolver.openOutputStream(dlUri)?.use { it.write(decodedBytes) }
                     }
                 } else {
                     val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                    val file = File(downloadsDir, filename)
-                    val fos = FileOutputStream(file)
-                    fos.write(decodedBytes)
-                    fos.close()
-                    runOnUiThread {
-                        Toast.makeText(this@MainActivity, "Saved to Downloads: $filename", Toast.LENGTH_LONG).show()
+                    if (!downloadsDir.exists()) downloadsDir.mkdirs()
+                    FileOutputStream(File(downloadsDir, safeName)).use { it.write(decodedBytes) }
+                }
+
+                // 2. Write cache copy & open native Android Share Preview automatically after PDF save
+                var shareUri: Uri? = null
+                if (autoOpenShare) {
+                    val exportDir = File(cacheDir, "exports")
+                    if (!exportDir.exists()) exportDir.mkdirs()
+                    val shareFile = File(exportDir, safeName)
+                    FileOutputStream(shareFile).use { it.write(decodedBytes) }
+                    shareUri = FileProvider.getUriForFile(
+                        this@MainActivity,
+                        "$packageName.fileprovider",
+                        shareFile
+                    )
+                }
+
+                runOnUiThread {
+                    Toast.makeText(this@MainActivity, "Saved to Downloads: $safeName", Toast.LENGTH_SHORT).show()
+                    if (shareUri != null) {
+                        try {
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = mimeType
+                                putExtra(Intent.EXTRA_STREAM, shareUri)
+                                putExtra(Intent.EXTRA_SUBJECT, safeName)
+                                putExtra(Intent.EXTRA_TITLE, safeName)
+                                clipData = ClipData.newRawUri(safeName, shareUri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            val chooserIntent = Intent.createChooser(shareIntent, "Share PDF")
+                            chooserIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            startActivity(chooserIntent)
+                        } catch (shareEx: Exception) {
+                            shareEx.printStackTrace()
+                            Toast.makeText(this@MainActivity, "PDF saved in Downloads", Toast.LENGTH_LONG).show()
+                        }
                     }
                 }
             } catch (e: Exception) {

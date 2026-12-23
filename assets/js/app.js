@@ -1717,6 +1717,21 @@
             const rawBlob = await res.blob();
             const pdfBlob = new Blob([rawBlob], { type: 'application/pdf' });
 
+            if (window.AndroidDownloader && typeof window.AndroidDownloader.downloadBase64 === 'function') {
+                const base64 = await new Promise((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onload = () => resolve(String(reader.result || '').split(',')[1] || '');
+                    reader.onerror = () => reject(new Error('Failed to encode PDF for Android app.'));
+                    reader.readAsDataURL(pdfBlob);
+                });
+                if (typeof window.AndroidDownloader.downloadAndShareBase64 === 'function') {
+                    window.AndroidDownloader.downloadAndShareBase64(finalName, base64);
+                } else {
+                    window.AndroidDownloader.downloadBase64(finalName, base64);
+                }
+                return;
+            }
+
             if (mode === 'share' && typeof File !== 'undefined' && navigator.share) {
                 const pdfFile = new File([pdfBlob], finalName, { type: 'application/pdf' });
                 if (!navigator.canShare || navigator.canShare({ files: [pdfFile] })) {

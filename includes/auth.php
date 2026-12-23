@@ -162,6 +162,7 @@ function require_login(): void {
         $script = str_replace('\\', '/', $_SERVER['SCRIPT_NAME'] ?? '');
         $isAllowed = (strpos($script, '/modules/app/') !== false)
                   || (strpos($script, '/app/') !== false)
+                  || (str_ends_with($script, '/modules/customers/export_pdf.php'))
                   || (str_ends_with($script, 'app.php'))
                   || (str_ends_with($script, 'logout.php'));
 
