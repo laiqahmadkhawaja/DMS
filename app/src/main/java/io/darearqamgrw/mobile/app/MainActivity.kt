@@ -103,6 +103,7 @@ class MainActivity : AppCompatActivity() {
 
         swipeRefresh = SwipeRefreshLayout(this).apply {
             setBackgroundColor(Color.parseColor("#0f1e36"))
+            setColorSchemeColors(Color.parseColor("#1a66ff"), Color.parseColor("#f59e0b"))
         }
         web = WebView(this).apply {
             setBackgroundColor(Color.parseColor("#0f1e36"))
@@ -450,7 +451,8 @@ class MainActivity : AppCompatActivity() {
         val currentCode = getInstalledVersionCode()
         Thread {
             try {
-                val conn = openConnectionFollowingRedirects(updateCheckUrl)
+                val bustUrl = "$updateCheckUrl?t=${System.currentTimeMillis()}"
+                val conn = openConnectionFollowingRedirects(bustUrl)
                 if (conn.responseCode != 200) {
                     conn.disconnect()
                     return@Thread
