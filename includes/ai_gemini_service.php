@@ -163,12 +163,12 @@ function ai_get_allowed_tools(array $ctx): array {
     if ($isAdmin || has_any_permission(['customers_view', 'customers_ledger', 'recovery_view', 'orders_create', 'mobile_order_book', 'mobile_recovery', 'sales_invoices_view'])) {
         $tools['lookup_customer_ledger'] = [
             'name'        => 'lookup_customer_ledger',
-            'description' => 'Search customers/shops by name, code, owner, or phone to inspect current ledger balance (udhaar), credit limit, area, booker, recent invoices, and recent payments.',
+            'description' => 'Search customers/shops by name, code, owner, or phone to inspect current ledger balance (udhaar), OR leave query empty to get the authoritative Total Market Credit summary (matching the Parties Credit & Aging Report) plus top receivable shops.',
             'parameters'  => [
                 'type'       => 'OBJECT',
                 'properties' => [
-                    'query' => ['type' => 'STRING', 'description' => 'Shop name, owner name, customer code, or phone number (partial match allowed). Leave empty to list top receivable balances.'],
-                    'limit' => ['type' => 'INTEGER', 'description' => 'Maximum matching shops to return (1-15, default 5).'],
+                    'query' => ['type' => 'STRING', 'description' => 'Shop name, owner name, customer code, or phone number (partial match allowed). Leave empty to get Total Market Credit + top receivable balances.'],
+                    'limit' => ['type' => 'INTEGER', 'description' => 'Maximum matching shops to return (1-25, default 5 when searching or 10 for top list).'],
                 ],
             ],
         ];
@@ -1123,9 +1123,9 @@ function ai_build_tool_links(string $toolName, array $args, array $result, array
         case 'lookup_customer_ledger':
             $matches = $result['customers'] ?? [];
             $queryStr = trim((string)($args['query'] ?? ''));
-            if (!empty($matches) && ($isAdmin || has_any_permission(['customers_ledger', 'customers_view']))) {
-                $top = $matches[0];
-                if ($queryStr !== '' || count($matches) === 1) {
+            if ($isAdmin || has_any_permission(['customers_ledger', 'customers_view'])) {
+                if (!empty($matches) && ($queryStr !== '' || count($matches) === 1)) {
+                    $top = $matches[0];
                     ai_push_link(
                         $links,
                         mb_substr($top['shop_name'], 0, 26) . ' Ledger',
@@ -1148,6 +1148,14 @@ function ai_build_tool_links(string $toolName, array $args, array $result, array
                     'bi-people'
                 );
             }
+            if ($isAdmin || has_permission('customers_aging')) {
+                ai_push_link(
+                    $links,
+                    'Parties Credit & Aging',
+                    APP_URL . '/modules/reports/customer_aging.php',
+                    'bi-hourglass-split'
+                );
+            }
             break;
 
         case 'get_booker_performance':
@@ -1160,7 +1168,15 @@ function ai_build_tool_links(string $toolName, array $args, array $result, array
                 $bid = (int)($b['booker_id'] ?? 0);
                 $bName = mb_substr((string)$b['booker_name'], 0, 22);
                 if ($bid > 0) {
-                    if ($isAdmin || has_any_permission(['orders_view', 'orders_create'])) {
+                    if ($isAdmin || has_permission('customers_aging')) {
+                    ai_push_link(
+                        $links,
+                        'Parties Credit & Aging',
+                        APP_URL . '/modules/reports/customer_aging.php',
+                        'bi-hourglass-split'
+                    );
+                }
+                if ($isAdmin || has_any_permission(['orders_view', 'orders_create'])) {
                         ai_push_link(
                             $links,
                             "{$bName} Orders ({$from} to {$to})",
@@ -1200,6 +1216,14 @@ function ai_build_tool_links(string $toolName, array $args, array $result, array
                         'Booker Performance Register',
                         APP_URL . '/modules/reports/booker_sales.php?' . http_build_query(['from_date' => $from, 'to_date' => $to]),
                         'bi-bar-chart-line'
+                    );
+                }
+                if ($isAdmin || has_permission('customers_aging')) {
+                    ai_push_link(
+                        $links,
+                        'Parties Credit & Aging',
+                        APP_URL . '/modules/reports/customer_aging.php',
+                        'bi-hourglass-split'
                     );
                 }
                 if ($isAdmin || has_any_permission(['orders_view', 'orders_create'])) {
@@ -1609,17 +1633,45 @@ function ai_tool_sales_summary(array $args, array $ctx): array {
 
 function ai_tool_customer_ledger(array $args, array $ctx): array {
     $q = trim((string)($args['query'] ?? ''));
-    $limit = max(1, min(15, (int)($args['limit'] ?? 5)));
+    $defaultLimit = $q === '' ? 10 : 5;
+    $limit = max(1, min(25, (int)($args['limit'] ?? $defaultLimit)));
 
-    $where = ["c.is_deleted = 0"];
-    $params = [];
-
+    $scopeWhere = ["c.is_deleted = 0"];
+    $scopeParams = [];
     if ($ctx['scoped_booker_id'] > 0) {
         $bid = $ctx['scoped_booker_id'];
-        $where[] = "(c.booker_id = ? OR c.area_id IN (SELECT area_id FROM booker_areas WHERE booker_id = ?))";
-        $params[] = $bid;
-        $params[] = $bid;
+        $scopeWhere[] = "(c.booker_id = ? OR c.area_id IN (SELECT area_id FROM booker_areas WHERE booker_id = ?))";
+        $scopeParams[] = $bid;
+        $scopeParams[] = $bid;
     }
+
+    // Authoritative Market Credit Summary matching modules/reports/customer_aging.php (current_balance >= 1)
+    $mktRow = db_fetch_one("
+        SELECT
+            COALESCE(SUM(CASE WHEN c.current_balance >= 1 THEN c.current_balance ELSE 0 END), 0) AS total_ge_1,
+            SUM(CASE WHEN c.current_balance >= 1 THEN 1 ELSE 0 END) AS parties_ge_1,
+            COALESCE(SUM(CASE WHEN c.current_balance > 0 THEN c.current_balance ELSE 0 END), 0) AS total_gt_0,
+            SUM(CASE WHEN c.current_balance > 0 THEN 1 ELSE 0 END) AS parties_gt_0,
+            COALESCE(SUM(CASE WHEN c.current_balance < 0 THEN ABS(c.current_balance) ELSE 0 END), 0) AS advance_total,
+            SUM(CASE WHEN c.current_balance < 0 THEN 1 ELSE 0 END) AS advance_count,
+            COALESCE(SUM(c.current_balance), 0) AS net_all_balance,
+            COALESCE(SUM(CASE WHEN c.current_balance >= 1 AND (c.booker_id IS NULL OR c.booker_id = 0) THEN c.current_balance ELSE 0 END), 0) AS unassigned_booker_ge_1
+        FROM customers c
+        WHERE " . implode(' AND ', $scopeWhere), $scopeParams);
+
+    $marketSummary = [
+        'total_market_credit_aging_match' => round((float)($mktRow['total_ge_1'] ?? 0), 2),
+        'parties_count_ge_1'              => (int)($mktRow['parties_ge_1'] ?? 0),
+        'total_receivable_gt_0'           => round((float)($mktRow['total_gt_0'] ?? 0), 2),
+        'parties_count_gt_0'              => (int)($mktRow['parties_gt_0'] ?? 0),
+        'advance_credit_balances'         => round((float)($mktRow['advance_total'] ?? 0), 2),
+        'advance_credit_parties'          => (int)($mktRow['advance_count'] ?? 0),
+        'net_all_customers_balance'       => round((float)($mktRow['net_all_balance'] ?? 0), 2),
+        'unassigned_booker_receivable'    => round((float)($mktRow['unassigned_booker_ge_1'] ?? 0), 2),
+    ];
+
+    $where = $scopeWhere;
+    $params = $scopeParams;
 
     if ($q !== '') {
         $like = '%' . $q . '%';
@@ -1671,7 +1723,11 @@ function ai_tool_customer_ledger(array $args, array $ctx): array {
     }
 
     if (empty($rows)) {
-        return ['matches' => [], 'message' => 'No matching customers found in your authorized scope.'];
+        return [
+            'market_credit_summary' => $marketSummary,
+            'matches'               => [],
+            'message'               => 'No matching customers found in your authorized scope.',
+        ];
     }
 
     $matches = [];
@@ -1715,11 +1771,12 @@ function ai_tool_customer_ledger(array $args, array $ctx): array {
     }
 
     return [
-        'matches_count'    => count($matches),
-        'matched_via'      => $fuzzyNote ? 'fuzzy_correction' : 'direct',
-        'note'             => $fuzzyNote,
-        'customers'        => $matches,
-        'top_match_detail' => $detail,
+        'market_credit_summary' => $marketSummary,
+        'matches_count'         => count($matches),
+        'matched_via'           => $fuzzyNote ? 'fuzzy_correction' : 'direct',
+        'note'                  => $fuzzyNote,
+        'customers'             => $matches,
+        'top_match_detail'      => $detail,
     ];
 }
 
@@ -1809,7 +1866,7 @@ function ai_tool_booker_performance(array $args, array $ctx): array {
         $mktCredit = db_fetch_val("
             SELECT COALESCE(SUM(current_balance), 0)
             FROM customers
-            WHERE booker_id = ? AND is_deleted = 0 AND current_balance > 0
+            WHERE booker_id = ? AND is_deleted = 0 AND current_balance >= 1
         ", [$bid]);
 
         $results[] = [
@@ -1839,11 +1896,32 @@ function ai_tool_booker_performance(array $args, array $ctx): array {
 
     usort($results, fn($a, $b) => $b['net_sales'] <=> $a['net_sales']);
 
+    $marketSummary = null;
+    if ($bookerQuery === '' && $ctx['scoped_booker_id'] === 0) {
+        $agingRow = db_fetch_one("
+            SELECT
+                COALESCE(SUM(current_balance), 0) AS total_ge_1,
+                COUNT(*) AS parties_ge_1
+            FROM customers
+            WHERE is_deleted = 0 AND current_balance >= 1
+        ");
+        $agingTotal = round((float)($agingRow['total_ge_1'] ?? 0), 2);
+        $activeBookersSum = round(array_sum(array_column($results, 'total_market_udhaar')), 2);
+        $marketSummary = [
+            'aging_report_total_market_credit'     => $agingTotal,
+            'parties_count_ge_1'                   => (int)($agingRow['parties_ge_1'] ?? 0),
+            'active_bookers_udhaar_sum'            => $activeBookersSum,
+            'unassigned_or_inactive_booker_udhaar' => round($agingTotal - $activeBookersSum, 2),
+            'credit_terminology_note'              => 'period_credit_billed is only new credit invoices billed inside from..to; aging_report_total_market_credit is current net ledger receivable (customers.current_balance >= 1) matching customer_aging.php.',
+        ];
+    }
+
     return [
-        'period'      => ['from' => $from, 'to' => $to],
-        'matched_via' => $fuzzyBookerNote ? 'fuzzy_correction' : 'direct',
-        'note'        => $fuzzyBookerNote,
-        'bookers'     => $results,
+        'period'         => ['from' => $from, 'to' => $to],
+        'matched_via'    => $fuzzyBookerNote ? 'fuzzy_correction' : 'direct',
+        'note'           => $fuzzyBookerNote,
+        'market_summary' => $marketSummary,
+        'bookers'        => $results,
     ];
 }
 
@@ -3599,7 +3677,8 @@ function ai_handle_chat_turn(string $userMessage, array $history, array $ctx, in
         "- company / vendor / supplier / purchase = lookup_supplier_ledger.",
         "- order / bill / invoice / wapsi / return / ORD- / INV- / RET- = lookup_orders_and_invoices.",
         "- pending stock return / wapsi ka stock wapis nahi aya / ghalti / mismatch / unbalanced JV / negative stock / audit = audit_data_discrepancies (ALWAYS call this for any mistake, pending check-in, discrepancy, or troubleshooting question!).",
-        "- booker / order booker performance / market credit = get_booker_performance.",
+        "- booker / order booker performance / market credit = get_booker_performance (and lookup_customer_ledger with empty query for exact aging-matched Total Market Credit).",
+        "- CRITICAL Credit Distinction: NEVER report `period_credit_billed` (credit billed within a date window before direct recoveries) as current Total Market Credit / Udhaar. Always quote `aging_report_total_market_credit` or `market_credit_summary.total_market_credit_aging_match` (`customers.current_balance >= 1`) so totals match the Parties Credit & Aging Report.",
         "- delivery / route / recovery / settlement = get_delivery_and_recovery_status.",
         "Rules:",
         "1. NEVER invent numbers, balances, invoices, or product rates. Always call the provided tools to read live database figures.",

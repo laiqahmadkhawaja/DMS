@@ -18,26 +18,64 @@ $activeMenu = "rpt_daily";
 $areaId         = !empty($_GET['area_id']) ? (int)$_GET['area_id'] : null;
 $bookerId       = !empty($_GET['booker_id']) ? (int)$_GET['booker_id'] : null;
 $supplierFilter = !empty($_GET['supplier_id']) ? (int)$_GET['supplier_id'] : 0;
-$minBal         = isset($_GET['min_balance']) ? (float)$_GET['min_balance'] : 1.0; // Default to customers with balance > 0
+$minBal         = isset($_GET['min_balance']) && $_GET['min_balance'] !== '' ? (float)$_GET['min_balance'] : 1.0; // Default to customers with balance > 0
+
+$fromDateRaw = clean_input($_GET['from_date'] ?? '');
+$toDateRaw   = clean_input($_GET['to_date'] ?? '');
+$fromDate    = preg_match('/^\d{4}-\d{2}-\d{2}$/', $fromDateRaw) ? $fromDateRaw : '';
+$toDate      = preg_match('/^\d{4}-\d{2}-\d{2}$/', $toDateRaw) ? $toDateRaw : '';
+if ($fromDate !== '' && $toDate !== '' && $fromDate > $toDate) {
+    [$fromDate, $toDate] = [$toDate, $fromDate];
+}
+$hasDateFilter = ($fromDate !== '' || $toDate !== '');
+
+function ca_build_url(array $overrides = []): string {
+    global $supplierFilter, $areaId, $bookerId, $minBal, $fromDate, $toDate;
+    $params = array_merge([
+        'supplier_id' => $supplierFilter,
+        'area_id'     => $areaId ?: '',
+        'booker_id'   => $bookerId ?: '',
+        'from_date'   => $fromDate,
+        'to_date'     => $toDate,
+        'min_balance' => $minBal,
+    ], $overrides);
+    foreach ($params as $k => $v) {
+        if ($v === '' || $v === null) {
+            unset($params[$k]);
+        }
+    }
+    return 'customer_aging.php' . (!empty($params) ? '?' . http_build_query($params) : '');
+}
 
 $suppliers = db_fetch_all("SELECT id, supplier_name, company_name FROM suppliers WHERE is_deleted = 0 ORDER BY id ASC");
 
 // Fetch open invoices with remaining credit partitioned by supplier in a single fast query
+$invWhere  = "si.status != 'cancelled' AND GREATEST(0, si.net_amount - si.paid_amount - si.return_amount - COALESCE(si.settlement_discount, 0)) > 0.01";
+$invParams = [];
+if ($fromDate !== '') {
+    $invWhere .= " AND si.invoice_date >= ?";
+    $invParams[] = $fromDate;
+}
+if ($toDate !== '') {
+    $invWhere .= " AND si.invoice_date <= ?";
+    $invParams[] = $toDate;
+}
+
 $openInvoicesRaw = db_fetch_all("
     SELECT 
         si.id,
         si.customer_id,
         si.invoice_date,
-        (si.net_amount - si.paid_amount - si.return_amount) as total_outstanding,
+        GREATEST(0, si.net_amount - si.paid_amount - si.return_amount - COALESCE(si.settlement_discount, 0)) as total_outstanding,
         p.supplier_id,
-        COALESCE(SUM((sii.line_total / NULLIF(si.gross_amount, 0)) * (si.net_amount - si.paid_amount - si.return_amount)), 0) as supplier_credit
+        COALESCE(SUM((sii.line_total / NULLIF(si.gross_amount, 0)) * GREATEST(0, si.net_amount - si.paid_amount - si.return_amount - COALESCE(si.settlement_discount, 0))), 0) as supplier_credit
     FROM sales_invoices si
     JOIN sales_invoice_items sii ON si.id = sii.invoice_id
     JOIN products p ON sii.product_id = p.id
-    WHERE si.status != 'cancelled' AND (si.net_amount - si.paid_amount - si.return_amount) > 0.01
-    GROUP BY si.id, si.customer_id, si.invoice_date, si.net_amount, si.paid_amount, si.return_amount, p.supplier_id
+    WHERE {$invWhere}
+    GROUP BY si.id, si.customer_id, si.invoice_date, si.net_amount, si.paid_amount, si.return_amount, si.settlement_discount, p.supplier_id
     ORDER BY si.invoice_date DESC
-");
+", $invParams);
 
 $customerInvoicesMap = [];
 $customerSupplierTotals = [];
@@ -75,6 +113,17 @@ foreach ($customerInvoicesMap as $cid => $invs) {
 }
 
 // Fetch non-invoice customer receivable debits (e.g. manual_journal, opening JVs) so they age by entry_date
+$ndWhere  = "jel.party_type = 'customer' AND jel.party_id IS NOT NULL AND jel.debit > 0.01 AND je.is_posted = 1 AND je.reference_type NOT IN ('sales_invoice', 'invoice', 'settlement')";
+$ndParams = [];
+if ($fromDate !== '') {
+    $ndWhere .= " AND je.entry_date >= ?";
+    $ndParams[] = $fromDate;
+}
+if ($toDate !== '') {
+    $ndWhere .= " AND je.entry_date <= ?";
+    $ndParams[] = $toDate;
+}
+
 $nonInvoiceDebitsRaw = db_fetch_all("
     SELECT
         jel.party_id as customer_id,
@@ -82,13 +131,9 @@ $nonInvoiceDebitsRaw = db_fetch_all("
         jel.debit
     FROM journal_entry_lines jel
     JOIN journal_entries je ON je.id = jel.journal_entry_id
-    WHERE jel.party_type = 'customer'
-      AND jel.party_id IS NOT NULL
-      AND jel.debit > 0.01
-      AND je.is_posted = 1
-      AND je.reference_type NOT IN ('sales_invoice', 'invoice', 'settlement')
+    WHERE {$ndWhere}
     ORDER BY je.entry_date DESC, je.id DESC
-");
+", $ndParams);
 
 $customerNonInvDebitsMap = [];
 foreach ($nonInvoiceDebitsRaw as $nd) {
@@ -137,8 +182,8 @@ $customersRaw = db_fetch_all("
 ", $params);
 
 // Calculate Aging Buckets for each customer from unpaid/partial sales invoices
-$today = date('Y-m-d');
-$todayTs = strtotime($today);
+$asOfDate = $toDate !== '' ? $toDate : date('Y-m-d');
+$todayTs  = strtotime($asOfDate);
 
 $grandTotals = [
     'suppliers'     => [],
@@ -160,22 +205,66 @@ foreach ($customersRaw as $c) {
     $cid = (int)$c['customer_id'];
     $c['supplier_balances'] = [];
     foreach ($suppliers as $s) {
+        $c['supplier_balances'][(int)$s['id']] = 0.0;
+    }
+
+    // Cap invoice-attributed credit against the customer's actual ledger balance (and date range total if filtered)
+    if ($hasDateFilter) {
+        $dateInvTotal = (float)($customerSupplierTotals[$cid]['total'] ?? 0.0);
+        $dateNonInvTotal = 0.0;
+        foreach ($customerNonInvDebitsMap[$cid] ?? [] as $nd) {
+            $dateNonInvTotal += (float)$nd['debit'];
+        }
+        $balCap = max(0.0, round(min((float)$c['current_balance'], $dateInvTotal + $dateNonInvTotal), 2));
+    } else {
+        $balCap = max(0.0, (float)$c['current_balance']);
+    }
+
+    // Allocate newest open invoices first up to $balCap so company shares never exceed actual ledger balance
+    $rawOpenInvoices = $customerInvoicesMap[$cid] ?? [];
+    $cappedInvoices = [];
+    $capAllocated = 0.0;
+    foreach ($rawOpenInvoices as $inv) {
+        $invTotal = (float)$inv['total_outstanding'];
+        $take = min($invTotal, max(0.0, $balCap - $capAllocated));
+        if ($take <= 0.01) continue;
+
+        $ratio = $invTotal > 0 ? ($take / $invTotal) : 0.0;
+        $cappedSupCredits = [];
+        foreach ($inv['supplier_credits'] as $supId => $supCredit) {
+            $scaledCredit = (float)$supCredit * $ratio;
+            $cappedSupCredits[(int)$supId] = $scaledCredit;
+            $c['supplier_balances'][(int)$supId] = ($c['supplier_balances'][(int)$supId] ?? 0.0) + $scaledCredit;
+        }
+        $inv['capped_outstanding'] = $take;
+        $inv['capped_supplier_credits'] = $cappedSupCredits;
+        $cappedInvoices[] = $inv;
+        $capAllocated += $take;
+    }
+
+    foreach ($suppliers as $s) {
         $sId = (int)$s['id'];
-        $sBal = round($customerSupplierTotals[$cid]['suppliers'][$sId] ?? 0.0, 2);
-        $c['supplier_balances'][$sId] = $sBal;
-        $grandTotals['suppliers'][$sId] = ($grandTotals['suppliers'][$sId] ?? 0.0) + $sBal;
+        $c['supplier_balances'][$sId] = round($c['supplier_balances'][$sId] ?? 0.0, 2);
     }
     // Backward compatibility keys
     $c['sms_balance']  = $c['supplier_balances'][2] ?? 0.0;
     $c['ujab_balance'] = $c['supplier_balances'][1] ?? 0.0;
 
-    // If filtering by specific company
+    // If filtering by specific company or date range
     if ($supplierFilter > 0) {
         $activeBal = $c['supplier_balances'][$supplierFilter] ?? 0.0;
         if ($activeBal < $minBal) continue;
         $c['display_balance'] = $activeBal;
+    } elseif ($hasDateFilter) {
+        if ($balCap < $minBal) continue;
+        $c['display_balance'] = $balCap;
     } else {
         $c['display_balance'] = (float)$c['current_balance'];
+    }
+
+    foreach ($suppliers as $s) {
+        $sId = (int)$s['id'];
+        $grandTotals['suppliers'][$sId] = ($grandTotals['suppliers'][$sId] ?? 0.0) + ($c['supplier_balances'][$sId] ?? 0.0);
     }
 
     $bal = (float)$c['display_balance'];
@@ -183,22 +272,21 @@ foreach ($customersRaw as $c) {
     $grandTotals['sms_total']     += $c['sms_balance'];
     $grandTotals['ujab_total']    += $c['ujab_balance'];
 
-    $openInvoices = $customerInvoicesMap[$cid] ?? [];
-
     $c15 = 0.0;
     $c30 = 0.0;
     $c60 = 0.0;
     $cPlus = 0.0;
     $allocated = 0.0;
 
-    foreach ($openInvoices as $inv) {
+    foreach ($cappedInvoices as $inv) {
         $invTs = strtotime($inv['invoice_date']);
         $days = max(0, (int)floor(($todayTs - $invTs) / 86400));
         
         if ($supplierFilter > 0) {
-            $amt = (float)($inv['supplier_credits'][$supplierFilter] ?? 0.0);
+            $amt = (float)($inv['capped_supplier_credits'][$supplierFilter] ?? 0.0);
+            $amt = min($amt, max(0.0, $bal - $allocated));
         } else {
-            $amt = (float)$inv['total_outstanding'];
+            $amt = (float)$inv['capped_outstanding'];
             $amt = min($amt, max(0.0, $bal - $allocated));
         }
 
@@ -253,8 +341,207 @@ foreach ($customersRaw as $c) {
     $customers[] = $c;
 }
 
+if ($supplierFilter > 0 || $hasDateFilter) {
+    usort($customers, function ($a, $b) {
+        return $b['display_balance'] <=> $a['display_balance'];
+    });
+}
+
 $areas = db_fetch_all("SELECT id, area_name FROM areas WHERE is_deleted = 0 ORDER BY area_name ASC");
 $bookers = db_fetch_all("SELECT id, booker_name FROM bookers WHERE is_deleted = 0 ORDER BY booker_name ASC");
+
+$activeSupName = '';
+if ($supplierFilter > 0) {
+    foreach ($suppliers as $s) {
+        if ((int)$s['id'] === $supplierFilter) {
+            $activeSupName = $s['supplier_name'];
+            break;
+        }
+    }
+}
+$activeAreaName = 'All Routes';
+if ($areaId) {
+    foreach ($areas as $a) {
+        if ((int)$a['id'] === $areaId) {
+            $activeAreaName = $a['area_name'];
+            break;
+        }
+    }
+}
+$activeBookerName = 'All Bookers';
+if ($bookerId) {
+    foreach ($bookers as $b) {
+        if ((int)$b['id'] === $bookerId) {
+            $activeBookerName = $b['booker_name'];
+            break;
+        }
+    }
+}
+$periodLabel = 'All Dates';
+if ($fromDate !== '' && $toDate !== '') {
+    $periodLabel = format_date($fromDate) . ' to ' . format_date($toDate);
+} elseif ($fromDate !== '') {
+    $periodLabel = 'From ' . format_date($fromDate);
+} elseif ($toDate !== '') {
+    $periodLabel = 'Up to ' . format_date($toDate);
+}
+
+// Direct Excel (.xlsx) Download Handler
+if (isset($_GET['export']) && $_GET['export'] === 'excel') {
+    $vendorAutoload = BASE_PATH . '/vendor/autoload.php';
+    if (!file_exists($vendorAutoload)) {
+        die("PhpSpreadsheet library is not installed. Please run composer install.");
+    }
+    require_once $vendorAutoload;
+
+    $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+    $sheet = $spreadsheet->getActiveSheet();
+    $sheet->setTitle('Parties Credit & Aging');
+
+    // Build Dynamic Column Headers
+    $headers = ['Sr.', 'Customer Code', 'Shop Name', 'Owner Name', 'Phone', 'Address / Route'];
+    $numColStartIdx = count($headers); // Index 6 -> Col G
+    if ($supplierFilter === 0) {
+        foreach ($suppliers as $s) {
+            $headers[] = $s['supplier_name'] . ' Udhar';
+        }
+    }
+    $headers = array_merge($headers, ['0 - 15 Days', '16 - 30 Days', '31 - 60 Days', '60+ Days', 'Total Udhar']);
+    $totalCols = count($headers);
+    $lastColLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($totalCols);
+    $totalUdharColLetter = $lastColLetter;
+
+    // Styles
+    $headerStyle = [
+        'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
+        'alignment' => [
+            'horizontal' => \PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_CENTER,
+            'vertical'   => \PhpOffice\PhpSpreadsheet\Style\Alignment::VERTICAL_CENTER,
+            'wrapText'   => true,
+        ],
+        'fill' => [
+            'fillType'   => \PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID,
+            'startColor' => ['rgb' => 'E5B800'],
+        ],
+        'borders' => ['allBorders' => ['borderStyle' => \PhpOffice\PhpSpreadsheet\Style\Border::BORDER_THIN]],
+    ];
+    $totalStyle = [
+        'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
+        'fill' => [
+            'fillType'   => \PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID,
+            'startColor' => ['rgb' => 'FEF3C7'],
+        ],
+        'borders' => [
+            'allBorders' => ['borderStyle' => \PhpOffice\PhpSpreadsheet\Style\Border::BORDER_THIN],
+            'top'        => ['borderStyle' => \PhpOffice\PhpSpreadsheet\Style\Border::BORDER_MEDIUM],
+            'bottom'     => ['borderStyle' => \PhpOffice\PhpSpreadsheet\Style\Border::BORDER_DOUBLE],
+        ],
+    ];
+
+    // Title & Meta Rows
+    $sheet->setCellValue('A1', strtoupper(CLIENT_NAME) . ' — PARTIES CREDIT & AGING ANALYSIS');
+    $sheet->mergeCells("A1:{$lastColLetter}1");
+    $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(14);
+    $sheet->getStyle('A1')->getAlignment()->setHorizontal(\PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_CENTER);
+
+    $companyLabel = $supplierFilter > 0 ? ($activeSupName ?: "Company #{$supplierFilter}") : 'All Companies Combined';
+    $metaText = "Period: {$periodLabel} | Company: {$companyLabel} | Route: {$activeAreaName} | Booker: {$activeBookerName} | Min Bal: Rs. " . number_format($minBal, 0) . " | Generated: " . date('d-m-Y h:i A');
+    $sheet->setCellValue('A2', $metaText);
+    $sheet->mergeCells("A2:{$lastColLetter}2");
+    $sheet->getStyle('A2')->getAlignment()->setHorizontal(\PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_CENTER);
+    $sheet->getStyle('A2')->getFont()->setSize(9)->setItalic(true);
+
+    // Column Header Row (Row 4)
+    foreach ($headers as $idx => $label) {
+        $colLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($idx + 1);
+        $sheet->setCellValue("{$colLetter}4", $label);
+    }
+    $sheet->getStyle("A4:{$lastColLetter}4")->applyFromArray($headerStyle);
+    $sheet->getRowDimension(4)->setRowHeight(24);
+    $sheet->freezePane('A5');
+
+    // Data Rows
+    $rNum = 5;
+    $sn = 1;
+    foreach ($customers as $row) {
+        $colIdx = 1;
+        $sheet->setCellValue(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIdx++) . $rNum, $sn++);
+        $sheet->setCellValue(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIdx++) . $rNum, (string)$row['customer_code']);
+        $sheet->setCellValue(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIdx++) . $rNum, (string)$row['shop_name']);
+        $sheet->setCellValue(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIdx++) . $rNum, (string)($row['owner_name'] ?: ''));
+        $sheet->setCellValue(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIdx++) . $rNum, (string)($row['phone'] ?: ''));
+        $sheet->setCellValue(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIdx++) . $rNum, (string)($row['address'] ?: $row['area_name'] ?: ''));
+
+        if ($supplierFilter === 0) {
+            foreach ($suppliers as $s) {
+                $sBal = round((float)($row['supplier_balances'][(int)$s['id']] ?? 0.0), 2);
+                $sheet->setCellValue(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIdx++) . $rNum, $sBal);
+            }
+        }
+        $sheet->setCellValue(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIdx++) . $rNum, round((float)$row['b_15'], 2));
+        $sheet->setCellValue(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIdx++) . $rNum, round((float)$row['b_30'], 2));
+        $sheet->setCellValue(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIdx++) . $rNum, round((float)$row['b_60'], 2));
+        $sheet->setCellValue(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIdx++) . $rNum, round((float)$row['b_plus'], 2));
+        $sheet->setCellValue(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIdx++) . $rNum, round((float)$row['display_balance'], 2));
+
+        $sheet->getStyle("A{$rNum}:{$lastColLetter}{$rNum}")
+            ->getBorders()->getAllBorders()->setBorderStyle(\PhpOffice\PhpSpreadsheet\Style\Border::BORDER_THIN);
+        $sheet->getStyle("A{$rNum}")->getAlignment()->setHorizontal(\PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_CENTER);
+
+        $firstNumLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($numColStartIdx + 1);
+        $sheet->getStyle("{$firstNumLetter}{$rNum}:{$totalUdharColLetter}{$rNum}")
+            ->getNumberFormat()->setFormatCode('#,##0.00');
+        $sheet->getStyle("{$totalUdharColLetter}{$rNum}")->getFont()->setBold(true);
+
+        $rNum++;
+    }
+
+    // Grand Total Row
+    $sheet->setCellValue("A{$rNum}", "TOTAL PARTIES CREDIT (" . count($customers) . " Parties):");
+    $sheet->mergeCells("A{$rNum}:F{$rNum}");
+    $sheet->getStyle("A{$rNum}")->getAlignment()->setHorizontal(\PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_RIGHT);
+
+    $colIdx = $numColStartIdx + 1;
+    if ($supplierFilter === 0) {
+        foreach ($suppliers as $s) {
+            $sTotal = round((float)($grandTotals['suppliers'][(int)$s['id']] ?? 0.0), 2);
+            $sheet->setCellValue(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIdx++) . $rNum, $sTotal);
+        }
+    }
+    $sheet->setCellValue(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIdx++) . $rNum, round((float)$grandTotals['current_15'], 2));
+    $sheet->setCellValue(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIdx++) . $rNum, round((float)$grandTotals['days_16_30'], 2));
+    $sheet->setCellValue(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIdx++) . $rNum, round((float)$grandTotals['days_31_60'], 2));
+    $sheet->setCellValue(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIdx++) . $rNum, round((float)$grandTotals['days_60_plus'], 2));
+    $sheet->setCellValue(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIdx++) . $rNum, round((float)$grandTotals['total_balance'], 2));
+
+    $firstNumLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($numColStartIdx + 1);
+    $sheet->getStyle("A{$rNum}:{$lastColLetter}{$rNum}")->applyFromArray($totalStyle);
+    $sheet->getStyle("{$firstNumLetter}{$rNum}:{$totalUdharColLetter}{$rNum}")
+        ->getNumberFormat()->setFormatCode('#,##0.00');
+
+    // Auto-size columns & Print setup
+    for ($i = 1; $i <= $totalCols; $i++) {
+        $colLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($i);
+        $sheet->getColumnDimension($colLetter)->setAutoSize(true);
+    }
+    $sheet->getPageSetup()
+        ->setOrientation(\PhpOffice\PhpSpreadsheet\Worksheet\PageSetup::ORIENTATION_LANDSCAPE)
+        ->setPaperSize(\PhpOffice\PhpSpreadsheet\Worksheet\PageSetup::PAPERSIZE_A4)
+        ->setFitToWidth(1)
+        ->setFitToHeight(0);
+
+    $dateSlug = $hasDateFilter ? (($fromDate ?: 'start') . '_to_' . ($toDate ?: 'today')) : date('Y-m-d');
+    $filename = "Parties_Credit_Aging_{$dateSlug}.xlsx";
+    if (ob_get_length()) {
+        ob_end_clean();
+    }
+    header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    header('Content-Disposition: attachment; filename="' . $filename . '"');
+    header('Cache-Control: max-age=0');
+    $writer = new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet);
+    $writer->save('php://output');
+    exit;
+}
 
 require_once __DIR__ . '/../../includes/header.php';
 require_once __DIR__ . '/../../includes/sidebar.php';
@@ -276,7 +563,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <a href="../customers/statement.php" class="btn btn-outline-secondary btn-sm">
                     <i class="bi bi-person-lines-fill me-1"></i> Customer Statements
                 </a>
-                <a href="../excel/index.php" class="btn btn-outline-success btn-sm">
+                <a href="<?= htmlspecialchars(ca_build_url(['export' => 'excel'])) ?>" id="agingExportExcelBtn" class="btn btn-outline-success btn-sm">
                     <i class="bi bi-file-earmark-excel me-1"></i> Export Excel
                 </a>
                 <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">
@@ -286,17 +573,6 @@ require_once INCLUDES_PATH . '/topbar.php';
         </div>
 
         <!-- Filter Bar -->
-        <?php
-        $activeSupName = '';
-        if ($supplierFilter > 0) {
-            foreach ($suppliers as $s) {
-                if ((int)$s['id'] === $supplierFilter) {
-                    $activeSupName = $s['supplier_name'];
-                    break;
-                }
-            }
-        }
-        ?>
         <div class="card border-0 shadow-sm mb-4 no-print">
             <div class="card-body py-3">
                 <!-- Quick Company Switcher Pills -->
@@ -304,7 +580,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <div class="d-flex align-items-center gap-2">
                         <span class="text-muted small fw-bold"><i class="bi bi-buildings me-1"></i>Company Filter:</span>
                         <div class="btn-group btn-group-sm" role="group">
-                            <a href="customer_aging.php?area_id=<?= $areaId ?>&booker_id=<?= $bookerId ?>&min_balance=<?= $minBal ?>&supplier_id=0" 
+                            <a href="<?= htmlspecialchars(ca_build_url(['supplier_id' => 0])) ?>" 
                                class="btn <?= $supplierFilter === 0 ? 'btn-primary fw-bold' : 'btn-outline-secondary' ?>">
                                 <i class="bi bi-collection me-1"></i> All Companies (Combined)
                             </a>
@@ -314,22 +590,29 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 $btnColor = $palette[$sIdx % count($palette)];
                                 $isBtnActive = ($supplierFilter === (int)$s['id']);
                             ?>
-                                <a href="customer_aging.php?area_id=<?= $areaId ?>&booker_id=<?= $bookerId ?>&min_balance=<?= $minBal ?>&supplier_id=<?= $s['id'] ?>" 
+                                <a href="<?= htmlspecialchars(ca_build_url(['supplier_id' => $s['id']])) ?>" 
                                    class="btn <?= $isBtnActive ? "btn-{$btnColor} text-white fw-bold" : 'btn-outline-secondary' ?>">
                                     <i class="bi bi-box-seam me-1"></i> <?= htmlspecialchars($s['supplier_name']) ?>
                                 </a>
                             <?php endforeach; ?>
                         </div>
                     </div>
-                    <?php if ($supplierFilter > 0): ?>
-                        <span class="badge bg-warning text-dark px-3 py-2 border fs-7">
-                            <i class="bi bi-funnel-fill me-1"></i> Showing outstanding credit for <strong><?= htmlspecialchars($activeSupName ?: "Company #{$supplierFilter}") ?></strong> only
-                        </span>
-                    <?php endif; ?>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <?php if ($hasDateFilter): ?>
+                            <span class="badge bg-info text-dark px-3 py-2 border fs-7">
+                                <i class="bi bi-calendar-range me-1"></i> <?= htmlspecialchars($periodLabel) ?>
+                            </span>
+                        <?php endif; ?>
+                        <?php if ($supplierFilter > 0): ?>
+                            <span class="badge bg-warning text-dark px-3 py-2 border fs-7">
+                                <i class="bi bi-funnel-fill me-1"></i> Showing outstanding credit for <strong><?= htmlspecialchars($activeSupName ?: "Company #{$supplierFilter}") ?></strong> only
+                            </span>
+                        <?php endif; ?>
+                    </div>
                 </div>
 
-                <form method="GET" action="customer_aging.php" class="row g-2 align-items-end">
-                    <div class="col-md-3 col-sm-6">
+                <form method="GET" action="customer_aging.php" id="agingFilterForm" class="row g-2 align-items-end">
+                    <div class="col-xl col-md-4 col-sm-6">
                         <label class="form-label small text-muted mb-1">Company / Supplier</label>
                         <select name="supplier_id" class="form-select form-select-sm">
                             <option value="0">-- All Companies (Combined) --</option>
@@ -340,7 +623,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <?php endforeach; ?>
                         </select>
                     </div>
-                    <div class="col-md-3 col-sm-6">
+                    <div class="col-xl col-md-4 col-sm-6">
                         <label class="form-label small text-muted mb-1">Route / Area</label>
                         <select name="area_id" class="form-select form-select-sm">
                             <option value="">-- All Routes --</option>
@@ -351,7 +634,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <?php endforeach; ?>
                         </select>
                     </div>
-                    <div class="col-md-2 col-sm-6">
+                    <div class="col-xl col-md-4 col-sm-6">
                         <label class="form-label small text-muted mb-1">Order Booker</label>
                         <select name="booker_id" class="form-select form-select-sm">
                             <option value="">-- All Bookers --</option>
@@ -362,12 +645,20 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <?php endforeach; ?>
                         </select>
                     </div>
-                    <div class="col-md-2 col-sm-6">
-                        <label class="form-label small text-muted mb-1">Minimum Balance (Rs.)</label>
+                    <div class="col-xl col-md-3 col-sm-6">
+                        <label class="form-label small text-muted mb-1">From Date</label>
+                        <input type="date" name="from_date" class="form-control form-control-sm" value="<?= htmlspecialchars($fromDate) ?>">
+                    </div>
+                    <div class="col-xl col-md-3 col-sm-6">
+                        <label class="form-label small text-muted mb-1">To Date</label>
+                        <input type="date" name="to_date" class="form-control form-control-sm" value="<?= htmlspecialchars($toDate) ?>">
+                    </div>
+                    <div class="col-xl-1 col-md-3 col-sm-6">
+                        <label class="form-label small text-muted mb-1">Min Bal</label>
                         <input type="number" step="1" name="min_balance" class="form-control form-control-sm" value="<?= htmlspecialchars($minBal) ?>">
                     </div>
-                    <div class="col-md-2 col-sm-6 d-flex gap-2">
-                        <button type="submit" class="btn btn-primary btn-sm w-100">
+                    <div class="col-xl-auto col-md-3 col-sm-6 d-flex gap-2">
+                        <button type="submit" class="btn btn-primary btn-sm px-3">
                             <i class="bi bi-funnel"></i> Filter
                         </button>
                         <a href="customer_aging.php" class="btn btn-outline-secondary btn-sm" title="Reset">
@@ -428,7 +719,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         </span>
                     </div>
                     <div class="small text-muted mt-1">
-                        Report Date: <strong><?= date('d-m-Y') ?></strong> | Filter: <strong><?= $supplierFilter > 0 ? htmlspecialchars($activeSupName . ' Only') : 'All Companies Combined' ?></strong>
+                        Report Date: <strong><?= date('d-m-Y') ?></strong> | Period: <strong><?= htmlspecialchars($periodLabel) ?></strong> | Filter: <strong><?= $supplierFilter > 0 ? htmlspecialchars($activeSupName . ' Only') : 'All Companies Combined' ?></strong>
                     </div>
                 </div>
 
@@ -573,5 +864,26 @@ require_once INCLUDES_PATH . '/topbar.php';
     }
 }
 </style>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    var exportBtn = document.getElementById('agingExportExcelBtn');
+    var filterForm = document.getElementById('agingFilterForm');
+    if (exportBtn && filterForm) {
+        exportBtn.addEventListener('click', function(e) {
+            e.preventDefault();
+            var formData = new FormData(filterForm);
+            var params = new URLSearchParams();
+            formData.forEach(function(val, key) {
+                if (val !== '') {
+                    params.set(key, val);
+                }
+            });
+            params.set('export', 'excel');
+            window.location.href = 'customer_aging.php?' + params.toString();
+        });
+    }
+});
+</script>
 
 <?php require_once __DIR__ . '/../../includes/footer.php'; ?>

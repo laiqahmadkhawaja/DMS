@@ -117,7 +117,7 @@ Gate behavior across all 4 client combinations:
    - The `prepare_*` preview runs, OR
    - `ai_execute_confirmed_action()` commits the action.
 3. **Tenant / Staff Isolation**: Respect `{{USER_SCOPING_ROLES}}` inside SQL queries for every read tool AND write lookup, and inject the resolved scope into the system prompt. Never trust client-sent role flags; re-resolve user context server-side on every request.
-4. **SQL Safety**: All queries must use parameterized prepared statements and never alias aggregate expressions in `HAVING`/`WHERE` incorrectly (use derived subqueries if filtering on computed sums).
+4. **SQL Safety & Report-Aligned Totals**: All queries must use parameterized prepared statements and never alias aggregate expressions in `HAVING`/`WHERE` incorrectly (use derived subqueries if filtering on computed sums). Aggregate read tools (e.g. customer market receivables / booker performance) MUST return full authoritative totals aligned with the system's aging/credit reports (explicitly separating live ledger balance from period-only billed credit, plus unassigned/inactive-staff totals) rather than truncated `LIMIT` subsets alone.
 5. **Strict Admin / Settings Exclusion Boundary**: Cover **all operational business workflows** (sales, purchasing/PO, goods receiving/GRN, dispatch/load sheets, returns, invoices, payments, expenses, journals, inventory, and party/product masters — auto-resolving defaults like vendor from product catalog when omitted), **EXCEPT** System Configuration. **NEVER expose AI write tools for System Settings, Users, Roles & Permissions, Database Backups, Migrations, or `system_features` switches**, and explicitly forbid modifying system configuration in the AI system prompt.
 
 ---
