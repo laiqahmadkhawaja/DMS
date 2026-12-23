@@ -79,6 +79,7 @@ $settlementReturns = db_fetch_all("
 $pendingReturns = array_filter($settlementReturns, function($r) {
     return (int)($r['stock_settled'] ?? 1) === 0;
 });
+$isDirectSyncSettlement = (strpos((string)($settlement['remarks'] ?? ''), 'Direct Settlement') === 0) && empty($journalEntry);
 
 $pageTitle = 'Settlement ' . $settlement['settlement_number'];
 $activeMenu = 'settlements';
@@ -146,9 +147,15 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <a href="index.php" class="btn btn-outline-secondary btn-sm">
                     <i class="bi bi-arrow-left me-1"></i> Back to Settlements
                 </a>
-                <a href="edit.php?id=<?= $settlement['id'] ?>" class="btn btn-outline-warning btn-sm shadow-sm">
-                    <i class="bi bi-pencil me-1"></i> Edit Settlement
-                </a>
+                <?php if (!$isDirectSyncSettlement): ?>
+                    <a href="edit.php?id=<?= $settlement['id'] ?>" class="btn btn-outline-warning btn-sm shadow-sm">
+                        <i class="bi bi-pencil me-1"></i> Edit Settlement
+                    </a>
+                <?php else: ?>
+                    <span class="badge bg-light text-dark border d-inline-flex align-items-center px-3" title="Synced from Direct Bill Settlement receipts (CP-...) & invoice GL entries">
+                        <i class="bi bi-shield-check text-success me-1"></i> Direct Bill Settlement
+                    </span>
+                <?php endif; ?>
                 <a href="print.php?id=<?= $settlement['id'] ?>" target="_blank" class="btn btn-outline-primary btn-sm shadow-sm">
                     <i class="bi bi-printer me-1"></i> Print Sheet
                 </a>

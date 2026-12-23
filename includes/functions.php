@@ -817,7 +817,11 @@ function format_ledger_voucher_badge(array $entry): string {
 function delivery_run_settled_sql_expr(string $alias = 'dr'): string {
     return "(
         {$alias}.status = 'completed'
-        OR EXISTS (SELECT 1 FROM settlements s_chk WHERE s_chk.delivery_run_id = {$alias}.id)
+        OR EXISTS (
+            SELECT 1 FROM settlements s_chk
+            WHERE s_chk.delivery_run_id = {$alias}.id
+              AND COALESCE(s_chk.remarks, '') NOT LIKE 'Direct Settlement%'
+        )
         OR (
             EXISTS (
                 SELECT 1
@@ -864,7 +868,10 @@ function resolve_delivery_run_settlement(int $runId): ?array {
  * Determine whether a delivery run / credit sheet has been settled.
  */
 function is_delivery_run_settled(array $run, ?array $settlement = null): bool {
-    if (($run['status'] ?? '') === 'completed' || !empty($settlement)) {
+    if (($run['status'] ?? '') === 'completed') {
+        return true;
+    }
+    if (!empty($settlement) && strpos((string)($settlement['remarks'] ?? ''), 'Direct Settlement') !== 0) {
         return true;
     }
     $runId = (int)($run['id'] ?? 0);
@@ -909,12 +916,14 @@ function fetch_delivery_run_bills(int $runId, array $run, ?array $settlement = n
             COALESCE(inv.paid_amount, 0) as paid_amount,
             COALESCE(inv.credit_amount, 0) as credit_amount,
             COALESCE(inv.return_amount, 0) as return_amount,
+            COALESCE(inv.settlement_discount, 0) as inv_settlement_discount,
             inv.previous_balance as inv_previous_balance,
             inv.status as inv_status,
             COALESCE(inv.customer_id, drb.customer_id) as resolved_customer_id,
             si.cash_amount as settled_cash,
             si.credit_amount as settled_credit,
             si.return_amount as settled_return,
+            si.discount_amount as settled_discount,
             COALESCE(c_inv.shop_name, c_direct.shop_name) as shop_name,
             COALESCE(c_inv.current_balance, c_direct.current_balance, 0) as customer_current_balance,
             COALESCE(c_inv.phone, c_direct.phone) as customer_phone,
@@ -957,15 +966,30 @@ function fetch_delivery_run_bills(int $runId, array $run, ?array $settlement = n
             : (float)($b['customer_current_balance'] ?? 0);
 
         $billAmount = (float)$b['net_amount'];
-        $cashVal    = $b['settled_cash'] !== null
-            ? (float)$b['settled_cash']
-            : ((float)$b['paid_amount'] > 0 ? (float)$b['paid_amount'] : (float)($b['cash_collected'] ?? 0));
-        $creditVal  = $b['settled_credit'] !== null
-            ? (float)$b['settled_credit']
-            : ((float)$b['credit_amount'] > 0 ? (float)$b['credit_amount'] : (float)($b['credit_given'] ?? 0));
-        $returnVal  = $b['settled_return'] !== null
-            ? (float)$b['settled_return']
-            : ((float)$b['return_amount'] > 0 ? (float)$b['return_amount'] : (float)($b['return_value'] ?? 0));
+        $invSettledLive = (($b['inv_status'] ?? '') === 'settled') && (
+            $b['settled_cash'] === null
+            || abs((float)$b['paid_amount'] - (float)$b['settled_cash']) > 0.01
+            || abs((float)$b['return_amount'] - (float)$b['settled_return']) > 0.01
+        );
+        if ($invSettledLive) {
+            $cashVal   = (float)$b['paid_amount'];
+            $creditVal = (float)$b['credit_amount'];
+            $returnVal = (float)$b['return_amount'];
+            $discVal   = (float)($b['inv_settlement_discount'] ?? 0);
+        } else {
+            $cashVal    = $b['settled_cash'] !== null
+                ? (float)$b['settled_cash']
+                : ((float)$b['paid_amount'] > 0 ? (float)$b['paid_amount'] : (float)($b['cash_collected'] ?? 0));
+            $creditVal  = $b['settled_credit'] !== null
+                ? (float)$b['settled_credit']
+                : ((float)$b['credit_amount'] > 0 ? (float)$b['credit_amount'] : (float)($b['credit_given'] ?? 0));
+            $returnVal  = $b['settled_return'] !== null
+                ? (float)$b['settled_return']
+                : ((float)$b['return_amount'] > 0 ? (float)$b['return_amount'] : (float)($b['return_value'] ?? 0));
+            $discVal    = $b['settled_discount'] !== null
+                ? (float)$b['settled_discount']
+                : (float)($b['inv_settlement_discount'] ?? 0);
+        }
 
         if ($isManual) {
             $prevBal = ((float)$b['prev_balance'] != 0 || (float)$b['bill_amount'] > 0)
@@ -989,8 +1013,8 @@ function fetch_delivery_run_bills(int $runId, array $run, ?array $settlement = n
         }
 
         $totalDue = $prevBal + $billAmount;
-        $remainingBal = ($isSettled || $isManual)
-            ? max(0, $totalDue - ($cashVal + $returnVal))
+        $remainingBal = ($isSettled || $isManual || ($b['inv_status'] ?? '') === 'settled')
+            ? max(0, $totalDue - ($cashVal + $returnVal + $discVal))
             : $totalDue;
 
         $b['customer_current_balance']    = $custBal;

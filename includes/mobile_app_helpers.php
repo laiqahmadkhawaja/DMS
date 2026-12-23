@@ -158,7 +158,12 @@ function finalize_delivery_run_approval(
         $totalExpectedCash = round($totalBillCash + $totalExcessCash, 2);
         $diff = round($totalInvoiced - ($totalBillCash + $totalCredit + $totalReturns), 2);
         $settlementDate = date('Y-m-d');
-        $existingSet = db_fetch_one("SELECT id, settlement_number FROM settlements WHERE delivery_run_id = ? LIMIT 1", [$runId]);
+        $existingSet = db_fetch_one("
+            SELECT id, settlement_number, remarks
+            FROM settlements
+            WHERE delivery_run_id = ? AND COALESCE(remarks, '') NOT LIKE 'Direct Settlement%'
+            LIMIT 1
+        ", [$runId]);
         $setStatus = (abs($diff) <= 0.01) ? 'finalized' : 'reconciled';
 
         if ($existingSet) {
@@ -269,19 +274,33 @@ function finalize_delivery_run_approval(
                 }
             }
 
-            // Post balanced settlement GL if not yet posted for this settlement
+            // Post balanced settlement GL only for bills that do not already have posted Sales/Invoice GL entries
             $existingJe = db_fetch_val("SELECT id FROM journal_entries WHERE reference_type = 'settlement' AND reference_id = ? LIMIT 1", [$settlementId]);
-            if (!$existingJe && ($totalBillCash + $totalCredit + $totalReturns) > 0) {
+            $glItems = [];
+            foreach ($invoicedItems as $vi) {
+                $hasBillSalesGl = (bool)db_fetch_val("
+                    SELECT id FROM journal_entries
+                    WHERE is_posted = 1 AND reference_type IN ('invoice', 'sales_invoice') AND reference_id = ?
+                    LIMIT 1
+                ", [$vi['invoice_id']]);
+                if (!$hasBillSalesGl) {
+                    $glItems[] = $vi;
+                }
+            }
+            $glCash    = round(array_sum(array_column($glItems, 'cash_amount')), 2);
+            $glCredit  = round(array_sum(array_column($glItems, 'credit_amount')), 2);
+            $glReturns = round(array_sum(array_column($glItems, 'return_amount')), 2);
+            if (!$existingJe && ($glCash + $glCredit + $glReturns) > 0) {
                 $journalLines = [];
-                if ($totalBillCash > 0) {
+                if ($glCash > 0) {
                     $journalLines[] = [
                         'account_id'  => $cashAccId,
-                        'debit'       => $totalBillCash,
+                        'debit'       => $glCash,
                         'credit'      => 0.00,
                         'description' => "Cash collected from route handover #{$settlementNumber}"
                     ];
                 }
-                foreach ($invoicedItems as $vi) {
+                foreach ($glItems as $vi) {
                     if ($vi['credit_amount'] > 0 && $vi['customer_id'] > 0) {
                         $journalLines[] = [
                             'account_id'  => ACC_RECEIVABLES,
@@ -293,15 +312,15 @@ function finalize_delivery_run_approval(
                         ];
                     }
                 }
-                if ($totalReturns > 0) {
+                if ($glReturns > 0) {
                     $journalLines[] = [
                         'account_id'  => ACC_RETURNS,
-                        'debit'       => $totalReturns,
+                        'debit'       => $glReturns,
                         'credit'      => 0.00,
                         'description' => "Goods returns from route handover #{$settlementNumber}"
                     ];
                 }
-                $creditedAmt = round($totalBillCash + $totalCredit + $totalReturns, 2);
+                $creditedAmt = round($glCash + $glCredit + $glReturns, 2);
                 if ($creditedAmt > 0) {
                     $journalLines[] = [
                         'account_id'  => ACC_SALES,

@@ -188,19 +188,21 @@ $invoices = db_fetch_all("
         inv.reconciliation_status,
         inv.payment_status,
         inv.created_at,
-        (SELECT COUNT(*) FROM settlement_items si_chk WHERE si_chk.invoice_id = inv.id) as settled_item_cnt,
+        (SELECT COUNT(*) FROM settlement_items si_chk JOIN settlements st_chk ON st_chk.id = si_chk.settlement_id WHERE si_chk.invoice_id = inv.id AND COALESCE(st_chk.remarks, '') NOT LIKE 'Direct Settlement%') as settled_item_cnt,
         (
             EXISTS (
                 SELECT 1
                 FROM delivery_run_bills drb_chk
                 JOIN delivery_runs dr_chk ON dr_chk.id = drb_chk.delivery_run_id
                 WHERE drb_chk.invoice_id = inv.id AND dr_chk.status != 'cancelled'
+                  AND COALESCE(dr_chk.route_notes, '') != 'Direct Settlement Credit Sheet'
             )
             OR (
                 inv.load_sheet_id IS NOT NULL AND EXISTS (
                     SELECT 1
                     FROM delivery_runs dr_ls
                     WHERE dr_ls.load_sheet_id = inv.load_sheet_id AND dr_ls.status != 'cancelled'
+                      AND COALESCE(dr_ls.route_notes, '') != 'Direct Settlement Credit Sheet'
                 )
             )
             OR (
@@ -209,6 +211,7 @@ $invoices = db_fetch_all("
                     FROM load_sheet_orders lso_chk
                     JOIN delivery_runs dr_ord ON dr_ord.load_sheet_id = lso_chk.load_sheet_id
                     WHERE lso_chk.order_id = inv.order_id AND dr_ord.status != 'cancelled'
+                      AND COALESCE(dr_ord.route_notes, '') != 'Direct Settlement Credit Sheet'
                 )
             )
         ) as has_active_credit_sheet,

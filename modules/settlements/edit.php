@@ -39,6 +39,12 @@ if (!$settlement) {
     redirect(APP_URL . '/modules/settlements/index.php');
 }
 
+$hasSettlementJe = (bool)db_fetch_val("SELECT id FROM journal_entries WHERE reference_type = 'settlement' AND reference_id = ? LIMIT 1", [$id]);
+if (strpos((string)($settlement['remarks'] ?? ''), 'Direct Settlement') === 0 && !$hasSettlementJe) {
+    set_flash('warning', "Settlement #{$settlement['settlement_number']} was auto-created from Direct Bill Settlement receipts. To adjust it safely without breaking General Ledger balances, manage the individual invoice or receipt directly.");
+    redirect(APP_URL . '/modules/settlements/view.php?id=' . $id);
+}
+
 // Fetch items
 $items = db_fetch_all("
     SELECT 

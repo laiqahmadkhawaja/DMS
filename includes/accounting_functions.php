@@ -636,6 +636,8 @@ function settle_invoice_directly(
         $paymentMode = 'cash';
     }
 
+    ensure_settlement_discount_columns();
+
     $ownTx = !db()->inTransaction();
     if ($ownTx) {
         db()->beginTransaction();
@@ -859,30 +861,284 @@ function settle_invoice_directly(
 
         $newCustomerBalance = recalculate_customer_balance($customerId);
 
-        // Auto-complete parent delivery runs / load sheets if all active bills are now settled
-        $linkedRuns = db_fetch_all("SELECT DISTINCT delivery_run_id FROM delivery_run_bills WHERE invoice_id = ?", [$invoiceId]);
-        foreach ($linkedRuns as $lr) {
-            $rId = (int)$lr['delivery_run_id'];
+        // Resolve authoritative salesman and load sheet context for syncing Credit Sheets & Route Settlements
+        $linkedRuns = db_fetch_all("
+            SELECT drb.delivery_run_id, dr.salesman_id, dr.load_sheet_id
+            FROM delivery_run_bills drb
+            JOIN delivery_runs dr ON dr.id = drb.delivery_run_id
+            WHERE drb.invoice_id = ? AND dr.status != 'cancelled'
+            ORDER BY dr.id DESC
+        ", [$invoiceId]);
+
+        $effectiveLsId = !empty($inv['load_sheet_id']) ? (int)$inv['load_sheet_id'] : 0;
+        if ($effectiveLsId <= 0 && !empty($linkedRuns[0]['load_sheet_id'])) {
+            $effectiveLsId = (int)$linkedRuns[0]['load_sheet_id'];
+        }
+
+        $effectiveSalesmanId = (int)($inv['salesman_id'] ?? 0);
+        if ($effectiveSalesmanId <= 0 && !empty($linkedRuns[0]['salesman_id'])) {
+            $effectiveSalesmanId = (int)$linkedRuns[0]['salesman_id'];
+        }
+        if ($effectiveSalesmanId <= 0 && $effectiveLsId > 0) {
+            $effectiveSalesmanId = (int)db_fetch_val("SELECT salesman_id FROM load_sheets WHERE id = ?", [$effectiveLsId]);
+        }
+        if ($effectiveSalesmanId <= 0) {
+            $effectiveSalesmanId = (int)db_fetch_val("SELECT id FROM salesmen WHERE is_active = 1 ORDER BY id ASC LIMIT 1");
+        }
+
+        // Sync existing Credit Sheets (delivery_runs & delivery_run_bills) or create/attach Direct Settlement Credit Sheet
+        $billDelivStatus = ($newCreditAmount <= 0.009)
+            ? 'delivered'
+            : (($newPaidAmount > 0 || $newDiscountAmount > 0) ? 'partial' : 'delivered');
+        $primaryRunId = 0;
+
+        if (!empty($linkedRuns)) {
+            $primaryRunId = (int)$linkedRuns[0]['delivery_run_id'];
+            db()->prepare("
+                UPDATE delivery_run_bills
+                SET cash_collected = ?, credit_given = ?, return_value = ?,
+                    delivery_status = ?, delivered_at = COALESCE(delivered_at, NOW())
+                WHERE invoice_id = ?
+            ")->execute([$newPaidAmount, $newCreditAmount, $newReturnAmount, $billDelivStatus, $invoiceId]);
+
+            foreach ($linkedRuns as $lr) {
+                $rId = (int)$lr['delivery_run_id'];
+                $pendingRunBills = (int)db_fetch_val("
+                    SELECT COUNT(*)
+                    FROM delivery_run_bills drb
+                    JOIN sales_invoices si ON drb.invoice_id = si.id
+                    WHERE drb.delivery_run_id = ? AND si.status != 'cancelled' AND si.status != 'settled'
+                ", [$rId]);
+                if ($pendingRunBills === 0) {
+                    db()->prepare("
+                        UPDATE delivery_runs
+                        SET status = 'completed', handover_status = 'approved',
+                            handover_reviewed_by = ?, handover_reviewed_at = NOW(), updated_at = NOW()
+                        WHERE id = ? AND status != 'completed'
+                    ")->execute([$userId > 0 ? $userId : null, $rId]);
+                }
+            }
+        } elseif ($effectiveSalesmanId > 0) {
+            if ($effectiveLsId > 0) {
+                $primaryRunId = (int)db_fetch_val("
+                    SELECT id FROM delivery_runs
+                    WHERE load_sheet_id = ? AND status != 'cancelled'
+                    ORDER BY id DESC LIMIT 1
+                ", [$effectiveLsId]);
+            }
+            if ($primaryRunId <= 0) {
+                $primaryRunId = (int)db_fetch_val("
+                    SELECT id FROM delivery_runs
+                    WHERE salesman_id = ? AND run_date = ? AND load_sheet_id IS NULL
+                      AND route_notes = 'Direct Settlement Credit Sheet' AND status != 'cancelled'
+                    ORDER BY id DESC LIMIT 1
+                ", [$effectiveSalesmanId, $settleDate]);
+            }
+            if ($primaryRunId <= 0) {
+                $newRunNumber = generate_document_number(PREFIX_RUN, 'delivery_runs', 'run_number');
+                db()->prepare("
+                    INSERT INTO delivery_runs (
+                        run_number, run_date, area_id, salesman_id, load_sheet_id, route_notes,
+                        total_bills, total_amount, run_type, status, created_by, created_at
+                    ) VALUES (
+                        ?, ?, ?, ?, ?, 'Direct Settlement Credit Sheet',
+                        0, 0.00, 'order_delivery', 'completed', ?, NOW()
+                    )
+                ")->execute([
+                    $newRunNumber,
+                    $settleDate,
+                    !empty($inv['area_id']) ? (int)$inv['area_id'] : null,
+                    $effectiveSalesmanId,
+                    $effectiveLsId > 0 ? $effectiveLsId : null,
+                    $userId > 0 ? $userId : null
+                ]);
+                $primaryRunId = (int)db()->lastInsertId();
+            }
+
+            $nextSeq = (int)db_fetch_val("SELECT COALESCE(MAX(stop_sequence), 0) + 1 FROM delivery_run_bills WHERE delivery_run_id = ?", [$primaryRunId]);
+            $prevBalSnap = round((float)($inv['previous_balance'] ?? 0), 2);
+            db()->prepare("
+                INSERT INTO delivery_run_bills (
+                    delivery_run_id, invoice_id, customer_id, bill_number,
+                    prev_balance, bill_amount, total_due, stop_sequence,
+                    delivery_status, cash_collected, credit_given, return_value, delivered_at, created_at
+                ) VALUES (
+                    ?, ?, ?, ?,
+                    ?, ?, ?, ?,
+                    ?, ?, ?, ?, NOW(), NOW()
+                )
+            ")->execute([
+                $primaryRunId, $invoiceId, $customerId, $inv['invoice_number'],
+                $prevBalSnap, $netAmount, round($prevBalSnap + $netAmount, 2), $nextSeq,
+                $billDelivStatus, $newPaidAmount, $newCreditAmount, $newReturnAmount
+            ]);
+
+            $runTotals = db_fetch_one("
+                SELECT COUNT(*) AS cnt, COALESCE(SUM(bill_amount), 0) AS amt
+                FROM delivery_run_bills
+                WHERE delivery_run_id = ?
+            ", [$primaryRunId]);
             $pendingRunBills = (int)db_fetch_val("
                 SELECT COUNT(*)
                 FROM delivery_run_bills drb
                 JOIN sales_invoices si ON drb.invoice_id = si.id
                 WHERE drb.delivery_run_id = ? AND si.status != 'cancelled' AND si.status != 'settled'
-            ", [$rId]);
-            if ($pendingRunBills === 0) {
-                db()->prepare("UPDATE delivery_runs SET status = 'completed', updated_at = NOW() WHERE id = ? AND status != 'completed'")->execute([$rId]);
+            ", [$primaryRunId]);
+            $newRunStatus = ($pendingRunBills === 0) ? 'completed' : 'assigned';
+            db()->prepare("
+                UPDATE delivery_runs
+                SET total_bills = ?, total_amount = ?, status = ?,
+                    handover_status = CASE WHEN ? = 'completed' THEN 'approved' ELSE handover_status END,
+                    handover_reviewed_by = CASE WHEN ? = 'completed' THEN COALESCE(handover_reviewed_by, ?) ELSE handover_reviewed_by END,
+                    handover_reviewed_at = CASE WHEN ? = 'completed' THEN COALESCE(handover_reviewed_at, NOW()) ELSE handover_reviewed_at END,
+                    updated_at = NOW()
+                WHERE id = ?
+            ")->execute([
+                (int)($runTotals['cnt'] ?? 1),
+                round((float)($runTotals['amt'] ?? $netAmount), 2),
+                $newRunStatus,
+                $newRunStatus,
+                $newRunStatus, $userId > 0 ? $userId : null,
+                $newRunStatus,
+                $primaryRunId
+            ]);
+        }
+
+        // Sync Route Settlement (settlements & settlement_items) so Direct Settlements appear in Settlements module
+        if ($effectiveSalesmanId > 0) {
+            $itemDiff = round($netAmount - ($newPaidAmount + $newCreditAmount + $newReturnAmount + $newDiscountAmount), 2);
+            $existingSetItem = db_fetch_one("
+                SELECT si.id, si.settlement_id, st.remarks AS settlement_remarks
+                FROM settlement_items si
+                JOIN settlements st ON st.id = si.settlement_id
+                WHERE si.invoice_id = ?
+                ORDER BY si.id DESC LIMIT 1
+            ", [$invoiceId]);
+
+            $targetSettlementId = 0;
+            if ($existingSetItem) {
+                $stId = (int)$existingSetItem['settlement_id'];
+                if (strpos((string)($existingSetItem['settlement_remarks'] ?? ''), 'Direct Settlement') !== false) {
+                    db()->prepare("
+                        UPDATE settlement_items
+                        SET cash_amount = ?, credit_amount = ?, return_amount = ?, discount_amount = ?, difference_amount = ?
+                        WHERE id = ?
+                    ")->execute([
+                        $newPaidAmount, $newCreditAmount, $newReturnAmount, $newDiscountAmount, $itemDiff,
+                        (int)$existingSetItem['id']
+                    ]);
+                    $targetSettlementId = $stId;
+                }
+            } else {
+                if ($primaryRunId > 0) {
+                    $targetSettlementId = (int)db_fetch_val("
+                        SELECT id FROM settlements
+                        WHERE delivery_run_id = ? AND remarks LIKE 'Direct Settlement%'
+                        ORDER BY id DESC LIMIT 1
+                    ", [$primaryRunId]);
+                }
+                if ($targetSettlementId <= 0) {
+                    $targetSettlementId = (int)db_fetch_val("
+                        SELECT id FROM settlements
+                        WHERE salesman_id = ? AND settlement_date = ? AND remarks LIKE 'Direct Settlement%'
+                          AND (delivery_run_id IS NULL OR delivery_run_id = ?)
+                        ORDER BY id DESC LIMIT 1
+                    ", [$effectiveSalesmanId, $settleDate, $primaryRunId]);
+                }
+                if ($targetSettlementId <= 0) {
+                    $settlementNumber = generate_document_number(PREFIX_SETTLEMENT, 'settlements', 'settlement_number');
+                    db()->prepare("
+                        INSERT INTO settlements (
+                            settlement_number, settlement_date, delivery_run_id, salesman_id, load_sheet_id,
+                            total_invoices_amount, total_cash_received, total_credit_given, total_returns_amount, total_discount_allowed,
+                            difference_amount, status, remarks, created_by, reconciled_by, finalized_at, created_at
+                        ) VALUES (
+                            ?, ?, ?, ?, ?,
+                            0.00, 0.00, 0.00, 0.00, 0.00,
+                            0.00, 'finalized', 'Direct Settlement (Synced from Direct Bill Settlement)', ?, ?, NOW(), NOW()
+                        )
+                    ")->execute([
+                        $settlementNumber,
+                        $settleDate,
+                        $primaryRunId > 0 ? $primaryRunId : null,
+                        $effectiveSalesmanId,
+                        $effectiveLsId > 0 ? $effectiveLsId : null,
+                        $userId > 0 ? $userId : null,
+                        $userId > 0 ? $userId : null
+                    ]);
+                    $targetSettlementId = (int)db()->lastInsertId();
+                }
+
+                db()->prepare("
+                    INSERT INTO settlement_items (
+                        settlement_id, invoice_id, customer_id, bill_amount,
+                        cash_amount, credit_amount, return_amount, discount_amount, difference_amount, remarks, created_at
+                    ) VALUES (
+                        ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?, ?, NOW()
+                    )
+                ")->execute([
+                    $targetSettlementId, $invoiceId, $customerId, $netAmount,
+                    $newPaidAmount, $newCreditAmount, $newReturnAmount, $newDiscountAmount, $itemDiff,
+                    "Direct Settle #{$inv['invoice_number']}"
+                ]);
+            }
+
+            if ($targetSettlementId > 0) {
+                if ($pendingReturnId && $pendingReturnId > 0) {
+                    db()->prepare("UPDATE sales_returns SET settlement_id = ? WHERE id = ? AND settlement_id IS NULL")
+                        ->execute([$targetSettlementId, $pendingReturnId]);
+                }
+
+                $stAgg = db_fetch_one("
+                    SELECT
+                        COALESCE(SUM(bill_amount), 0) AS inv_amt,
+                        COALESCE(SUM(cash_amount), 0) AS cash_amt,
+                        COALESCE(SUM(credit_amount), 0) AS credit_amt,
+                        COALESCE(SUM(return_amount), 0) AS ret_amt,
+                        COALESCE(SUM(discount_amount), 0) AS disc_amt,
+                        COALESCE(SUM(difference_amount), 0) AS diff_amt
+                    FROM settlement_items
+                    WHERE settlement_id = ?
+                ", [$targetSettlementId]);
+                $stDiff = round((float)($stAgg['diff_amt'] ?? 0), 2);
+                $stStatus = (abs($stDiff) <= 0.01) ? 'finalized' : 'reconciled';
+                db()->prepare("
+                    UPDATE settlements
+                    SET delivery_run_id = COALESCE(delivery_run_id, ?),
+                        load_sheet_id = COALESCE(load_sheet_id, ?),
+                        total_invoices_amount = ?,
+                        total_cash_received = ?,
+                        total_credit_given = ?,
+                        total_returns_amount = ?,
+                        total_discount_allowed = ?,
+                        difference_amount = ?,
+                        status = ?,
+                        updated_at = NOW()
+                    WHERE id = ?
+                ")->execute([
+                    $primaryRunId > 0 ? $primaryRunId : null,
+                    $effectiveLsId > 0 ? $effectiveLsId : null,
+                    round((float)($stAgg['inv_amt'] ?? 0), 2),
+                    round((float)($stAgg['cash_amt'] ?? 0), 2),
+                    round((float)($stAgg['credit_amt'] ?? 0), 2),
+                    round((float)($stAgg['ret_amt'] ?? 0), 2),
+                    round((float)($stAgg['disc_amt'] ?? 0), 2),
+                    $stDiff,
+                    $stStatus,
+                    $targetSettlementId
+                ]);
             }
         }
 
-        if (!empty($inv['load_sheet_id'])) {
-            $lsId = (int)$inv['load_sheet_id'];
+        if ($effectiveLsId > 0) {
             $pendingLsBills = (int)db_fetch_val("
                 SELECT COUNT(*)
                 FROM sales_invoices
                 WHERE load_sheet_id = ? AND status != 'cancelled' AND status != 'settled'
-            ", [$lsId]);
+            ", [$effectiveLsId]);
             if ($pendingLsBills === 0) {
-                db()->prepare("UPDATE load_sheets SET status = 'returned_closed', updated_at = NOW() WHERE id = ? AND status != 'returned_closed'")->execute([$lsId]);
+                db()->prepare("UPDATE load_sheets SET status = 'returned_closed', updated_at = NOW() WHERE id = ? AND status != 'returned_closed'")->execute([$effectiveLsId]);
             }
         }
 
@@ -1943,6 +2199,7 @@ function find_invoice_active_credit_sheet_run(array $invoice): string {
             FROM delivery_run_bills drb
             JOIN delivery_runs dr ON dr.id = drb.delivery_run_id
             WHERE drb.invoice_id = ? AND dr.status != 'cancelled'
+              AND COALESCE(dr.route_notes, '') != 'Direct Settlement Credit Sheet'
             ORDER BY dr.id DESC LIMIT 1
         ", [$invId]);
         if ($runNumber !== '') {
@@ -1955,6 +2212,7 @@ function find_invoice_active_credit_sheet_run(array $invoice): string {
             SELECT dr.run_number
             FROM delivery_runs dr
             WHERE dr.load_sheet_id = ? AND dr.status != 'cancelled'
+              AND COALESCE(dr.route_notes, '') != 'Direct Settlement Credit Sheet'
             ORDER BY dr.id DESC LIMIT 1
         ", [$loadSheetId]);
         if ($runNumber !== '') {
@@ -2064,7 +2322,12 @@ function get_invoice_reopen_status(
     }
 
     if ($settledItemCount === null && $invId > 0 && !$skipExtraQueries) {
-        $settledItemCount = (int)db_fetch_val("SELECT COUNT(*) FROM settlement_items WHERE invoice_id = ?", [$invId]);
+        $settledItemCount = (int)db_fetch_val("
+            SELECT COUNT(*)
+            FROM settlement_items si
+            JOIN settlements st ON st.id = si.settlement_id
+            WHERE si.invoice_id = ? AND COALESCE(st.remarks, '') NOT LIKE 'Direct Settlement%'
+        ", [$invId]);
     }
     if ((int)($settledItemCount ?? 0) > 0) {
         return ['reopenable' => false, 'reason' => 'Bill was settled via Route Settlement. Edit or reverse the Route Settlement instead.'];
@@ -2198,6 +2461,62 @@ function reopen_settled_invoice(int $invoiceId, int $userId, string $reason = ''
 
         if ($customerId > 0) {
             recalculate_customer_balance($customerId);
+        }
+
+        // Remove any auto-synced Direct Settlement / Direct Credit Sheet line for this reopened invoice
+        $directSetItems = db_fetch_all("
+            SELECT si.id, si.settlement_id
+            FROM settlement_items si
+            JOIN settlements st ON st.id = si.settlement_id
+            WHERE si.invoice_id = ? AND st.remarks LIKE 'Direct Settlement%'
+        ", [$invoiceId]);
+        foreach ($directSetItems as $dsi) {
+            $dStId = (int)$dsi['settlement_id'];
+            db()->prepare("DELETE FROM settlement_items WHERE id = ?")->execute([(int)$dsi['id']]);
+            $remItems = db_fetch_one("
+                SELECT COUNT(*) AS cnt,
+                       COALESCE(SUM(bill_amount), 0) AS inv_amt,
+                       COALESCE(SUM(cash_amount), 0) AS cash_amt,
+                       COALESCE(SUM(credit_amount), 0) AS credit_amt,
+                       COALESCE(SUM(return_amount), 0) AS ret_amt,
+                       COALESCE(SUM(discount_amount), 0) AS disc_amt,
+                       COALESCE(SUM(difference_amount), 0) AS diff_amt
+                FROM settlement_items
+                WHERE settlement_id = ?
+            ", [$dStId]);
+            if ((int)($remItems['cnt'] ?? 0) === 0) {
+                db()->prepare("DELETE FROM settlements WHERE id = ?")->execute([$dStId]);
+            } else {
+                db()->prepare("
+                    UPDATE settlements
+                    SET total_invoices_amount = ?, total_cash_received = ?, total_credit_given = ?,
+                        total_returns_amount = ?, total_discount_allowed = ?, difference_amount = ?, updated_at = NOW()
+                    WHERE id = ?
+                ")->execute([
+                    round((float)$remItems['inv_amt'], 2), round((float)$remItems['cash_amt'], 2),
+                    round((float)$remItems['credit_amt'], 2), round((float)$remItems['ret_amt'], 2),
+                    round((float)$remItems['disc_amt'], 2), round((float)$remItems['diff_amt'], 2),
+                    $dStId
+                ]);
+            }
+        }
+
+        $directRunBills = db_fetch_all("
+            SELECT drb.id, drb.delivery_run_id
+            FROM delivery_run_bills drb
+            JOIN delivery_runs dr ON dr.id = drb.delivery_run_id
+            WHERE drb.invoice_id = ? AND dr.route_notes = 'Direct Settlement Credit Sheet'
+        ", [$invoiceId]);
+        foreach ($directRunBills as $drbRow) {
+            $dRunId = (int)$drbRow['delivery_run_id'];
+            db()->prepare("DELETE FROM delivery_run_bills WHERE id = ?")->execute([(int)$drbRow['id']]);
+            $remRun = db_fetch_one("SELECT COUNT(*) AS cnt, COALESCE(SUM(bill_amount), 0) AS amt FROM delivery_run_bills WHERE delivery_run_id = ?", [$dRunId]);
+            if ((int)($remRun['cnt'] ?? 0) === 0) {
+                db()->prepare("DELETE FROM delivery_runs WHERE id = ?")->execute([$dRunId]);
+            } else {
+                db()->prepare("UPDATE delivery_runs SET total_bills = ?, total_amount = ?, updated_at = NOW() WHERE id = ?")
+                    ->execute([(int)$remRun['cnt'], round((float)$remRun['amt'], 2), $dRunId]);
+            }
         }
 
         $note = "Reopened settled invoice #{$inv['invoice_number']} for editing"
