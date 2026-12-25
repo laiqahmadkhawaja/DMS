@@ -97,7 +97,7 @@ require_once INCLUDES_PATH . '/topbar.php';
         <span><i class="bi bi-person-lines-fill me-1"></i> Order Booker Directory (<?= count($bookers) ?> Total)</span>
     </div>
     <div class="table-responsive">
-        <table class="table table-compact mb-0">
+        <table class="table table-compact mb-0 dms-datatable">
             <thead>
                 <tr>
                     <th style="width: 110px;">Booker Code</th>

@@ -110,7 +110,7 @@ require_once INCLUDES_PATH . '/topbar.php';
         <span><i class="bi bi-list-columns-reverse me-1"></i> Supplier Directory</span>
     </div>
     <div class="table-responsive">
-        <table class="table table-compact mb-0">
+        <table class="table table-compact mb-0 dms-datatable">
             <thead class="table-fmcg-header">
                 <tr>
                     <th style="width: 100px;">Code</th>

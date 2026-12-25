@@ -23,10 +23,25 @@ $successMsg = '';
 
 // Handle Settings Update
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $postAction = clean_input($_POST['action'] ?? '');
+    if ($postAction === 'load_pharma_catalog' && function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled()) {
+        try {
+            $res = pharma_import_pakistan_medicines();
+            set_flash('success', "Loaded Pakistan Medicines Catalog: <strong>{$res['inserted']}</strong> medicines added, <strong>{$res['updated']}</strong> updated.");
+        } catch (Throwable $e) {
+            set_flash('danger', "Failed to load medicines catalog: " . $e->getMessage());
+        }
+        redirect(APP_URL . '/modules/settings/index.php');
+    }
+
     $settingsToUpdate = $_POST['settings'] ?? [];
     
     // Explicitly handle checkboxes that may not be sent if unchecked
     $knownBooleans = ['allow_realtime_routes', 'enforce_fixed_routes'];
+    if (function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled()) {
+        $knownBooleans[] = 'pharma_fefo_auto_pick';
+        $knownBooleans[] = 'pharma_show_batch_on_print';
+    }
     if (function_exists('is_ai_assistant_feature_enabled') && is_ai_assistant_feature_enabled()) {
         $knownBooleans[] = 'ai_enabled';
         $knownBooleans[] = 'ai_voice_reply';
@@ -525,6 +540,70 @@ require_once INCLUDES_PATH . '/topbar.php';
                         </div>
                     </div>
 
+                    <?php if (function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled()): ?>
+                    <!-- Pharmaceutical Batch, Expiry & FEFO Settings -->
+                    <div class="card border-0 shadow-sm mb-4 border-start border-4 border-danger">
+                        <div class="card-header bg-white py-3 border-bottom d-flex align-items-center justify-content-between">
+                            <div class="d-flex align-items-center">
+                                <i class="bi bi-capsule-pill text-danger me-2 fs-5"></i>
+                                <h6 class="mb-0 fw-bold text-navy">Pharmaceutical Batch, Expiry &amp; FEFO Controls</h6>
+                            </div>
+                            <span class="badge bg-danger-subtle text-danger border border-danger-subtle">PHARMA MODE ACTIVE</span>
+                        </div>
+                        <div class="card-body">
+                            <div class="row g-3 mb-3">
+                                <div class="col-md-4">
+                                    <label class="form-label small fw-semibold">Near-Expiry Warning Window (Days)</label>
+                                    <input type="number" min="7" max="730" name="settings[pharma_expiry_alert_days]" class="form-control form-control-sm" value="<?= (int)get_setting('pharma_expiry_alert_days', '90') ?>">
+                                    <small class="text-muted" style="font-size:11px;">Batches expiring within these days trigger dashboard &amp; Android alerts.</small>
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label small fw-semibold">Critical Expiry Threshold (Days)</label>
+                                    <input type="number" min="1" max="365" name="settings[pharma_critical_alert_days]" class="form-control form-control-sm" value="<?= (int)get_setting('pharma_critical_alert_days', '30') ?>">
+                                    <small class="text-muted" style="font-size:11px;">Urgent red/amber warning window.</small>
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label small fw-semibold">Expired Batch Billing Policy</label>
+                                    <?php $expPolicy = get_setting('pharma_expired_sale_policy', 'block'); ?>
+                                    <select name="settings[pharma_expired_sale_policy]" class="form-select form-select-sm fw-semibold">
+                                        <option value="block" <?= $expPolicy === 'block' ? 'selected' : '' ?>>Strictly Block Expired Sale (Recommended)</option>
+                                        <option value="warn" <?= $expPolicy === 'warn' ? 'selected' : '' ?>>Allow Sale with Expiry Warning</option>
+                                    </select>
+                                    <small class="text-muted" style="font-size:11px;">Controls whether expired batches can be invoiced or dispatched.</small>
+                                </div>
+                            </div>
+
+                            <div class="form-check form-switch mb-2">
+                                <input class="form-check-input" type="checkbox" name="settings[pharma_fefo_auto_pick]" id="pharmaFefoSwitch" value="1" <?= get_setting('pharma_fefo_auto_pick', '1') === '1' ? 'checked' : '' ?>>
+                                <label class="form-check-label small fw-semibold" for="pharmaFefoSwitch">Auto-Pick Nearest Valid Expiry Batch First (FEFO) on Sales &amp; Load Sheets</label>
+                            </div>
+                            <div class="form-check form-switch mb-3">
+                                <input class="form-check-input" type="checkbox" name="settings[pharma_show_batch_on_print]" id="pharmaPrintBatchSwitch" value="1" <?= get_setting('pharma_show_batch_on_print', '1') === '1' ? 'checked' : '' ?>>
+                                <label class="form-check-label small fw-semibold" for="pharmaPrintBatchSwitch">Print Batch # &amp; Expiry Date on Sales Invoice Slips</label>
+                            </div>
+
+                            <div class="p-2 bg-light rounded border d-flex flex-wrap align-items-center justify-content-between gap-2">
+                                <div class="small">
+                                    <strong>Preloaded Pakistan Medicines Catalog (3,050 Medicines):</strong>
+                                    <?php if (get_setting('pharma_catalog_seeded', '0') === '1'): ?>
+                                        <span class="badge bg-success ms-1">Loaded</span>
+                                    <?php else: ?>
+                                        <span class="badge bg-secondary ms-1">Not Loaded Yet</span>
+                                    <?php endif; ?>
+                                </div>
+                                <div class="d-flex gap-2">
+                                    <a href="<?= APP_URL ?>/modules/inventory/batches.php" class="btn btn-xs btn-outline-primary">
+                                        <i class="bi bi-capsule me-1"></i> Open Batches &amp; Expiry
+                                    </a>
+                                    <button type="submit" form="formLoadPharmaCatalog" class="btn btn-xs btn-success fw-semibold" onclick="return confirm('Import 3,050 Pakistan Medicines into product catalog (0 stock, duplicate-safe)?');">
+                                        <i class="bi bi-database-add me-1"></i> Load 3,050 Medicines
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <?php endif; ?>
+
                     <?php if (function_exists('is_ai_assistant_feature_enabled') && is_ai_assistant_feature_enabled()):
                         $aiReadFeatureOn  = function_exists('is_ai_read_feature_enabled') && is_ai_read_feature_enabled();
                         $aiWriteFeatureOn = function_exists('is_ai_write_feature_enabled') && is_ai_write_feature_enabled();
@@ -903,6 +982,12 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 </script>
+<?php endif; ?>
+
+<?php if (function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled()): ?>
+<form method="POST" id="formLoadPharmaCatalog" style="display:none;">
+    <input type="hidden" name="action" value="load_pharma_catalog">
+</form>
 <?php endif; ?>
 
 <?php

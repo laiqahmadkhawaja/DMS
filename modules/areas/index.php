@@ -88,7 +88,7 @@ require_once INCLUDES_PATH . '/topbar.php';
         <span><i class="bi bi-list-ul me-1"></i> Area Catalog (<?= count($areas) ?> Total)</span>
     </div>
     <div class="table-responsive">
-        <table class="table table-compact mb-0">
+        <table class="table table-compact mb-0 dms-datatable">
             <thead>
                 <tr>
                     <th style="width: 120px;">Route Code</th>

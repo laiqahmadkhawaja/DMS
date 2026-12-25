@@ -198,6 +198,7 @@ try {
                 'default_booker_id'    => $assignedBookerId,
                 'distributor_name'     => get_setting('distributor_name', CLIENT_NAME),
                 'currency'             => get_setting('currency_symbol', 'Rs.'),
+                'pharma_enabled'       => function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled(),
                 'permissions'          => [
                     'home_kpis'         => has_permission('mobile_home_kpis'),
                     'order_book'        => $canBookOrder,
@@ -2000,6 +2001,21 @@ try {
                 'scoped_booker_id'         => $scopedBookerId,
                 'pending_approvals_count'  => $pendingApprovalsCount,
             ]);
+            break;
+
+        // -------------------------------------------------------------
+        // 13. PHARMA EXPIRY & BATCH ALERTS (FOR MOBILE + ANDROID NOTIFICATIONS)
+        // -------------------------------------------------------------
+        case 'pharma_alerts':
+            if (!function_exists('is_pharma_feature_enabled') || !is_pharma_feature_enabled()) {
+                json_success('Pharma mode disabled', ['enabled' => false, 'counts' => ['total_alert_batches' => 0], 'items' => []]);
+                break;
+            }
+            if (!has_any_permission(['inventory_view', 'mobile_reports_view', 'mobile_order_book', 'mobile_verify_warehouse', 'mobile_customer_ledger'])) {
+                json_error('Permission denied for expiry alerts.', [], 403);
+            }
+            $alerts = pharma_get_expiry_alerts(0);
+            json_success('Pharma expiry alerts loaded', $alerts);
             break;
 
         default:

@@ -64,18 +64,13 @@ $stats = db_fetch_one($statsSql, $params) ?: [
     'grand_po_val' => 0.0
 ];
 
-// Pagination
-$page = max(1, (int)($_GET['page'] ?? 1));
-$perPage = 25;
-$offset = ($page - 1) * $perPage;
-
+// Fetch Purchase Orders for DataTable (all records in filtered period, capped safely at 2000)
 $totalRows = (int)db_fetch_val("
     SELECT COUNT(po.id)
     FROM purchase_orders po
     JOIN suppliers s ON po.supplier_id = s.id
     WHERE {$whereClause}
 ", $params);
-$totalPages = ceil($totalRows / $perPage);
 
 $orders = db_fetch_all("
     SELECT 
@@ -100,7 +95,7 @@ $orders = db_fetch_all("
     LEFT JOIN users u ON po.created_by = u.id
     WHERE {$whereClause}
     ORDER BY po.order_date DESC, po.id DESC
-    LIMIT {$perPage} OFFSET {$offset}
+    LIMIT 2000
 ", $params);
 
 $suppliers = db_fetch_all("SELECT id, supplier_name FROM suppliers WHERE is_deleted = 0 ORDER BY supplier_name ASC");
@@ -212,7 +207,7 @@ require_once INCLUDES_PATH . '/topbar.php';
             </div>
             <div class="card-body p-0">
                 <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0">
+                    <table class="table table-hover align-middle mb-0 dms-datatable">
                         <thead class="table-light text-muted small text-uppercase">
                             <tr>
                                 <th class="ps-3">PO #</th>
@@ -290,24 +285,6 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </table>
                 </div>
             </div>
-
-            <!-- Pagination -->
-            <?php if ($totalPages > 1): ?>
-                <div class="card-footer bg-white d-flex justify-content-between align-items-center py-2">
-                    <span class="small text-muted">Showing page <?= $page ?> of <?= $totalPages ?></span>
-                    <nav>
-                        <ul class="pagination pagination-sm mb-0">
-                            <?php for ($i = 1; $i <= $totalPages; $i++): ?>
-                                <li class="page-item <?= $i === $page ? 'active' : '' ?>">
-                                    <a class="page-link" href="?page=<?= $i ?>&start_date=<?= urlencode($startDate) ?>&end_date=<?= urlencode($endDate) ?>&supplier_id=<?= $supplierId ?>&status=<?= urlencode($status) ?>&q=<?= urlencode($search) ?>">
-                                        <?= $i ?>
-                                    </a>
-                                </li>
-                            <?php endfor; ?>
-                        </ul>
-                    </nav>
-                </div>
-            <?php endif; ?>
         </div>
     </div>
 </div>

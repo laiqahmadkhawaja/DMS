@@ -618,6 +618,39 @@ function is_ai_assistant_feature_enabled(bool $forceFresh = false): bool {
 }
 
 /**
+ * Master Switch for Pharmaceutical Mode (Batches, Expiry, FEFO, Alerts, Medicine Catalog).
+ * Strictly 'off' by default so existing FMCG/Distribution databases are untouched.
+ */
+function is_pharma_feature_enabled(bool $forceFresh = false): bool {
+    return is_system_feature_enabled('pharma_mode', $forceFresh);
+}
+
+function pharma_expiry_alert_days(): int {
+    $d = (int)get_setting('pharma_expiry_alert_days', '90');
+    return max(1, min(730, $d));
+}
+
+function pharma_critical_alert_days(): int {
+    $d = (int)get_setting('pharma_critical_alert_days', '30');
+    return max(1, min(365, $d));
+}
+
+/**
+ * Client-configurable policy when billing an expired batch: 'block' (strict) or 'warn' (allow with warning).
+ */
+function pharma_expired_sale_policy(): string {
+    return get_setting('pharma_expired_sale_policy', 'block') === 'warn' ? 'warn' : 'block';
+}
+
+function pharma_fefo_auto_pick(): bool {
+    return get_setting('pharma_fefo_auto_pick', '1') === '1';
+}
+
+function pharma_show_batch_on_print(): bool {
+    return get_setting('pharma_show_batch_on_print', '1') === '1';
+}
+
+/**
  * Get the configured default selling rate mode ('wholesale' or 'mrp').
  */
 function get_default_pricing_mode(): string {

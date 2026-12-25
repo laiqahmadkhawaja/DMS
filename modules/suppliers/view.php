@@ -378,7 +378,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             </a>
                         </div>
                         <div class="table-responsive">
-                            <table class="table table-hover table-striped align-middle mb-0">
+                            <table class="table table-hover table-striped align-middle mb-0 dms-datatable" data-dt-storage-key="sup_purchases">
                                 <thead class="table-light">
                                     <tr class="small text-uppercase">
                                         <th>PO Number</th>
@@ -454,7 +454,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             </a>
                         </div>
                         <div class="table-responsive">
-                            <table class="table table-hover table-striped align-middle mb-0">
+                            <table class="table table-hover table-striped align-middle mb-0 dms-datatable" data-dt-storage-key="sup_grns">
                                 <thead class="table-light">
                                     <tr class="small text-uppercase">
                                         <th>GRN #</th>
@@ -625,7 +625,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             </a>
                         </div>
                         <div class="table-responsive">
-                            <table class="table table-hover table-striped align-middle mb-0">
+                            <table class="table table-hover table-striped align-middle mb-0 dms-datatable" data-dt-storage-key="sup_payments">
                                 <thead class="table-light">
                                     <tr class="small text-uppercase">
                                         <th>Voucher #</th>
@@ -689,7 +689,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <span class="badge bg-secondary"><?= count($catalog) ?> Products</span>
                         </div>
                         <div class="table-responsive">
-                            <table class="table table-hover table-striped align-middle mb-0">
+                            <table class="table table-hover table-striped align-middle mb-0 dms-datatable" data-dt-storage-key="sup_catalog">
                                 <thead class="table-light">
                                     <tr class="small text-uppercase">
                                         <th style="width: 100px;">Code</th>
@@ -745,7 +745,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <?php endif; ?>
                         </div>
                         <div class="table-responsive">
-                            <table class="table table-hover table-striped align-middle mb-0">
+                            <table class="table table-hover table-striped align-middle mb-0 dms-datatable" data-dt-storage-key="sup_returns">
                                 <thead class="table-light">
                                     <tr class="small text-uppercase">
                                         <th>Return #</th>

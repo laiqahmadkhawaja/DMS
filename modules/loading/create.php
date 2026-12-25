@@ -169,42 +169,76 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmtLSO->execute([$loadSheetId, (int)$ordId]);
             }
 
-            // 3. Insert load_sheet_items & if issuing, execute stock movements
-            $stmtLSI = db()->prepare("
-                INSERT INTO load_sheet_items (
-                    load_sheet_id, product_id, unit_id, carton_qty, pack_qty, pcs_qty, ordered_qty, required_qty, 
-                    loaded_qty, short_qty, returned_qty, rate, total_amount, created_at
-                ) VALUES (
-                    ?, ?, ?, ?, ?, ?, ?, ?, 
-                    ?, 0.00, 0.00, ?, ?, NOW()
-                )
-            ");
+            // 3. Insert load_sheet_items & if issuing, execute stock movements (with Pharma FEFO batch resolution)
+            $pharmaActive = function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled();
+            if ($pharmaActive) {
+                $stmtLSI = db()->prepare("
+                    INSERT INTO load_sheet_items (
+                        load_sheet_id, product_id, unit_id, carton_qty, pack_qty, pcs_qty, ordered_qty, required_qty, 
+                        loaded_qty, short_qty, returned_qty, rate, total_amount, batch_id, batch_no, expiry_date, created_at
+                    ) VALUES (
+                        ?, ?, ?, ?, ?, ?, ?, ?, 
+                        ?, 0.00, 0.00, ?, ?, ?, ?, ?, NOW()
+                    )
+                ");
+            } else {
+                $stmtLSI = db()->prepare("
+                    INSERT INTO load_sheet_items (
+                        load_sheet_id, product_id, unit_id, carton_qty, pack_qty, pcs_qty, ordered_qty, required_qty, 
+                        loaded_qty, short_qty, returned_qty, rate, total_amount, created_at
+                    ) VALUES (
+                        ?, ?, ?, ?, ?, ?, ?, ?, 
+                        ?, 0.00, 0.00, ?, ?, NOW()
+                    )
+                ");
+            }
 
+            $allocatedBatchesByProd = [];
             foreach ($aggregated as $agg) {
                 $reqQty = $agg['total_base_qty'];
                 $loadedQty = ($actionType === 'issue') ? $reqQty : 0.00;
+                $bId = null; $bNo = null; $eDt = null;
 
-                $stmtLSI->execute([
-                    $loadSheetId, $agg['product_id'], $agg['unit_id'],
-                    $agg['carton_qty'], $agg['pack_qty'], $agg['pcs_qty'],
-                    $reqQty, $reqQty, $loadedQty, $agg['rate'], $agg['total_amount']
-                ]);
-
-                // If issuing right away, record stock deduction
+                // If issuing right away, record stock deduction first so FEFO resolves batch
                 if ($actionType === 'issue') {
                     $pieceCost = $reqQty > 0 ? round($agg['total_amount'] / $reqQty, 6) : 0;
-                    record_stock_movement([
-                        'product_id'     => $agg['product_id'],
-                        'warehouse_id'   => $warehouseId,
-                        'movement_type'  => 'sales_dispatch',
-                        'reference_type' => 'load_sheet',
-                        'reference_id'   => $loadSheetId,
-                        'qty_in'         => 0,
-                        'qty_out'        => $reqQty,
-                        'unit_cost'      => $pieceCost,
-                        'total_cost'     => (float)$agg['total_amount'],
-                        'remarks'        => "Stock dispatch for Load Sheet #{$loadNumber}",
-                        'condition_type' => 'saleable'
+                    $movId = record_stock_movement([
+                        'product_id'          => $agg['product_id'],
+                        'warehouse_id'        => $warehouseId,
+                        'movement_type'       => 'sales_dispatch',
+                        'reference_type'      => 'load_sheet',
+                        'reference_id'        => $loadSheetId,
+                        'qty_in'              => 0,
+                        'qty_out'             => $reqQty,
+                        'unit_cost'           => $pieceCost,
+                        'total_cost'          => (float)$agg['total_amount'],
+                        'remarks'             => "Stock dispatch for Load Sheet #{$loadNumber}",
+                        'condition_type'      => 'saleable',
+                        'allow_expired_batch' => ($pharmaActive && pharma_expired_sale_policy() === 'warn'),
+                    ]);
+                    if ($pharmaActive && $movId > 0) {
+                        $mRow = db_fetch_one("SELECT batch_id, batch_no, expiry_date FROM stock_movements WHERE id = ?", [$movId]);
+                        if ($mRow) {
+                            $bId = $mRow['batch_id'] ? (int)$mRow['batch_id'] : null;
+                            $bNo = $mRow['batch_no'] ?: null;
+                            $eDt = $mRow['expiry_date'] ?: null;
+                            $allocatedBatchesByProd[(int)$agg['product_id']] = ['batch_id' => $bId, 'batch_no' => $bNo, 'expiry_date' => $eDt];
+                        }
+                    }
+                }
+
+                if ($pharmaActive) {
+                    $stmtLSI->execute([
+                        $loadSheetId, $agg['product_id'], $agg['unit_id'],
+                        $agg['carton_qty'], $agg['pack_qty'], $agg['pcs_qty'],
+                        $reqQty, $reqQty, $loadedQty, $agg['rate'], $agg['total_amount'],
+                        $bId, $bNo, $eDt
+                    ]);
+                } else {
+                    $stmtLSI->execute([
+                        $loadSheetId, $agg['product_id'], $agg['unit_id'],
+                        $agg['carton_qty'], $agg['pack_qty'], $agg['pcs_qty'],
+                        $reqQty, $reqQty, $loadedQty, $agg['rate'], $agg['total_amount']
                     ]);
                 }
             }
@@ -228,15 +262,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     )
                 ");
 
-                $stmtInvItem = db()->prepare("
-                    INSERT INTO sales_invoice_items (
-                        invoice_id, product_id, unit_id, carton_qty, pack_qty, pcs_qty, 
-                        quantity, rate, discount_percent, discount_amount, line_total, created_at
-                    ) VALUES (
-                        ?, ?, ?, ?, ?, ?, 
-                        ?, ?, ?, ?, ?, NOW()
-                    )
-                ");
+                if ($pharmaActive) {
+                    $stmtInvItem = db()->prepare("
+                        INSERT INTO sales_invoice_items (
+                            invoice_id, product_id, unit_id, carton_qty, pack_qty, pcs_qty, 
+                            quantity, rate, discount_percent, discount_amount, line_total,
+                            batch_id, batch_no, expiry_date, created_at
+                        ) VALUES (
+                            ?, ?, ?, ?, ?, ?, 
+                            ?, ?, ?, ?, ?,
+                            ?, ?, ?, NOW()
+                        )
+                    ");
+                } else {
+                    $stmtInvItem = db()->prepare("
+                        INSERT INTO sales_invoice_items (
+                            invoice_id, product_id, unit_id, carton_qty, pack_qty, pcs_qty, 
+                            quantity, rate, discount_percent, discount_amount, line_total, created_at
+                        ) VALUES (
+                            ?, ?, ?, ?, ?, ?, 
+                            ?, ?, ?, ?, ?, NOW()
+                        )
+                    ");
+                }
 
                 foreach ($selectedOrders as $ordId) {
                     $stmtUpdOrder->execute([(int)$ordId]);
@@ -260,15 +308,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         ]);
                         $invoiceId = (int)db()->lastInsertId();
 
-                        // Copy order items into invoice items
+                        // Copy order items into invoice items (with FEFO batch details in Pharma mode)
                         $thisOrderItems = db_fetch_all("SELECT * FROM order_items WHERE order_id = ?", [$ord['id']]);
                         foreach ($thisOrderItems as $toi) {
-                            $stmtInvItem->execute([
-                                $invoiceId, $toi['product_id'], $toi['unit_id'],
-                                $toi['carton_qty'], (float)($toi['pack_qty'] ?? 0), $toi['pcs_qty'], $toi['quantity'],
-                                $toi['rate'], $toi['discount_percent'], $toi['discount_amount'],
-                                $toi['line_total']
-                            ]);
+                            if ($pharmaActive) {
+                                $bMeta = $allocatedBatchesByProd[(int)$toi['product_id']] ?? ['batch_id' => null, 'batch_no' => null, 'expiry_date' => null];
+                                $stmtInvItem->execute([
+                                    $invoiceId, $toi['product_id'], $toi['unit_id'],
+                                    $toi['carton_qty'], (float)($toi['pack_qty'] ?? 0), $toi['pcs_qty'], $toi['quantity'],
+                                    $toi['rate'], $toi['discount_percent'], $toi['discount_amount'],
+                                    $toi['line_total'],
+                                    $bMeta['batch_id'], $bMeta['batch_no'], $bMeta['expiry_date']
+                                ]);
+                            } else {
+                                $stmtInvItem->execute([
+                                    $invoiceId, $toi['product_id'], $toi['unit_id'],
+                                    $toi['carton_qty'], (float)($toi['pack_qty'] ?? 0), $toi['pcs_qty'], $toi['quantity'],
+                                    $toi['rate'], $toi['discount_percent'], $toi['discount_amount'],
+                                    $toi['line_total']
+                                ]);
+                            }
                         }
                     }
                 }

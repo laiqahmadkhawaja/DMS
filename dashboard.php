@@ -371,6 +371,31 @@ require_once INCLUDES_PATH . '/topbar.php';
     </div>
 </div>
 
+<?php if (function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled() && has_permission('inventory_view')):
+    $dashPharma = pharma_get_expiry_alerts();
+    $dpCounts = $dashPharma['counts'] ?? [];
+    if ((int)($dpCounts['total_alert_batches'] ?? 0) > 0):
+?>
+<div class="alert <?= (int)$dpCounts['expired_batches'] > 0 ? 'alert-danger' : 'alert-warning' ?> border-0 shadow-sm d-flex flex-wrap align-items-center justify-content-between gap-2 py-2 px-3 mb-3">
+    <div class="small">
+        <i class="bi bi-capsule-pill me-1"></i>
+        <strong>Medicine Expiry Alerts:</strong>
+        <?php if ((int)$dpCounts['expired_batches'] > 0): ?>
+            <span class="badge bg-danger me-1"><?= (int)$dpCounts['expired_batches'] ?> Expired Batches</span>
+        <?php endif; ?>
+        <?php if ((int)$dpCounts['critical_batches'] > 0): ?>
+            <span class="badge bg-warning text-dark me-1"><?= (int)$dpCounts['critical_batches'] ?> Critical (&le; <?= pharma_critical_alert_days() ?>d)</span>
+        <?php endif; ?>
+        <?php if ((int)$dpCounts['near_expiry_batches'] > 0): ?>
+            <span class="badge bg-info-subtle text-dark border me-1"><?= (int)$dpCounts['near_expiry_batches'] ?> Near Expiry (&le; <?= pharma_expiry_alert_days() ?>d)</span>
+        <?php endif; ?>
+    </div>
+    <a href="<?= APP_URL ?>/modules/inventory/batches.php?status=alerts" class="btn btn-xs <?= (int)$dpCounts['expired_batches'] > 0 ? 'btn-danger' : 'btn-dark' ?> fw-semibold">
+        View Expiry Monitor &rarr;
+    </a>
+</div>
+<?php endif; endif; ?>
+
 <!-- Primary Distribution KPIs (4 Key Metrics) -->
 <div class="row g-2 mb-3">
     <!-- Today's Billed Sales -->
@@ -507,7 +532,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <a href="<?= APP_URL ?>/modules/orders/index.php" class="btn btn-xs btn-outline-primary py-0 px-2 small">View All Orders</a>
             </div>
             <div class="table-responsive">
-                <table class="table table-compact mb-0">
+                <table class="table table-compact mb-0 dms-datatable" data-dt-page-length="10">
                     <thead>
                         <tr>
                             <th>Order #</th>
@@ -556,7 +581,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <a href="<?= APP_URL ?>/modules/settlements/index.php" class="btn btn-xs btn-outline-warning text-dark py-0 px-2 small">View Settlements</a>
             </div>
             <div class="table-responsive">
-                <table class="table table-compact mb-0">
+                <table class="table table-compact mb-0 dms-datatable" data-dt-page-length="10">
                     <thead>
                         <tr>
                             <th>Settlement #</th>

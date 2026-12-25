@@ -79,6 +79,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $shortQty    = (float)($row['short_qty'] ?? 0);
         $damagedQty  = (float)($row['damaged_qty'] ?? 0);
         $rate        = (float)($row['unit_rate'] ?? 0);
+        $batchNo     = strtoupper(trim(sanitize_input($row['batch_no'] ?? '')));
+        $mfgDate     = trim(sanitize_input($row['mfg_date'] ?? ''));
+        $expiryDate  = trim(sanitize_input($row['expiry_date'] ?? ''));
 
         if ($productId <= 0 || ($ctnQty <= 0 && $packQty <= 0 && $pcsQty <= 0 && $recvQty <= 0 && $damagedQty <= 0)) {
             continue;
@@ -116,7 +119,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'short_qty'     => $shortQty,
             'damaged_qty'   => $damagedQty,
             'unit_rate'     => $rate,
-            'line_total'    => $lineTotal
+            'line_total'    => $lineTotal,
+            'batch_no'      => $batchNo,
+            'mfg_date'      => $mfgDate,
+            'expiry_date'   => $expiryDate,
         ];
     }
 
@@ -146,16 +152,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ]);
             $grnId = (int)db()->lastInsertId();
 
-            // 2. Insert items, update inventory movements & balances
-            $stmtItem = db()->prepare("
-                INSERT INTO goods_receipt_items (
-                    goods_receipt_id, product_id, unit_id, carton_qty, pack_qty, pcs_qty, ordered_qty, received_qty, 
-                    short_qty, damaged_qty, unit_rate, line_total, created_at
-                ) VALUES (
-                    ?, ?, ?, ?, ?, ?, ?, ?, 
-                    ?, ?, ?, ?, NOW()
-                )
-            ");
+            // 2. Insert items, update inventory movements & balances (with optional Pharma Batch/Expiry)
+            $pharmaActive = function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled();
+            if ($pharmaActive) {
+                $stmtItem = db()->prepare("
+                    INSERT INTO goods_receipt_items (
+                        goods_receipt_id, product_id, unit_id, carton_qty, pack_qty, pcs_qty, ordered_qty, received_qty, 
+                        short_qty, damaged_qty, unit_rate, line_total, batch_id, batch_no, mfg_date, expiry_date, created_at
+                    ) VALUES (
+                        ?, ?, ?, ?, ?, ?, ?, ?, 
+                        ?, ?, ?, ?, ?, ?, ?, ?, NOW()
+                    )
+                ");
+            } else {
+                $stmtItem = db()->prepare("
+                    INSERT INTO goods_receipt_items (
+                        goods_receipt_id, product_id, unit_id, carton_qty, pack_qty, pcs_qty, ordered_qty, received_qty, 
+                        short_qty, damaged_qty, unit_rate, line_total, created_at
+                    ) VALUES (
+                        ?, ?, ?, ?, ?, ?, ?, ?, 
+                        ?, ?, ?, ?, NOW()
+                    )
+                ");
+            }
 
             $stmtUpdPoItem = db()->prepare("
                 UPDATE purchase_order_items 
@@ -164,16 +183,45 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ");
 
             foreach ($validItems as $vi) {
-                $stmtItem->execute([
-                    $grnId, $vi['product_id'], $vi['unit_id'],
-                    $vi['carton_qty'], $vi['pack_qty'], $vi['pcs_qty'],
-                    $vi['ordered_qty'], $vi['received_qty'],
-                    $vi['short_qty'], $vi['damaged_qty'],
-                    $vi['unit_rate'], $vi['line_total']
-                ]);
+                $pieceCost = $vi['base_pieces'] > 0 ? round($vi['line_total'] / $vi['base_pieces'], 6) : 0;
+                $batchIdForLine = null;
+                $bNo = $vi['batch_no'] ?: null;
+                $mDt = ($vi['mfg_date'] && preg_match('/^\d{4}-\d{2}-\d{2}$/', $vi['mfg_date'])) ? $vi['mfg_date'] : null;
+                $eDt = ($vi['expiry_date'] && preg_match('/^\d{4}-\d{2}-\d{2}$/', $vi['expiry_date'])) ? $vi['expiry_date'] : null;
+
+                if ($pharmaActive && $bNo !== null && $eDt !== null && function_exists('pharma_resolve_or_create_batch')) {
+                    $batchIdForLine = pharma_resolve_or_create_batch([
+                        'product_id'    => $vi['product_id'],
+                        'warehouse_id'  => $warehouseId,
+                        'batch_no'      => $bNo,
+                        'mfg_date'      => $mDt ?? '',
+                        'expiry_date'   => $eDt,
+                        'purchase_rate' => $pieceCost,
+                        'grn_id'        => $grnId,
+                        'supplier_id'   => $supplierId,
+                    ]);
+                }
+
+                if ($pharmaActive) {
+                    $stmtItem->execute([
+                        $grnId, $vi['product_id'], $vi['unit_id'],
+                        $vi['carton_qty'], $vi['pack_qty'], $vi['pcs_qty'],
+                        $vi['ordered_qty'], $vi['received_qty'],
+                        $vi['short_qty'], $vi['damaged_qty'],
+                        $vi['unit_rate'], $vi['line_total'],
+                        $batchIdForLine, $bNo, $mDt, $eDt
+                    ]);
+                } else {
+                    $stmtItem->execute([
+                        $grnId, $vi['product_id'], $vi['unit_id'],
+                        $vi['carton_qty'], $vi['pack_qty'], $vi['pcs_qty'],
+                        $vi['ordered_qty'], $vi['received_qty'],
+                        $vi['short_qty'], $vi['damaged_qty'],
+                        $vi['unit_rate'], $vi['line_total']
+                    ]);
+                }
 
                 // Record atomic stock addition into warehouse
-                $pieceCost = $vi['base_pieces'] > 0 ? round($vi['line_total'] / $vi['base_pieces'], 6) : 0;
                 if ($vi['base_pieces'] > 0) {
                     record_stock_movement([
                         'product_id'     => $vi['product_id'],
@@ -186,7 +234,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'unit_cost'      => $pieceCost,
                         'total_cost'     => $vi['line_total'],
                         'remarks'        => "Stock received via GRN #{$grnNumber}",
-                        'condition_type' => 'saleable'
+                        'condition_type' => 'saleable',
+                        'batch_id'       => $batchIdForLine,
+                        'batch_no'       => $bNo,
+                        'mfg_date'       => $mDt,
+                        'expiry_date'    => $eDt,
+                        'supplier_id'    => $supplierId,
                     ]);
                 }
 
@@ -204,7 +257,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'unit_cost'      => $pieceCost,
                         'total_cost'     => $damagedCost,
                         'remarks'        => "Damaged arrival quarantined via GRN #{$grnNumber}",
-                        'condition_type' => 'damaged'
+                        'condition_type' => 'damaged',
+                        'batch_id'       => $batchIdForLine,
+                        'batch_no'       => $bNo,
+                        'mfg_date'       => $mDt,
+                        'expiry_date'    => $eDt,
+                        'supplier_id'    => $supplierId,
                     ]);
                 }
 
@@ -258,7 +316,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $suppliers  = db_fetch_all("SELECT id, supplier_name FROM suppliers WHERE is_deleted = 0 ORDER BY supplier_name ASC");
 $warehouses = db_fetch_all("SELECT id, warehouse_name FROM warehouses WHERE is_active = 1 ORDER BY id ASC");
 $pos        = db_fetch_all("SELECT id, purchase_number, supplier_id, order_date FROM purchase_orders WHERE status IN ('ordered', 'partially_received') ORDER BY id DESC");
-$products   = db_fetch_all("SELECT id, product_code, product_name, purchase_rate as cost_price, carton_qty, pack_qty FROM products WHERE is_active = 1 AND is_deleted = 0 ORDER BY product_name ASC");
+$products   = db_fetch_all("SELECT p.id, p.product_code, p.product_name, p.purchase_rate as cost_price, p.carton_qty, p.pack_qty, p.packing_description, u.symbol as unit_symbol, u.unit_name FROM products p LEFT JOIN units u ON u.id = p.base_unit_id WHERE p.is_active = 1 AND p.is_deleted = 0 ORDER BY p.product_name ASC");
+$isPharmaOn = function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled();
 
 require_once INCLUDES_PATH . '/header.php';
 require_once INCLUDES_PATH . '/sidebar.php';
@@ -357,7 +416,10 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <thead class="table-light text-muted small text-uppercase text-center">
                                 <tr>
                                     <th style="width: 40px;">#</th>
-                                    <th style="width: 30%;" class="text-start ps-3">Product Description</th>
+                                    <th style="width: <?= $isPharmaOn ? '24%' : '30%' ?>;" class="text-start ps-3">Product Description</th>
+                                    <?php if ($isPharmaOn): ?>
+                                    <th style="width: 14%;">Batch # / Expiry</th>
+                                    <?php endif; ?>
                                     <th style="width: 9%;">Ordered (Ctn)</th>
                                     <th style="width: 8%;">Recv Ctn</th>
                                     <th style="width: 8%;">Recv Pack</th>
@@ -395,6 +457,12 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 </small>
                                                 <input type="hidden" name="items[<?= $idx ?>][received_qty]" class="equiv-recv-input" value="<?= (float)$pi['remaining_qty'] ?>">
                                             </td>
+                                            <?php if ($isPharmaOn): ?>
+                                            <td>
+                                                <input type="text" name="items[<?= $idx ?>][batch_no]" class="form-control form-control-sm text-uppercase mb-1" placeholder="Batch #" style="font-size:11px;">
+                                                <input type="date" name="items[<?= $idx ?>][expiry_date]" class="form-control form-control-sm" title="Expiry Date" style="font-size:11px;">
+                                            </td>
+                                            <?php endif; ?>
                                             <td>
                                                 <input type="number" name="items[<?= $idx ?>][ordered_qty]" class="form-control form-control-sm text-center bg-light" value="<?= (float)$pi['remaining_qty'] ?>" readonly>
                                             </td>
@@ -427,7 +495,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             </tbody>
                             <tfoot class="table-light fw-bold fs-6">
                                 <tr>
-                                    <td colspan="8" class="text-end text-uppercase">Total Received Value:</td>
+                                    <td colspan="<?= $isPharmaOn ? 9 : 8 ?>" class="text-end text-uppercase">Total Received Value:</td>
                                     <td class="text-end pe-3 text-navy" id="totalGrnLabel">Rs. 0.00</td>
                                     <td></td>
                                 </tr>
@@ -461,20 +529,19 @@ require_once INCLUDES_PATH . '/topbar.php';
     <tr class="item-row">
         <td class="text-center row-number text-muted small">1</td>
         <td class="ps-3">
+            <input type="text" class="form-control form-control-sm grn-prod-search mb-1" placeholder="Type product name or SKU...">
             <select name="items[INDEX][product_id]" class="form-select form-select-sm product-select" required>
                 <option value="">-- Select Product --</option>
-                <?php foreach ($products as $p): ?>
-                    <option value="<?= $p['id'] ?>" 
-                            data-cost="<?= $p['cost_price'] ?>"
-                            data-ctn="<?= (float)$p['carton_qty'] > 0 ? (float)$p['carton_qty'] : 1 ?>"
-                            data-pack="<?= (float)$p['pack_qty'] > 0 ? (float)$p['pack_qty'] : 1 ?>">
-                        <?= htmlspecialchars($p['product_name']) ?> (<?= htmlspecialchars($p['product_code']) ?>)
-                    </option>
-                <?php endforeach; ?>
             </select>
             <small class="text-muted ratio-label d-block mt-1" style="font-size: 0.72rem;"></small>
             <input type="hidden" name="items[INDEX][received_qty]" class="equiv-recv-input" value="0">
         </td>
+        <?php if ($isPharmaOn): ?>
+        <td>
+            <input type="text" name="items[INDEX][batch_no]" class="form-control form-control-sm text-uppercase mb-1" placeholder="Batch #" style="font-size:11px;">
+            <input type="date" name="items[INDEX][expiry_date]" class="form-control form-control-sm" title="Expiry Date" style="font-size:11px;">
+        </td>
+        <?php endif; ?>
         <td>
             <input type="number" name="items[INDEX][ordered_qty]" class="form-control form-control-sm text-center bg-light" value="0" readonly>
         </td>
@@ -505,7 +572,39 @@ require_once INCLUDES_PATH . '/topbar.php';
 </template>
 
 <script>
+const GRN_PRODUCTS = <?= json_encode($products, JSON_UNESCAPED_UNICODE) ?>;
 let rowIndex = <?= count($preItems) ?>;
+
+function populateGrnProductSelect(selectEl, query) {
+    if (!selectEl) return;
+    const prevVal = selectEl.value;
+    const q = (query || '').trim().toLowerCase();
+    const matches = [];
+    for (let i = 0; i < GRN_PRODUCTS.length; i++) {
+        const p = GRN_PRODUCTS[i];
+        if (!q || (p.product_name + ' ' + p.product_code).toLowerCase().includes(q)) {
+            matches.push(p);
+            if (matches.length >= 40) break;
+        }
+    }
+    const frag = document.createDocumentFragment();
+    const defOpt = document.createElement('option');
+    defOpt.value = '';
+    defOpt.textContent = q ? `-- ${matches.length} matches --` : '-- Select Product (type above to filter) --';
+    frag.appendChild(defOpt);
+    matches.forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = `${p.product_name} (${p.product_code})${p.unit_symbol ? ' [' + p.unit_symbol + ']' : ''}`;
+        opt.setAttribute('data-cost', p.cost_price || 0);
+        opt.setAttribute('data-ctn', parseFloat(p.carton_qty) > 0 ? p.carton_qty : 1);
+        opt.setAttribute('data-pack', parseFloat(p.pack_qty) > 0 ? p.pack_qty : 1);
+        if (String(p.id) === String(prevVal)) opt.selected = true;
+        frag.appendChild(opt);
+    });
+    selectEl.innerHTML = '';
+    selectEl.appendChild(frag);
+}
 
 function addNewRow() {
     const template = document.getElementById('rowTemplate').innerHTML;
@@ -522,6 +621,7 @@ function addNewRow() {
 
 function attachRowEvents(row) {
     const prodSelect = row.querySelector('.product-select');
+    const prodSearch = row.querySelector('.grn-prod-search');
     const ctnInput   = row.querySelector('.ctn-input');
     const packInput  = row.querySelector('.pack-input');
     const pcsInput   = row.querySelector('.pcs-input');
@@ -530,7 +630,17 @@ function attachRowEvents(row) {
     const btnRemove  = row.querySelector('.btn-remove-row');
     const ratioLabel = row.querySelector('.ratio-label');
 
+    if (prodSearch && prodSelect) {
+        prodSearch.addEventListener('input', function() {
+            populateGrnProductSelect(prodSelect, this.value);
+        });
+    }
     if (prodSelect) {
+        prodSelect.addEventListener('focus', function() {
+            if (this.options.length <= 1) {
+                populateGrnProductSelect(this, prodSearch ? prodSearch.value : '');
+            }
+        });
         prodSelect.addEventListener('change', function() {
             const opt = this.options[this.selectedIndex];
             if (opt && opt.value) {

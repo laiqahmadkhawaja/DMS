@@ -184,7 +184,7 @@ require_once INCLUDES_PATH . '/topbar.php';
         <small class="text-muted">FMCG Storage Points & Loading Depots</small>
     </div>
     <div class="table-responsive">
-        <table class="table table-compact mb-0 align-middle">
+        <table class="table table-compact mb-0 align-middle dms-datatable">
             <thead>
                 <tr>
                     <th style="width: 110px;">Code</th>

@@ -399,7 +399,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     
                     <!-- SUMMARY VIEW -->
                     <div class="table-responsive">
-                        <table class="table table-bordered align-middle text-nowrap mb-0 font-monospace">
+                        <table class="table table-bordered align-middle text-nowrap mb-0 font-monospace dms-datatable" data-dt-page-length="-1">
                             <thead class="table-warning border-dark text-dark fw-bold">
                                 <tr>
                                     <th style="width: 50px;" class="text-center">Sr.</th>
@@ -483,7 +483,7 @@ require_once INCLUDES_PATH . '/topbar.php';
 
                     <!-- DETAILED VIEW -->
                     <div class="table-responsive">
-                        <table class="table table-bordered align-middle text-nowrap mb-0 font-monospace">
+                        <table class="table table-bordered align-middle text-nowrap mb-0 font-monospace dms-datatable" data-dt-page-length="-1">
                             <thead class="table-warning border-dark text-dark fw-bold">
                                 <tr>
                                     <th style="width: 50px;" class="text-center">Sr.</th>

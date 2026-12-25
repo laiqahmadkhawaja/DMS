@@ -906,7 +906,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <i class="bi bi-building me-1 no-print"></i>Company-Wise Stock &amp; Valuation Summary
                     </div>
                     <div class="table-responsive">
-                        <table class="table table-bordered table-sm align-middle mb-0 excel-print-table">
+                        <table class="table table-bordered table-sm align-middle mb-0 excel-print-table dms-datatable" data-dt-page-length="-1">
                             <thead>
                                 <tr class="print-yellow-header">
                                     <th class="text-center" style="width: 36px;">Sr.</th>
@@ -969,11 +969,12 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <div class="table-responsive">
                     <?php
                     $showCompanyCol = ($supplierId === 0 && $groupBy !== 'company');
+                    $showGroupBanner = ($groupBy !== 'none' && count($groupedSections) > 1);
                     $colCount = $layoutMode === 'full'
                         ? ($showCompanyCol ? 15 : 14)
                         : ($layoutMode === 'audit' ? 10 : 9);
                     ?>
-                    <table class="table table-bordered table-sm align-middle mb-0 excel-print-table">
+                    <table class="table table-bordered table-sm align-middle mb-0 excel-print-table<?= !$showGroupBanner ? ' dms-datatable' : '' ?>" data-dt-page-length="-1">
                         <thead>
                             <tr class="print-yellow-header">
                                 <th class="text-center" style="width: 32px;">Sr.</th>
@@ -1019,7 +1020,6 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <?php else: ?>
                                 <?php
                                 $sn = 1;
-                                $showGroupBanner = ($groupBy !== 'none' && count($groupedSections) > 1);
                                 foreach ($groupedSections as $sec):
                                 ?>
                                     <?php if ($showGroupBanner): ?>

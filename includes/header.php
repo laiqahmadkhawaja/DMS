@@ -27,6 +27,7 @@ $activeMenu = get_active_menu();
     
     <script>
         window.DMS_APP_URL = "<?= APP_URL ?>";
+        window.DMS_PHARMA_MODE = <?= (function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled()) ? 'true' : 'false' ?>;
         // Immediate zero-flicker sidebar collapse state (desktop only)
         if (window.innerWidth >= 768 && localStorage.getItem('dms_sidebar_collapsed') === 'true') {
             document.documentElement.classList.add('dms-sidebar-collapsed');

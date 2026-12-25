@@ -34,7 +34,7 @@ $products = db_fetch_all("
         p.id, p.product_name, p.product_code, p.barcode, p.category_id, p.supplier_id, p.brand_id,
         cat.category_name, b.brand_name,
         p.purchase_rate, p.purchase_carton_rate, p.purchase_piece_rate, p.purchase_rate as cost_price, p.default_sale_rate, p.wholesale_rate, p.carton_rate, p.piece_rate, p.retail_rate,
-        p.carton_qty, p.pack_qty, p.packing_description, p.base_unit_id, u.symbol as unit_symbol,
+        p.carton_qty, p.pack_qty, p.packing_description, p.base_unit_id, u.symbol as unit_symbol, u.unit_name,
         COALESCE(sb.saleable_qty, 0) as saleable_qty
     FROM products p
     JOIN units u ON u.id = p.base_unit_id
@@ -385,70 +385,8 @@ require_once INCLUDES_PATH . '/topbar.php';
                             </div>
                         </div>
 
-                        <!-- Product Cards Grid -->
-                        <div class="pos-product-grid" id="productCardsGrid">
-                            <?php foreach ($products as $p): 
-                                $ratios = get_product_packaging_ratios($p);
-                                $packsPerCtn = $ratios['packs_per_ctn'];
-                                $pcsPerPack  = $ratios['pcs_per_pack'];
-                                $pcsPerCtn   = $ratios['pcs_per_ctn'];
-                                $stockBreakdown = breakdown_base_pieces((float)$p['saleable_qty'], $packsPerCtn, $pcsPerPack);
-                                $isOutOfStock = (float)$p['saleable_qty'] <= 0;
-                                $ratioText = $pcsPerPack > 1 ? "1*{$packsPerCtn}*{$pcsPerPack}" : "1*{$packsPerCtn}";
-                                $purchaseCartonRate = (float)($p['purchase_carton_rate'] > 0 ? $p['purchase_carton_rate'] : ($p['carton_rate'] > 0 ? $p['carton_rate'] : $p['wholesale_rate']));
-                                $purchasePieceRate  = (float)($p['purchase_piece_rate'] > 0 ? $p['purchase_piece_rate'] : ($p['piece_rate'] > 0 ? $p['piece_rate'] : ($pcsPerCtn > 0 ? $purchaseCartonRate / $pcsPerCtn : $purchaseCartonRate)));
-                            ?>
-                                <div class="pos-product-card <?= $isOutOfStock ? 'out-of-stock' : '' ?>" 
-                                     id="card_prod_<?= $p['id'] ?>"
-                                     data-id="<?= $p['id'] ?>"
-                                     data-name="<?= htmlspecialchars($p['product_name']) ?>"
-                                     data-code="<?= htmlspecialchars($p['product_code']) ?>"
-                                     data-cat="<?= $p['category_id'] ?>"
-                                     data-supplier-id="<?= (int)($p['supplier_id'] ?? 0) ?>"
-                                     data-search="<?= htmlspecialchars(strtolower($p['product_name'] . ' ' . $p['product_code'] . ' ' . ($p['barcode'] ?? '') . ' ' . ($p['packing_description'] ?? '') . ' ' . ($p['brand_name'] ?? '') . ' ' . ($p['category_name'] ?? ''))) ?>"
-                                     data-rate="<?= $purchaseCartonRate ?>"
-                                     data-carton-rate="<?= $purchaseCartonRate ?>"
-                                     data-piece-rate="<?= $purchasePieceRate ?>"
-                                     data-packs-per-ctn="<?= $packsPerCtn ?>"
-                                     data-pcs-per-pack="<?= $pcsPerPack ?>"
-                                     data-pcs-per-ctn="<?= $pcsPerCtn ?>"
-                                     onclick="addProductToCart(<?= $p['id'] ?>)">
-                                    
-                                    <span class="card-badge-cart d-none" id="badge_cart_<?= $p['id'] ?>">0 in cart</span>
-                                    <button type="button" class="btn-card-info" title="View Product Rates & Prices" onclick="showProductPriceModal(event, <?= $p['id'] ?>)">
-                                        <i class="bi bi-info-circle"></i>
-                                    </button>
-                                    
-                                    <div>
-                                        <div class="prod-name"><?= htmlspecialchars($p['product_name']) ?></div>
-                                        <div class="prod-meta">
-                                            <span>Pack: <strong><?= htmlspecialchars(!empty($p['packing_description']) ? $p['packing_description'] : $ratioText) ?></strong></span> &bull; 
-                                            <span><?= htmlspecialchars($p['product_code']) ?></span>
-                                        </div>
-                                    </div>
-
-                                    <div class="prod-rates-row">
-                                        <span class="rate-item rate-ctn">
-                                            Cost: <?= DEFAULT_CURRENCY ?> <?= number_format($purchaseCartonRate, 0) ?> <span class="rate-unit">/ Ctn</span>
-                                        </span>
-                                        <span class="rate-sep">|</span>
-                                        <span class="rate-item rate-pack">
-                                            <?= DEFAULT_CURRENCY ?> <?= number_format($packsPerCtn > 0 ? ($purchaseCartonRate / $packsPerCtn) : $purchaseCartonRate, 2) ?> <span class="rate-unit">/ Pack</span>
-                                        </span>
-                                        <span class="rate-sep">|</span>
-                                        <span class="rate-item rate-pc">
-                                            <?= DEFAULT_CURRENCY ?> <?= number_format($purchasePieceRate, 2) ?> <span class="rate-unit">/ Pc</span>
-                                        </span>
-                                    </div>
-
-                                    <div class="prod-stock-row">
-                                        <div class="prod-stock <?= $isOutOfStock ? 'text-danger' : 'text-success' ?>">
-                                            <?= $isOutOfStock ? '<i class="bi bi-x-circle me-1"></i>Out of stock' : '<i class="bi bi-box-seam me-1"></i>' . htmlspecialchars($stockBreakdown['formatted']) . ' avail' ?>
-                                        </div>
-                                    </div>
-                                </div>
-                            <?php endforeach; ?>
-                        </div>
+                        <!-- Product Cards Grid (Lazy-rendered top 60 cards for fast 3000+ catalog performance) -->
+                        <div class="pos-product-grid" id="productCardsGrid"></div>
                     </div>
                 </div>
 
@@ -503,9 +441,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     <tr>
                                         <th style="width: 25%;">Product Details</th>
                                         <th style="width: 9%;" class="text-center">Unit</th>
-                                        <th style="width: 10%;" class="text-center">Ctn Qty</th>
-                                        <th style="width: 9%;" class="text-center">Packs</th>
-                                        <th style="width: 9%;" class="text-center">Extra Pcs</th>
+                                        <th style="width: 10%;" class="text-center"><?= (function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled()) ? 'Box / Ctn' : 'Ctn Qty' ?></th>
+                                        <th style="width: 9%;" class="text-center"><?= (function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled()) ? 'Strip / Pck' : 'Packs' ?></th>
+                                        <th style="width: 9%;" class="text-center"><?= (function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled()) ? 'Extra Unit' : 'Extra Pcs' ?></th>
                                         <th style="width: 15%;" class="text-end">Cost</th>
                                         <th style="width: 8%;" class="text-end">Disc %</th>
                                         <th style="width: 12%;" class="text-end">Line Total</th>
@@ -528,11 +466,11 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <div class="pos-cart-footer">
                             <div class="row g-2 align-items-center mb-3">
                                 <div class="col-md-3 text-center border-end">
-                                    <div class="text-muted small">Total Cartons</div>
+                                    <div class="text-muted small"><?= (function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled()) ? 'Total Box / Ctn' : 'Total Cartons' ?></div>
                                     <div class="fw-bold fs-6 text-dark" id="summaryTotalCartons">0 Ctns</div>
                                 </div>
                                 <div class="col-md-3 text-center border-end">
-                                    <div class="text-muted small">Total Pieces</div>
+                                    <div class="text-muted small"><?= (function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled()) ? 'Total Units' : 'Total Pieces' ?></div>
                                     <div class="fw-bold fs-6 text-dark" id="summaryTotalPieces">0 Pcs</div>
                                 </div>
                                 <div class="col-md-3 text-center border-end">
@@ -736,7 +674,9 @@ function highlightCard(index) {
     }
 }
 
-function filterProductCards() {
+let posGridLimit = 60;
+function filterProductCards(resetLimit = true) {
+    if (resetLimit !== false) posGridLimit = 60;
     const productSearch = document.getElementById('productSearch');
     const query = productSearch ? productSearch.value.trim() : '';
     const activeCatEl = document.querySelector('.pos-category-pill.active');
@@ -745,60 +685,30 @@ function filterProductCards() {
     const supplierSelect = document.getElementById('supplierSelect');
     const selectedSupplier = (catalogSupplierFilter && catalogSupplierFilter.value) ? catalogSupplierFilter.value : (supplierSelect ? supplierSelect.value : '');
 
-    let visibleCount = 0;
-    document.querySelectorAll('.pos-product-card').forEach(card => {
-        const searchTarget = (card.getAttribute('data-search') || 
-            (card.getAttribute('data-name') || '') + ' ' + 
-            (card.getAttribute('data-code') || '')).toLowerCase();
-
-        const matchQuery = typeof window.dmsMatchSearchTokens === 'function'
-            ? window.dmsMatchSearchTokens(searchTarget, query)
-            : (!query || searchTarget.includes(query.toLowerCase()));
-
-        const cat  = card.getAttribute('data-cat');
-        const sup  = card.getAttribute('data-supplier-id');
-
-        const matchCat   = !activeCat || cat === activeCat;
-        const matchSup   = !selectedSupplier || sup === selectedSupplier;
-
-        if (matchQuery && matchCat && matchSup) {
-            card.classList.remove('d-none');
-            visibleCount++;
-        } else {
-            card.classList.add('d-none');
-            card.classList.remove('active-selected');
-        }
-    });
-
-    // Check empty state
-    let emptyNotice = document.getElementById('noProductsSupplierNotice');
-    if (visibleCount === 0) {
-        if (!emptyNotice) {
-            emptyNotice = document.createElement('div');
-            emptyNotice.id = 'noProductsSupplierNotice';
-            emptyNotice.className = 'col-12 text-center py-5 text-muted';
-            const grid = document.getElementById('productCardsGrid');
-            if (grid) grid.appendChild(emptyNotice);
-        }
-        if (emptyNotice) {
-            emptyNotice.innerHTML = `
-                <i class="bi bi-box-seam fs-1 d-block mb-2 text-secondary opacity-50"></i>
-                <div class="fw-semibold">No products found for this selection.</div>
-                <small class="text-muted">${selectedSupplier ? 'This supplier has no products linked under this filter.' : 'Try selecting another supplier or clearing filters.'}</small>
-            `;
-            emptyNotice.classList.remove('d-none');
-        }
-    } else if (emptyNotice) {
-        emptyNotice.classList.add('d-none');
-    }
-
-    const visible = getVisibleCards();
-    if (visible.length > 0) {
-        highlightCard(0);
-    } else {
-        selectedCardIndex = -1;
+    if (typeof window.dmsRenderLazyPosGrid === 'function') {
+        window.dmsRenderLazyPosGrid({
+            gridId: 'productCardsGrid',
+            products: DMS_PRODUCTS,
+            query,
+            categoryId: activeCat,
+            supplierId: selectedSupplier,
+            limit: posGridLimit,
+            currency: '<?= DEFAULT_CURRENCY ?>',
+            isPurchase: true,
+            pharmaMode: <?= (function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled()) ? 'true' : 'false' ?>,
+            clickFn: 'addProductToCart',
+            badgeDefault: '0 in cart',
+            onLoadMore: () => { posGridLimit += 60; filterProductCards(false); },
+            afterRender: (slice) => {
+                slice.forEach(p => { if (cartItems[p.id]) updateCardBadge(p.id); });
+                const visible = getVisibleCards();
+                if (visible.length > 0) highlightCard(0);
+                else selectedCardIndex = -1;
+            }
+        });
     }
 }
+document.addEventListener('DOMContentLoaded', () => filterProductCards(true));
 
 function getDiscountMode() {
     const radio = document.querySelector('input[name="discount_mode"]:checked');
@@ -1069,7 +979,7 @@ function onPurchaseUnitChange(productId, unit) {
     if (inputRate) inputRate.value = Number(item.rate || 0).toFixed(2);
 
     const lblRateUnit = document.getElementById('lbl_rate_unit_' + productId);
-    if (lblRateUnit) lblRateUnit.innerText = '/ ' + (unit === 'pcs' ? 'Piece' : (unit === 'pack' ? 'Pack' : 'Carton'));
+    if (lblRateUnit) lblRateUnit.innerText = '/ ' + window.dmsFormatCartUnitLabel(productMap[productId], unit);
 
     updateCartRow(productId);
     updateCardBadge(productId);
@@ -1105,9 +1015,7 @@ function renderNewCartRow(productId) {
         </td>
         <td class="text-center">
             <select name="item_unit[]" id="input_unit_${productId}" class="form-select form-select-sm text-center py-0 px-1" onchange="onPurchaseUnitChange(${productId}, this.value)">
-                <option value="ctn" ${item.unit === 'ctn' ? 'selected' : ''}>Ctn</option>
-                <option value="pack" ${item.unit === 'pack' ? 'selected' : ''}>Pack</option>
-                <option value="pcs" ${item.unit === 'pcs' ? 'selected' : ''}>Pcs</option>
+                ${window.dmsRenderCartUnitOptions(productMap[productId], item.unit)}
             </select>
         </td>
         <td class="text-center">
@@ -1137,7 +1045,7 @@ function renderNewCartRow(productId) {
                    value="${item.rate.toFixed(2)}" 
                    oninput="onCartRowChange(${productId})"
                    onkeydown="onCartInputKeyDown(event, ${productId}, 'rate')" required>
-            <span class="small text-muted" id="lbl_rate_unit_${productId}" style="font-size: 10px;">/ ${item.unit === 'pcs' ? 'Piece' : (item.unit === 'pack' ? 'Pack' : 'Carton')}</span>
+            <span class="small text-muted" id="lbl_rate_unit_${productId}" style="font-size: 10px;">/ ${window.dmsFormatCartUnitLabel(productMap[productId], item.unit)}</span>
         </td>
         <td class="text-end">
             <input type="number" step="0.01" name="item_discount_percent[]" id="input_disc_${productId}" 
@@ -1186,7 +1094,7 @@ function updateCartRow(productId) {
     if (inputUnit) inputUnit.value = item.unit || 'ctn';
     if (inputRate) inputRate.value = item.rate.toFixed(2);
     if (inputDisc) inputDisc.value = item.discount_percent;
-    if (lblRateUnit) lblRateUnit.innerText = '/ ' + (item.unit === 'pcs' ? 'Piece' : (item.unit === 'pack' ? 'Pack' : 'Carton'));
+    if (lblRateUnit) lblRateUnit.innerText = '/ ' + window.dmsFormatCartUnitLabel(productMap[productId], item.unit);
 
     const lineGross = calculatePurchaseLineGross(item);
     const mode = getDiscountMode();
@@ -1242,7 +1150,7 @@ function onCartRowChange(productId) {
         const inputRate = document.getElementById('input_rate_' + productId);
         if (inputRate) inputRate.value = item.rate.toFixed(2);
         const lblRateUnit = document.getElementById('lbl_rate_unit_' + productId);
-        if (lblRateUnit) lblRateUnit.innerText = '/ Pack';
+        if (lblRateUnit) lblRateUnit.innerText = '/ ' + window.dmsFormatCartUnitLabel(productMap[productId], 'pack');
     } else if (ctnVal === 0 && packVal === 0 && pcsVal > 0 && item.unit !== 'pcs') {
         item.unit = 'pcs';
         item.rate = item.piece_rate;
@@ -1251,7 +1159,7 @@ function onCartRowChange(productId) {
         const inputRate = document.getElementById('input_rate_' + productId);
         if (inputRate) inputRate.value = item.rate.toFixed(2);
         const lblRateUnit = document.getElementById('lbl_rate_unit_' + productId);
-        if (lblRateUnit) lblRateUnit.innerText = '/ Piece';
+        if (lblRateUnit) lblRateUnit.innerText = '/ ' + window.dmsFormatCartUnitLabel(productMap[productId], 'pcs');
     } else if (ctnVal > 0 && packVal === 0 && pcsVal === 0 && item.unit !== 'ctn') {
         item.unit = 'ctn';
         item.rate = item.carton_rate;
@@ -1260,7 +1168,7 @@ function onCartRowChange(productId) {
         const inputRate = document.getElementById('input_rate_' + productId);
         if (inputRate) inputRate.value = item.rate.toFixed(2);
         const lblRateUnit = document.getElementById('lbl_rate_unit_' + productId);
-        if (lblRateUnit) lblRateUnit.innerText = '/ Carton';
+        if (lblRateUnit) lblRateUnit.innerText = '/ ' + window.dmsFormatCartUnitLabel(productMap[productId], 'ctn');
     }
 
     const lineGross = calculatePurchaseLineGross(item);

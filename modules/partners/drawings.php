@@ -232,7 +232,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     </div>
                     <div class="card-body p-0">
                         <div class="table-responsive">
-                            <table class="table table-hover align-middle mb-0 font-monospace-amount small">
+                            <table class="table table-hover align-middle mb-0 font-monospace-amount small dms-datatable">
                                 <thead class="table-light">
                                     <tr>
                                         <th style="width: 100px;">Date</th>

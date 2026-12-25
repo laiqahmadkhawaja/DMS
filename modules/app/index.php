@@ -790,6 +790,12 @@ $mobilePermissionsPayload = [
             </div>
         </div>
         <div class="d-flex align-items-center gap-2">
+            <?php if (function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled()): ?>
+            <button type="button" class="btn btn-sm btn-outline-warning py-0 px-2 position-relative d-none" id="btnMobPharmaAlerts" onclick="openPharmaAlertsModal()" title="Medicine Expiry Alerts">
+                <i class="bi bi-bell-fill"></i>
+                <span class="badge bg-danger rounded-pill" id="mobPharmaAlertBadge" style="font-size:10px;">0</span>
+            </button>
+            <?php endif; ?>
             <span class="app-status-badge text-white" id="onlinePill">
                 <i class="bi bi-circle-fill text-success" style="font-size: 7px;"></i> Online
             </span>
@@ -846,6 +852,18 @@ $mobilePermissionsPayload = [
         <div class="alert alert-warning small py-2 mb-2">
             <i class="bi bi-exclamation-triangle-fill me-1"></i>
             Your SRO / Order Booker account is not linked to an Order Booker profile yet. Ask your administrator to link your Order Booker in <strong>Users &amp; Roles</strong>.
+        </div>
+        <?php endif; ?>
+
+        <?php if (function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled()): ?>
+        <div class="app-card border-danger bg-danger bg-opacity-10 d-none mb-2" id="mobPharmaHomeBanner" onclick="openPharmaAlertsModal()" style="cursor:pointer;">
+            <div class="d-flex justify-content-between align-items-center gap-2">
+                <div class="min-w-0">
+                    <div class="fw-bold text-danger small"><i class="bi bi-capsule-pill me-1"></i> Medicine Expiry Alerts</div>
+                    <small class="text-dark d-block text-truncate" id="mobPharmaBannerText">Checking batch expiry...</small>
+                </div>
+                <span class="badge bg-danger rounded-pill" id="mobPharmaBannerCount">0</span>
+            </div>
         </div>
         <?php endif; ?>
 
@@ -1805,6 +1823,30 @@ $navCount = 1 + ($mobCanOrderBook ? 1 : 0) + ($mobCanCustomerLedger ? 1 : 0) + (
     </div>
 </div>
 
+<?php if (function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled()): ?>
+<!-- MODAL: PHARMA EXPIRY ALERTS & ANDROID NOTIFIER -->
+<div class="modal-sheet" id="modalPharmaAlertsSheet">
+    <div class="sheet-container" style="max-height: 90vh; display:flex; flex-direction:column;">
+        <div class="sheet-handle"></div>
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <div>
+                <h6 class="fw-bold mb-0 text-danger"><i class="bi bi-capsule-pill me-1"></i> Medicine Expiry Alerts</h6>
+                <small class="text-muted" id="mdlPharmaAlertsSub">Expired &amp; near-expiry stock</small>
+            </div>
+            <div class="d-flex gap-1 align-items-center">
+                <button type="button" class="btn btn-xs btn-warning text-dark fw-semibold" onclick="triggerPharmaPhoneNotification(true)" title="Send Android Notification Now">
+                    <i class="bi bi-bell-fill me-1"></i>Notify
+                </button>
+                <button type="button" class="btn-close" onclick="closePharmaAlertsModal()"></button>
+            </div>
+        </div>
+        <div class="overflow-auto flex-grow-1" style="max-height: 62vh;" id="mdlPharmaAlertsBody">
+            <div class="text-center py-4 text-muted small">Loading expiry alerts...</div>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
+
 <!-- ================================================================= -->
 <!-- MODAL 2: ORDER CART & CHECKOUT                                    -->
 <!-- ================================================================= -->
@@ -2169,6 +2211,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (P.recovery_view) await loadDebtorCustomers();
     if (P.review_approvals) await loadPendingApprovalsQueue();
     if (P.reports_view) await loadAdminReports();
+    <?php if (function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled()): ?>
+    await loadMobilePharmaAlerts();
+    <?php endif; ?>
 });
 
 // Toast Helper
@@ -4658,6 +4703,146 @@ function exportMobileSingleLedgerPdf(mode, btn) {
     if (fromDate) qs.set('from_date', fromDate);
     if (toDate) qs.set('to_date', toDate);
     mobileExportPdf(`${APP_CONFIG.appUrl}/modules/customers/export_pdf.php?${qs.toString()}`, mode, `Customer_Ledger_${ACTIVE_LEDGER_CUSTOMER_ID}.pdf`, btn);
+}
+
+let PHARMA_ALERTS_CACHE = null;
+
+async function loadMobilePharmaAlerts() {
+    try {
+        const res = await fetch(`${APP_CONFIG.apiUrl}?action=pharma_alerts`);
+        const json = await res.json();
+        if (!json.success || !json.data || !json.data.enabled) return;
+        PHARMA_ALERTS_CACHE = json.data;
+        const c = json.data.counts || {};
+        const tot = parseInt(c.total_alert_batches || 0, 10);
+        const exp = parseInt(c.expired_batches || 0, 10);
+        const crit = parseInt(c.critical_batches || 0, 10);
+        const near = parseInt(c.near_expiry_batches || 0, 10);
+
+        const btnTop = document.getElementById('btnMobPharmaAlerts');
+        const badgeTop = document.getElementById('mobPharmaAlertBadge');
+        const banner = document.getElementById('mobPharmaHomeBanner');
+        const bannerTxt = document.getElementById('mobPharmaBannerText');
+        const bannerCnt = document.getElementById('mobPharmaBannerCount');
+
+        if (tot > 0) {
+            if (btnTop) btnTop.classList.remove('d-none');
+            if (badgeTop) badgeTop.textContent = tot;
+            if (banner) banner.classList.remove('d-none');
+            if (bannerCnt) bannerCnt.textContent = tot;
+            if (bannerTxt) bannerTxt.textContent = `${exp} Expired • ${crit} Critical (<= ${json.data.critical_days || 30}d) • ${near} Near Expiry`;
+            triggerPharmaPhoneNotification(false);
+        }
+    } catch (err) {
+        console.warn('Pharma alerts check skipped', err);
+    }
+}
+
+function triggerPharmaPhoneNotification(forceSend = false) {
+    if (!PHARMA_ALERTS_CACHE || !PHARMA_ALERTS_CACHE.enabled) return;
+    const c = PHARMA_ALERTS_CACHE.counts || {};
+    const tot = parseInt(c.total_alert_batches || 0, 10);
+    if (tot <= 0) {
+        if (forceSend) showToast('No expired or near-expiry medicine batches right now.');
+        return;
+    }
+
+    const todayKey = 'dms_pharma_notif_' + new Date().toISOString().slice(0, 10) + '_' + tot + '_' + (c.expired_batches || 0);
+    if (!forceSend) {
+        try {
+            if (localStorage.getItem(todayKey) === '1') return;
+        } catch (e) {}
+    }
+
+    const exp  = parseInt(c.expired_batches || 0, 10);
+    const crit = parseInt(c.critical_batches || 0, 10);
+    const near = parseInt(c.near_expiry_batches || 0, 10);
+    const title = exp > 0
+        ? `Medicine Alert: ${exp} Expired, ${crit + near} Expiring Soon`
+        : `Near-Expiry Medicine Alert (${tot} Batches)`;
+    const summary = `${exp} Expired | ${crit} Critical | ${near} Near Expiry batches in stock.`;
+    const topItems = (PHARMA_ALERTS_CACHE.items || []).slice(0, 4).map(it =>
+        `${it.product_name} (${it.batch_no}, Exp ${it.expiry_date})`
+    );
+    const bigText = summary + (topItems.length ? '\n' + topItems.join('\n') : '');
+
+    let dispatched = false;
+    if (window.AndroidDownloader && typeof window.AndroidDownloader.showPharmaNotification === 'function') {
+        window.AndroidDownloader.showPharmaNotification(202612, title, summary, bigText);
+        dispatched = true;
+    } else if ('Notification' in window) {
+        if (Notification.permission === 'granted') {
+            new Notification(title, { body: summary });
+            dispatched = true;
+        } else if (Notification.permission !== 'denied' && forceSend) {
+            Notification.requestPermission().then(p => {
+                if (p === 'granted') new Notification(title, { body: summary });
+            });
+        }
+    }
+
+    if (dispatched) {
+        try { localStorage.setItem(todayKey, '1'); } catch (e) {}
+        if (forceSend) showToast('Notification sent to device!');
+    } else if (forceSend) {
+        showToast(summary);
+    }
+}
+
+function openPharmaAlertsModal() {
+    const sheet = document.getElementById('modalPharmaAlertsSheet');
+    if (!sheet) return;
+    sheet.classList.add('show');
+    const body = document.getElementById('mdlPharmaAlertsBody');
+    if (!PHARMA_ALERTS_CACHE) {
+        body.innerHTML = '<div class="text-center py-4 text-muted small">Loading alerts...</div>';
+        loadMobilePharmaAlerts().then(renderPharmaAlertsModal);
+    } else {
+        renderPharmaAlertsModal();
+    }
+}
+
+function closePharmaAlertsModal() {
+    const sheet = document.getElementById('modalPharmaAlertsSheet');
+    if (sheet) sheet.classList.remove('show');
+}
+
+function renderPharmaAlertsModal() {
+    const body = document.getElementById('mdlPharmaAlertsBody');
+    const sub  = document.getElementById('mdlPharmaAlertsSub');
+    if (!body) return;
+    const d = PHARMA_ALERTS_CACHE || { counts: {}, items: [] };
+    const c = d.counts || {};
+    if (sub) sub.textContent = `${c.expired_batches || 0} Expired • ${c.critical_batches || 0} Critical • ${c.near_expiry_batches || 0} Near Expiry`;
+
+    const items = Array.isArray(d.items) ? d.items : [];
+    if (items.length === 0) {
+        body.innerHTML = '<div class="text-center py-4 text-success small"><i class="bi bi-check-circle me-1"></i>All tracked medicine batches are safe and valid.</div>';
+        return;
+    }
+    body.innerHTML = items.map(it => {
+        const cls = it.expiry_status === 'expired'
+            ? 'border-danger bg-danger bg-opacity-10'
+            : (it.expiry_status === 'critical' ? 'border-warning bg-warning bg-opacity-10' : 'border-info');
+        const badgeCls = it.expiry_status === 'expired'
+            ? 'bg-danger text-white'
+            : (it.expiry_status === 'critical' ? 'bg-warning text-dark' : 'bg-info-subtle text-dark');
+        return `
+            <div class="app-card mb-2 p-2 border-start border-4 ${cls}">
+                <div class="d-flex justify-content-between align-items-start gap-2">
+                    <div class="min-w-0">
+                        <strong class="d-block text-truncate small">${escHtml(it.product_name)}</strong>
+                        <small class="text-muted d-block">Batch: <code>${escHtml(it.batch_no)}</code> &bull; Exp: ${escHtml(it.expiry_date)}</small>
+                        ${it.rack_location ? `<small class="text-muted">Rack: ${escHtml(it.rack_location)}</small>` : ''}
+                    </div>
+                    <div class="text-end flex-shrink-0">
+                        <span class="badge ${badgeCls}" style="font-size:10px;">${escHtml(it.expiry_label || it.expiry_status)}</span>
+                        <div class="fw-bold small mt-1">${Number(it.saleable_qty || 0)} base</div>
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join('');
 }
 </script>
 <?php

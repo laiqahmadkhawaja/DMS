@@ -49,6 +49,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'download_blank_template') {
     $sheet = $spreadsheet->getActiveSheet();
     $sheet->setTitle('Opening Stock');
 
+    $isPharmaImport = function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled();
     $headers = [
         'A1' => 'Product Code*',
         'B1' => 'Product Name',
@@ -57,6 +58,11 @@ if (isset($_GET['action']) && $_GET['action'] === 'download_blank_template') {
         'E1' => 'Loose Pieces (Pcs)',
         'F1' => 'Cost Rate / Carton (Optional)'
     ];
+    if ($isPharmaImport) {
+        $headers['G1'] = 'Batch No (Pharma)';
+        $headers['H1'] = 'Expiry Date YYYY-MM-DD (Pharma)';
+        $headers['I1'] = 'Mfg Date YYYY-MM-DD (Optional)';
+    }
 
     foreach ($headers as $cell => $text) {
         $sheet->setCellValue($cell, $text);
@@ -69,6 +75,11 @@ if (isset($_GET['action']) && $_GET['action'] === 'download_blank_template') {
     $sheet->setCellValue('D2', 4);
     $sheet->setCellValue('E2', 20);
     $sheet->setCellValue('F2', 6500.00);
+    if ($isPharmaImport) {
+        $sheet->setCellValue('G2', 'BT-2026-01');
+        $sheet->setCellValue('H2', date('Y-m-d', strtotime('+18 months')));
+        $sheet->setCellValue('I2', date('Y-m-d', strtotime('-2 months')));
+    }
 
     $sheet->setCellValue('A3', 'HASH-001');
     $sheet->setCellValue('B3', 'Hashim Chocolate Wafer (Sample)');
@@ -78,12 +89,13 @@ if (isset($_GET['action']) && $_GET['action'] === 'download_blank_template') {
     $sheet->setCellValue('F3', 4200.00);
 
     // Styling
-    $headerRange = 'A1:F1';
+    $lastCol = $isPharmaImport ? 'I' : 'F';
+    $headerRange = "A1:{$lastCol}1";
     $sheet->getStyle($headerRange)->getFont()->setBold(true)->setColor(new \PhpOffice\PhpSpreadsheet\Style\Color('FFFFFF'));
     $sheet->getStyle($headerRange)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('1B3B6F'); // DMS Navy
     $sheet->getStyle($headerRange)->getAlignment()->setVertical(Alignment::VERTICAL_CENTER);
 
-    foreach (range('A', 'F') as $col) {
+    foreach (range('A', $lastCol) as $col) {
         $sheet->getColumnDimension($col)->setAutoSize(true);
     }
 
@@ -242,7 +254,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     'cartons' => null,
                     'packs'   => null,
                     'pieces'  => null,
-                    'cost'    => null
+                    'cost'    => null,
+                    'batch'   => null,
+                    'expiry'  => null,
+                    'mfg'     => null,
                 ];
 
                 foreach ($headerRow as $idx => $headerName) {
@@ -258,6 +273,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                         if ($colMap['pieces'] === null) $colMap['pieces'] = $idx;
                     } elseif (strpos($headerName, 'cost') !== false || strpos($headerName, 'rate') !== false || strpos($headerName, 'purchase') !== false) {
                         if ($colMap['cost'] === null) $colMap['cost'] = $idx;
+                    } elseif (strpos($headerName, 'batch') !== false || strpos($headerName, 'lot') !== false) {
+                        if ($colMap['batch'] === null) $colMap['batch'] = $idx;
+                    } elseif (strpos($headerName, 'expir') !== false || strpos($headerName, 'exp') !== false) {
+                        if ($colMap['expiry'] === null) $colMap['expiry'] = $idx;
+                    } elseif (strpos($headerName, 'mfg') !== false || strpos($headerName, 'manufactur') !== false) {
+                        if ($colMap['mfg'] === null) $colMap['mfg'] = $idx;
                     }
                 }
 
@@ -319,6 +340,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     $packQty = max(0, (float)($r[$colMap['packs']] ?? 0));
                     $pcsQty  = max(0, (float)($r[$colMap['pieces']] ?? 0));
                     $rawCost = isset($colMap['cost']) && isset($r[$colMap['cost']]) ? (float)$r[$colMap['cost']] : 0.0;
+                    $impBatchNo = ($colMap['batch'] !== null && isset($r[$colMap['batch']])) ? strtoupper(trim((string)$r[$colMap['batch']])) : '';
+                    $impExpRaw  = ($colMap['expiry'] !== null && isset($r[$colMap['expiry']])) ? trim((string)$r[$colMap['expiry']]) : '';
+                    $impMfgRaw  = ($colMap['mfg'] !== null && isset($r[$colMap['mfg']])) ? trim((string)$r[$colMap['mfg']]) : '';
+                    $impExpDate = ($impExpRaw !== '' && strtotime($impExpRaw)) ? date('Y-m-d', strtotime($impExpRaw)) : '';
+                    $impMfgDate = ($impMfgRaw !== '' && strtotime($impMfgRaw)) ? date('Y-m-d', strtotime($impMfgRaw)) : '';
 
                     $ratios = get_product_packaging_ratios($prod);
                     $packsPerCtn = $ratios['packs_per_ctn'];
@@ -384,7 +410,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                             'unit_cost'      => $pieceCost,
                             'total_cost'     => $lineTotalCost,
                             'remarks'        => "Initial Opening Stock Import [{$breakdown['formatted']}]",
-                            'condition_type' => 'saleable'
+                            'condition_type' => 'saleable',
+                            'batch_no'       => $impBatchNo,
+                            'expiry_date'    => $impExpDate,
+                            'mfg_date'       => $impMfgDate,
                         ]);
 
                         // Ensure stock balance matches exact opening quantity
@@ -407,7 +436,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                             'unit_cost'      => $pieceCost,
                             'total_cost'     => $lineTotalCost,
                             'remarks'        => "Opening Stock Additional Import [{$breakdown['formatted']}]",
-                            'condition_type' => 'saleable'
+                            'condition_type' => 'saleable',
+                            'batch_no'       => $impBatchNo,
+                            'expiry_date'    => $impExpDate,
+                            'mfg_date'       => $impMfgDate,
                         ]);
                     }
 

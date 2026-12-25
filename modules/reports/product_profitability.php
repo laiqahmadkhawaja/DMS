@@ -437,7 +437,7 @@ require_once INCLUDES_PATH . '/topbar.php';
             </div>
             <div class="card-body p-0">
                 <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0">
+                    <table class="table table-hover align-middle mb-0 dms-datatable" data-dt-page-length="-1">
                         <thead class="table-light text-uppercase small text-muted">
                             <tr>
                                 <th style="width: 50px;" class="text-center">Rank</th>

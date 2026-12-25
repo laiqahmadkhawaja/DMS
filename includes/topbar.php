@@ -57,6 +57,19 @@ $user = current_user();
             </a>
             <?php endif; ?>
 
+            <?php if (function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled() && has_permission('inventory_view')):
+                $tbPharmaAlerts = pharma_get_expiry_alerts();
+                $tbExpCnt = (int)($tbPharmaAlerts['counts']['expired_batches'] ?? 0);
+                $tbTotCnt = (int)($tbPharmaAlerts['counts']['total_alert_batches'] ?? 0);
+                if ($tbTotCnt > 0):
+            ?>
+            <a href="<?= APP_URL ?>/modules/inventory/batches.php?status=alerts" class="btn btn-sm <?= $tbExpCnt > 0 ? 'btn-danger' : 'btn-warning text-dark' ?> py-1 px-2" title="Medicine Expiry &amp; Batch Alerts">
+                <i class="bi bi-capsule-pill me-1"></i>
+                <span class="d-none d-lg-inline"><?= $tbExpCnt > 0 ? "Expired: {$tbExpCnt} | Alerts: {$tbTotCnt}" : "Expiry Alerts: {$tbTotCnt}" ?></span>
+                <span class="d-lg-none"><?= $tbTotCnt ?></span>
+            </a>
+            <?php endif; endif; ?>
+
             <!-- Keyboard Help Button -->
             <button type="button" class="btn btn-sm btn-light border py-1 px-2 text-secondary d-none d-md-inline-block" onclick="openDrawer('drawer-shortcuts-help')" title="Keyboard Shortcuts (F1)">
                 <i class="bi bi-keyboard"></i> F1

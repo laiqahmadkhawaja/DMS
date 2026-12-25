@@ -440,7 +440,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                 </div>
             </div>
             <div class="table-responsive">
-                <table class="table table-hover align-middle mb-0">
+                <table class="table table-hover align-middle mb-0 dms-datatable">
                     <thead class="table-light text-muted small text-uppercase">
                         <tr>
                             <th class="ps-3" style="width: 100px;">Code</th>

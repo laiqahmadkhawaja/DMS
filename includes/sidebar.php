@@ -19,7 +19,7 @@ $activeMenu = get_active_menu();
 $isSalesActive      = in_array($activeMenu, ['orders', 'loading', 'invoices', 'direct_recovery', 'delivery', 'settlements', 'returns']) || $activeMenu === 'dashboard';
 $isCustomersActive  = in_array($activeMenu, ['customers', 'cust_ledger', 'customer_payments', 'rpt_aging']);
 $isPurchasesActive  = in_array($activeMenu, ['suppliers', 'purchases', 'goods_receiving', 'purchase_returns', 'supplier_payments', 'supplier_ledger']);
-$isInventoryActive  = in_array($activeMenu, ['inventory', 'stock_ledger', 'products', 'products_import', 'categories', 'brands', 'warehouses', 'bulk_brands', 'bulk_categories', 'import_stock', 'bulk_prices']);
+$isInventoryActive  = in_array($activeMenu, ['inventory', 'pharma_batches', 'stock_ledger', 'products', 'products_import', 'categories', 'brands', 'warehouses', 'bulk_brands', 'bulk_categories', 'import_stock', 'bulk_prices']);
 $isAccountsActive   = in_array($activeMenu, ['accounts', 'manage_accounts', 'general_ledger', 'journal_entries', 'expenses', 'sm_ledger', 'partners', 'partner_drawings', 'partner_settle', 'partner_ledger']);
 $isOperationsActive = in_array($activeMenu, ['areas', 'bookers', 'salesmen']);
 $isReportsActive    = in_array($activeMenu, ['reports', 'rpt_closing', 'rpt_daily', 'rpt_company', 'rpt_profitability', 'rpt_stock_valuation', 'rpt_tb', 'rpt_pl', 'rpt_bs', 'excel']);
@@ -267,6 +267,19 @@ $canSecSet   = has_any_permission([
                             <i class="bi bi-box-seam"></i> Stock Overview
                         </a>
                     </li>
+                    <?php if (function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled()):
+                        $sbPharmaAlerts = pharma_get_expiry_alerts();
+                        $sbAlertCnt = (int)($sbPharmaAlerts['counts']['total_alert_batches'] ?? 0);
+                    ?>
+                    <li>
+                        <a href="<?= APP_URL ?>/modules/inventory/batches.php" class="dms-menu-item <?= $activeMenu === 'pharma_batches' ? 'active' : '' ?>">
+                            <i class="bi bi-capsule-pill text-danger"></i> Batches &amp; Expiry
+                            <?php if ($sbAlertCnt > 0): ?>
+                                <span class="badge bg-danger ms-auto" style="font-size:10px;"><?= $sbAlertCnt ?></span>
+                            <?php endif; ?>
+                        </a>
+                    </li>
+                    <?php endif; ?>
                     <?php endif; ?>
 
                     <?php if (has_permission('inventory_ledger')): ?>

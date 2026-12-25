@@ -148,7 +148,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                 </div>
 
                 <div class="table-responsive">
-                    <table class="table table-bordered align-middle text-nowrap mb-0">
+                    <table class="table table-bordered align-middle text-nowrap mb-0 dms-datatable" data-dt-page-length="-1">
                         <thead class="table-light">
                             <tr>
                                 <th style="width: 50px;" class="text-center">#</th>

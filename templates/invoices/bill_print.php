@@ -118,6 +118,11 @@ $lineHeight = $compactMode ? '19px' : '23px';
                 <tr style="height: <?= $lineHeight ?>;">
                     <td class="text-start ps-1 fw-semibold text-truncate" style="border: 1px solid #000 !important; padding: 1px 5px; text-align: left;">
                         <?= htmlspecialchars($item['product_name']) ?>
+                        <?php if (function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled() && pharma_show_batch_on_print() && (!empty($item['batch_no']) || !empty($item['expiry_date']))): ?>
+                            <span style="font-size: <?= $compactMode ? '8.5px' : '9.5px' ?>; color: #333; font-weight: normal; margin-left: 4px;">
+                                [B:<?= htmlspecialchars((string)($item['batch_no'] ?: '-')) ?><?= !empty($item['expiry_date']) ? ' | Exp:' . date('m/y', strtotime((string)$item['expiry_date'])) : '' ?>]
+                            </span>
+                        <?php endif; ?>
                     </td>
                     <td class="text-center" style="border: 1px solid #000 !important; padding: 1px 2px; text-align: center;">
                         <?= $ctnQty > 0 ? (float)$ctnQty : '' ?>

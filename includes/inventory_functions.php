@@ -255,23 +255,54 @@ function record_stock_movement(array $data): int {
         $totalCost = round($movementQty * $unitCost, 2);
     }
 
-    // 1. Insert Movement Record
-    $stmt = db()->prepare("
-        INSERT INTO stock_movements (
-            product_id, warehouse_id, movement_date, movement_type, 
-            reference_type, reference_id, qty_in, qty_out, base_unit_qty, 
-            unit_cost, total_cost, created_by, remarks, created_at
-        ) VALUES (
-            ?, ?, NOW(), ?, 
-            ?, ?, ?, ?, ?, 
-            ?, ?, ?, ?, NOW()
-        )
-    ");
-    $stmt->execute([
-        $productId, $warehouseId, $movementType,
-        $referenceType, $referenceId, $qtyIn, $qtyOut, $netQty,
-        $unitCost, $totalCost, $userId, $remarks
-    ]);
+    // 1. Insert Movement Record (with optional Pharma batch traceability when pharma_mode = 'on')
+    $batchSync = ['batch_id' => null, 'batch_no' => null, 'expiry_date' => null, 'summary' => ''];
+    if (function_exists('pharma_sync_batch_for_movement') && function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled()) {
+        $batchSync = pharma_sync_batch_for_movement($data, $netQty, $unitCost, $condition);
+        if (!empty($batchSync['summary']) && stripos($remarks, 'Batch') === false) {
+            $remarks = trim($remarks . " [Batch: {$batchSync['summary']}]");
+        }
+    }
+
+    $batchIdVal    = $batchSync['batch_id'];
+    $batchNoVal    = $batchSync['batch_no'];
+    $expiryDateVal = $batchSync['expiry_date'];
+
+    if ($batchIdVal !== null || $batchNoVal !== null || $expiryDateVal !== null) {
+        $stmt = db()->prepare("
+            INSERT INTO stock_movements (
+                product_id, warehouse_id, movement_date, movement_type, 
+                reference_type, reference_id, qty_in, qty_out, base_unit_qty, 
+                unit_cost, total_cost, created_by, remarks, batch_id, batch_no, expiry_date, created_at
+            ) VALUES (
+                ?, ?, NOW(), ?, 
+                ?, ?, ?, ?, ?, 
+                ?, ?, ?, ?, ?, ?, ?, NOW()
+            )
+        ");
+        $stmt->execute([
+            $productId, $warehouseId, $movementType,
+            $referenceType, $referenceId, $qtyIn, $qtyOut, $netQty,
+            $unitCost, $totalCost, $userId, $remarks, $batchIdVal, $batchNoVal, $expiryDateVal
+        ]);
+    } else {
+        $stmt = db()->prepare("
+            INSERT INTO stock_movements (
+                product_id, warehouse_id, movement_date, movement_type, 
+                reference_type, reference_id, qty_in, qty_out, base_unit_qty, 
+                unit_cost, total_cost, created_by, remarks, created_at
+            ) VALUES (
+                ?, ?, NOW(), ?, 
+                ?, ?, ?, ?, ?, 
+                ?, ?, ?, ?, NOW()
+            )
+        ");
+        $stmt->execute([
+            $productId, $warehouseId, $movementType,
+            $referenceType, $referenceId, $qtyIn, $qtyOut, $netQty,
+            $unitCost, $totalCost, $userId, $remarks
+        ]);
+    }
     $movementId = (int)db()->lastInsertId();
 
     // 2. Atomically update or insert stock_balances

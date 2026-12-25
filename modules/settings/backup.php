@@ -329,7 +329,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                             </div>
                         <?php else: ?>
                             <div class="table-responsive">
-                                <table class="table table-hover align-middle mb-0">
+                                <table class="table table-hover align-middle mb-0 dms-datatable">
                                     <thead class="table-light small text-uppercase">
                                         <tr>
                                             <th>Backup File</th>

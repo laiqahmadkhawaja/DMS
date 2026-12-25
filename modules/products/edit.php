@@ -14,8 +14,13 @@ if (!$product) {
     redirect(APP_URL . '/modules/products/index.php');
 }
 
+$isPharmaOn = function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled();
+if ($isPharmaOn && function_exists('pharma_ensure_default_units')) {
+    pharma_ensure_default_units();
+}
+
 $categories = db_fetch_all("SELECT id, category_name FROM product_categories WHERE is_deleted = 0 AND is_active = 1 ORDER BY category_name ASC");
-$units = db_fetch_all("SELECT id, unit_name, symbol FROM units WHERE is_deleted = 0 AND is_active = 1 ORDER BY id ASC");
+$units = db_fetch_all("SELECT id, unit_code, unit_name, symbol FROM units WHERE is_deleted = 0 AND is_active = 1 ORDER BY id ASC");
 $brands = db_fetch_all("SELECT id, brand_name FROM brands WHERE is_deleted = 0 AND is_active = 1 ORDER BY brand_name ASC");
 $suppliers = db_fetch_all("SELECT id, supplier_code, supplier_name, company_name FROM suppliers WHERE is_deleted = 0 AND is_active = 1 ORDER BY supplier_name ASC");
 
@@ -41,6 +46,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $packQty            = (float)($_POST['pack_qty'] ?? 1);
     $minStockLevel      = (float)($_POST['min_stock_level'] ?? 0);
     $description        = clean_input($_POST['description'] ?? '');
+    $packingDescription = clean_input($_POST['packing_description'] ?? ($product['packing_description'] ?? ''));
+    $genericName        = clean_input($_POST['generic_name'] ?? ($product['generic_name'] ?? ''));
+    $dosageInfo         = clean_input($_POST['dosage_info'] ?? ($product['dosage_info'] ?? ''));
+    $rackLocation       = clean_input($_POST['rack_location'] ?? ($product['rack_location'] ?? ''));
+    $rxRequired         = isset($_POST['rx_required']) ? 1 : 0;
+    $isNarcotic         = isset($_POST['is_narcotic']) ? 1 : 0;
     $isActive           = isset($_POST['is_active']) ? 1 : 0;
 
     $totalPcsPerCtn = max(1.0, ($cartonQty > 0 ? $cartonQty : 1.0) * ($packQty > 0 ? $packQty : 1.0));
@@ -96,20 +107,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($validator->passes()) {
         try {
-            $stmt = db()->prepare("
-                UPDATE products 
-                SET product_code = ?, barcode = ?, product_name = ?, category_id = ?, supplier_id = ?, brand_id = ?, base_unit_id = ?,
-                    purchase_rate = ?, default_sale_rate = ?, wholesale_rate = ?, retail_rate = ?,
-                    carton_rate = ?, piece_rate = ?, purchase_carton_rate = ?, purchase_piece_rate = ?, retail_carton_rate = ?, retail_piece_rate = ?,
-                    carton_qty = ?, pack_qty = ?, min_stock_level = ?, description = ?, is_active = ?, updated_at = NOW()
-                WHERE id = ?
-            ");
-            $stmt->execute([
-                $productCode, $barcode, $productName, $categoryId, $supplierId, $brandId, $baseUnitId,
-                $purchaseRate, $defaultSaleRate, $wholesaleRate, $retailRate,
-                $cartonRate, $pieceRate, $purchaseCartonRate, $purchasePieceRate, $retailCartonRate, $retailPieceRate,
-                $cartonQty, $packQty, $minStockLevel, $description, $isActive, $id
-            ]);
+            if ($isPharmaOn) {
+                $stmt = db()->prepare("
+                    UPDATE products 
+                    SET product_code = ?, barcode = ?, product_name = ?, generic_name = ?, dosage_info = ?, rack_location = ?,
+                        rx_required = ?, is_narcotic = ?, packing_description = ?,
+                        category_id = ?, supplier_id = ?, brand_id = ?, base_unit_id = ?,
+                        purchase_rate = ?, default_sale_rate = ?, wholesale_rate = ?, retail_rate = ?,
+                        carton_rate = ?, piece_rate = ?, purchase_carton_rate = ?, purchase_piece_rate = ?, retail_carton_rate = ?, retail_piece_rate = ?,
+                        carton_qty = ?, pack_qty = ?, min_stock_level = ?, description = ?, is_active = ?, updated_at = NOW()
+                    WHERE id = ?
+                ");
+                $stmt->execute([
+                    $productCode, $barcode, $productName, $genericName !== '' ? $genericName : null,
+                    $dosageInfo !== '' ? $dosageInfo : null, $rackLocation !== '' ? $rackLocation : null,
+                    $rxRequired, $isNarcotic, $packingDescription !== '' ? $packingDescription : null,
+                    $categoryId, $supplierId, $brandId, $baseUnitId,
+                    $purchaseRate, $defaultSaleRate, $wholesaleRate, $retailRate,
+                    $cartonRate, $pieceRate, $purchaseCartonRate, $purchasePieceRate, $retailCartonRate, $retailPieceRate,
+                    $cartonQty, $packQty, $minStockLevel, $description, $isActive, $id
+                ]);
+            } else {
+                $stmt = db()->prepare("
+                    UPDATE products 
+                    SET product_code = ?, barcode = ?, product_name = ?, category_id = ?, supplier_id = ?, brand_id = ?, base_unit_id = ?,
+                        purchase_rate = ?, default_sale_rate = ?, wholesale_rate = ?, retail_rate = ?,
+                        carton_rate = ?, piece_rate = ?, purchase_carton_rate = ?, purchase_piece_rate = ?, retail_carton_rate = ?, retail_piece_rate = ?,
+                        carton_qty = ?, pack_qty = ?, min_stock_level = ?, description = ?, is_active = ?, updated_at = NOW()
+                    WHERE id = ?
+                ");
+                $stmt->execute([
+                    $productCode, $barcode, $productName, $categoryId, $supplierId, $brandId, $baseUnitId,
+                    $purchaseRate, $defaultSaleRate, $wholesaleRate, $retailRate,
+                    $cartonRate, $pieceRate, $purchaseCartonRate, $purchasePieceRate, $retailCartonRate, $retailPieceRate,
+                    $cartonQty, $packQty, $minStockLevel, $description, $isActive, $id
+                ]);
+            }
 
             log_audit('update_product', 'products', $id, "Updated product: {$productName}");
             set_flash_message('success', "Product '{$productName}' updated successfully.");
@@ -165,6 +198,33 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <label class="form-label small fw-semibold">Product Name <span class="text-danger">*</span></label>
                         <input type="text" name="product_name" class="form-control form-control-sm" value="<?= e($product['product_name']) ?>" required autofocus>
                     </div>
+
+                    <?php if ($isPharmaOn): ?>
+                    <div class="row g-2 mb-3 p-2 rounded bg-info-subtle bg-opacity-25 border border-info-subtle">
+                        <div class="col-md-5">
+                            <label class="form-label small fw-semibold">Generic / Formula Name</label>
+                            <input type="text" name="generic_name" class="form-control form-control-sm" value="<?= e($product['generic_name'] ?? '') ?>" placeholder="e.g. Paracetamol">
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold">Dosage / Strength</label>
+                            <input type="text" name="dosage_info" class="form-control form-control-sm" value="<?= e($product['dosage_info'] ?? '') ?>" placeholder="e.g. 1 tab twice daily">
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label small fw-semibold">Rack / Shelf</label>
+                            <input type="text" name="rack_location" class="form-control form-control-sm" value="<?= e($product['rack_location'] ?? '') ?>" placeholder="e.g. Rack A-01">
+                        </div>
+                        <div class="col-12 d-flex gap-3 mt-2">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" name="rx_required" value="1" id="prdRxReq" <?= !empty($product['rx_required']) ? 'checked' : '' ?>>
+                                <label class="form-check-label small fw-semibold" for="prdRxReq">Rx Required (Prescription)</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" name="is_narcotic" value="1" id="prdNarcotic" <?= !empty($product['is_narcotic']) ? 'checked' : '' ?>>
+                                <label class="form-check-label small fw-semibold text-danger" for="prdNarcotic">Narcotic / Controlled Drug</label>
+                            </div>
+                        </div>
+                    </div>
+                    <?php endif; ?>
 
                     <div class="row g-2 mb-3">
                         <div class="col-md-4">
@@ -228,12 +288,43 @@ require_once INCLUDES_PATH . '/topbar.php';
                     <span><i class="bi bi-box me-1"></i> Packaging Conversion</span>
                 </div>
                 <div class="card-dms-body">
+                    <?php if ($isPharmaOn): ?>
+                    <div class="row g-2 mb-3 p-2 rounded bg-light border">
+                        <div class="col-md-5">
+                            <label class="form-label small fw-semibold text-primary">Pharma Dosage / Unit Preset</label>
+                            <select id="pharmaPresetSelect" class="form-select form-select-sm" onchange="applyPharmaPackPreset()">
+                                <option value="">-- Apply Preset (Tablet, Syrup, Vial...) --</option>
+                                <option value="box_tab">Box of Strips &rarr; Tablets (10 &times; 10)</option>
+                                <option value="box_cap">Box of Strips &rarr; Capsules (10 &times; 10)</option>
+                                <option value="strip_tab">Single Strip &rarr; Tablets (1 &times; 14)</option>
+                                <option value="syrup_ctn">Carton of Syrup Bottles (24 Btl)</option>
+                                <option value="syrup_single">Single Bottle (Syrup / Suspension)</option>
+                                <option value="vial_ctn">Box / Carton of Vials (Injection)</option>
+                                <option value="ampoule">Box of Ampoules (Injection)</option>
+                                <option value="tube">Box / Carton of Tubes (Cream / Gel)</option>
+                                <option value="sachet">Box of Sachets (20 Sachets)</option>
+                                <option value="inhaler">Inhaler (Single Unit)</option>
+                                <option value="drops">Drops Bottle (Eye / Ear / Nasal)</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold">Packing Description</label>
+                            <input type="text" name="packing_description" id="input_packing_description" class="form-control form-control-sm" value="<?= e($product['packing_description'] ?? '') ?>" placeholder="e.g. 1 Box x 10 Strip x 10 Tab">
+                        </div>
+                        <div class="col-md-3 d-flex align-items-end">
+                            <div class="form-check mb-1">
+                                <input class="form-check-input" type="checkbox" id="pharmaDivisibleChk" <?= ((float)$product['pack_qty'] > 1) ? 'checked' : '' ?> onchange="togglePharmaDivisible()">
+                                <label class="form-check-label small fw-semibold" for="pharmaDivisibleChk">Divisible (Strips/Tabs)</label>
+                            </div>
+                        </div>
+                    </div>
+                    <?php endif; ?>
                     <div class="row g-2">
                         <div class="col-md-4">
                             <label class="form-label small fw-semibold">Base Stock Unit <span class="text-danger">*</span></label>
-                            <select name="base_unit_id" class="form-select form-select-sm" required>
+                            <select name="base_unit_id" id="select_base_unit_id" class="form-select form-select-sm" required onchange="updateConversionPreview()">
                                 <?php foreach ($units as $u): ?>
-                                    <option value="<?= $u['id'] ?>" <?= (int)$product['base_unit_id'] === (int)$u['id'] ? 'selected' : '' ?>>
+                                    <option value="<?= $u['id'] ?>" data-symbol="<?= e($u['symbol']) ?>" data-name="<?= e($u['unit_name']) ?>" <?= (int)$product['base_unit_id'] === (int)$u['id'] ? 'selected' : '' ?>>
                                         <?= e($u['unit_name']) ?> (<?= e($u['symbol']) ?>)
                                     </option>
                                 <?php endforeach; ?>
@@ -241,20 +332,20 @@ require_once INCLUDES_PATH . '/topbar.php';
                             <small class="text-muted d-block mt-1">Base accounting unit for stock balances</small>
                         </div>
                         <div class="col-md-4">
-                            <label class="form-label small fw-semibold">Carton Packing (1 Ctn = ? Packs)</label>
+                            <label class="form-label small fw-semibold"><?= $isPharmaOn ? 'Master Box / Carton Qty' : 'Carton Packing (1 Ctn = ? Packs)' ?></label>
                             <div class="input-group input-group-sm">
                                 <input type="number" step="0.01" name="carton_qty" id="input_carton_qty" class="form-control" value="<?= e($product['carton_qty']) ?>" required oninput="updateConversionPreview()">
-                                <span class="input-group-text">Packs</span>
+                                <span class="input-group-text" id="lblCartonUnit"><?= $isPharmaOn ? 'Strips/Btl' : 'Packs' ?></span>
                             </div>
-                            <small class="text-muted d-block mt-1">Number of packs per carton (e.g. 10)</small>
+                            <small class="text-muted d-block mt-1"><?= $isPharmaOn ? 'Strips per Box or Bottles per Carton' : 'Number of packs per carton (e.g. 10)' ?></small>
                         </div>
                         <div class="col-md-4">
-                            <label class="form-label small fw-semibold">Pack Packing (1 Pack = ? Pieces)</label>
+                            <label class="form-label small fw-semibold"><?= $isPharmaOn ? 'Sub-Units per Strip/Pack' : 'Pack Packing (1 Pack = ? Pieces)' ?></label>
                             <div class="input-group input-group-sm">
                                 <input type="number" step="0.01" name="pack_qty" id="input_pack_qty" class="form-control" value="<?= e($product['pack_qty']) ?>" oninput="updateConversionPreview()">
-                                <span class="input-group-text">Pieces</span>
+                                <span class="input-group-text" id="lblPackUnit"><?= $isPharmaOn ? 'Units' : 'Pieces' ?></span>
                             </div>
-                            <small class="text-muted d-block mt-1">Number of pieces per pack (e.g. 200)</small>
+                            <small class="text-muted d-block mt-1"><?= $isPharmaOn ? 'Tablets/Capsules per strip (1 for Bottle)' : 'Number of pieces per pack (e.g. 200)' ?></small>
                         </div>
                     </div>
                     <?php 
@@ -264,7 +355,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                     ?>
                     <div class="alert alert-info py-1 px-3 mt-2 mb-0 small d-flex align-items-center" id="conversionPreviewBox">
                         <i class="bi bi-info-circle-fill text-primary me-2"></i>
-                        <span><strong>Conversion:</strong> 1 Carton = <strong id="previewPacks"><?= number_format($currPacks) ?></strong> Packs = <strong id="previewPieces"><?= number_format($currTotalPcs) ?></strong> Pieces</span>
+                        <span><strong>Conversion:</strong> 1 <?= $isPharmaOn ? 'Box/Ctn' : 'Carton' ?> = <strong id="previewPacks"><?= number_format($currPacks) ?></strong> <span id="previewMidLbl"><?= $isPharmaOn ? 'Strips/Btl' : 'Packs' ?></span> = <strong id="previewPieces"><?= number_format($currTotalPcs) ?></strong> <span id="previewBaseLbl"><?= $isPharmaOn ? 'Units' : 'Pieces' ?></span></span>
                     </div>
                 </div>
             </div>

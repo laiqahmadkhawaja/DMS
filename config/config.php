@@ -98,6 +98,7 @@ require_once INCLUDES_PATH . '/auth.php';
 require_once INCLUDES_PATH . '/permission.php';
 require_once INCLUDES_PATH . '/database_helpers.php';
 require_once INCLUDES_PATH . '/inventory_functions.php';
+require_once INCLUDES_PATH . '/pharma_functions.php';
 require_once INCLUDES_PATH . '/accounting_functions.php';
 require_once INCLUDES_PATH . '/partner_functions.php';
 require_once INCLUDES_PATH . '/whatsapp_service.php';

@@ -303,7 +303,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                 </span>
             </div>
             <div class="table-responsive">
-                <table class="table table-hover align-middle mb-0" style="font-size: 13px;">
+                <table class="table table-hover align-middle mb-0 dms-datatable" style="font-size: 13px;">
                     <thead class="table-light">
                         <tr>
                             <th>#</th>

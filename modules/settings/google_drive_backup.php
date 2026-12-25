@@ -589,7 +589,7 @@ require_once INCLUDES_PATH . '/topbar.php';
             </div>
             <div class="card-body p-0">
                 <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0 small">
+                    <table class="table table-hover align-middle mb-0 small dms-datatable">
                         <thead class="table-light">
                             <tr>
                                 <th class="ps-3">Date &amp; Time</th>

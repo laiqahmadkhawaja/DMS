@@ -1,9 +1,14 @@
 package io.darearqamgrw.mobile.app
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -36,6 +41,9 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
@@ -56,10 +64,15 @@ class MainActivity : AppCompatActivity() {
 
     private val startUrl = "https://mobile.darearqamgrw.io/azeementerprises/"
     private val allowedHost = "mobile.darearqamgrw.io"
+    private val pharmaChannelId = "dms_pharma_alerts"
     private val updateCheckUrl = "https://github.com/laiqahmadkhawaja/DMS/releases/download/latest-apk/version.json"
     private val keepInsideApp = false
     private var pendingUpdateApkUrl: String? = null
     private var pendingUpdateVersionName: String? = null
+
+    private val notificationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+        // Permission granted or denied; notifications will fire whenever granted
+    }
 
     private val unknownSourcesLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         val url = pendingUpdateApkUrl
@@ -310,13 +323,75 @@ class MainActivity : AppCompatActivity() {
         } else {
             web.restoreState(savedInstanceState)
         }
+        createPharmaNotificationChannel()
+        requestNotificationPermissionIfNeeded()
         checkForAppUpdate()
+    }
+
+    private fun createPharmaNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                pharmaChannelId,
+                "Medicine Expiry & Stock Alerts",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Alerts for expired and near-expiry medicines in stock"
+                enableVibration(true)
+            }
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(channel)
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    private fun displayNativePharmaNotification(id: Int, title: String, summary: String, bigText: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        createPharmaNotificationChannel()
+        val tapIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        val pendingIntent = PendingIntent.getActivity(this, id, tapIntent, piFlags)
+
+        val builder = NotificationCompat.Builder(this, pharmaChannelId)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(summary)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bigText.ifBlank { summary }))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+
+        NotificationManagerCompat.from(this).notify(id, builder.build())
     }
 
     inner class WebAppInterface {
         @JavascriptInterface
         fun setChildScrolled(scrolled: Boolean) {
             jsChildCanScrollUp = scrolled
+        }
+
+        @JavascriptInterface
+        fun showPharmaNotification(id: Int, title: String, summary: String, bigText: String) {
+            runOnUiThread {
+                displayNativePharmaNotification(id, title, summary, bigText)
+            }
         }
 
         @JavascriptInterface

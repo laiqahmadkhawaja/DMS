@@ -74,7 +74,7 @@ require_once INCLUDES_PATH . '/topbar.php';
         <span><i class="bi bi-percent me-1"></i> Configured Customer-Specific Rates (<?= count($customerPrices) ?> Total)</span>
     </div>
     <div class="table-responsive">
-        <table class="table table-compact mb-0">
+        <table class="table table-compact mb-0 dms-datatable">
             <thead class="table-fmcg-header">
                 <tr>
                     <th>Customer / Retailer Shop</th>

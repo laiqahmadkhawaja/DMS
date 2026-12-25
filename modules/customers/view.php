@@ -342,7 +342,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <!-- TAB 1: INVOICES -->
                 <?php if ($activeTab === 'invoices'): ?>
                     <div class="table-responsive">
-                        <table class="table table-hover align-middle mb-0">
+                        <table class="table table-hover align-middle mb-0 dms-datatable">
                             <thead class="table-light text-muted small text-uppercase">
                                 <tr>
                                     <th class="ps-3">Invoice #</th>
@@ -401,7 +401,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <!-- TAB 2: ORDERS -->
                 <?php elseif ($activeTab === 'orders'): ?>
                     <div class="table-responsive">
-                        <table class="table table-hover align-middle mb-0">
+                        <table class="table table-hover align-middle mb-0 dms-datatable">
                             <thead class="table-light text-muted small text-uppercase">
                                 <tr>
                                     <th class="ps-3">Order #</th>
@@ -541,7 +541,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <!-- TAB 4: PAYMENT RECEIPTS -->
                 <?php elseif ($activeTab === 'payments'): ?>
                     <div class="table-responsive">
-                        <table class="table table-hover align-middle mb-0">
+                        <table class="table table-hover align-middle mb-0 dms-datatable">
                             <thead class="table-light text-muted small text-uppercase">
                                 <tr>
                                     <th class="ps-3">Receipt #</th>
@@ -589,7 +589,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                 <!-- TAB 5: SALES RETURNS -->
                 <?php elseif ($activeTab === 'returns'): ?>
                     <div class="table-responsive">
-                        <table class="table table-hover align-middle mb-0">
+                        <table class="table table-hover align-middle mb-0 dms-datatable">
                             <thead class="table-light text-muted small text-uppercase">
                                 <tr>
                                     <th class="ps-3">Return Voucher #</th>

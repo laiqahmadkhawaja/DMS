@@ -26,6 +26,31 @@ $categoryId  = isset($_GET['category_id']) ? (int)$_GET['category_id'] : 0;
 $supplierId  = isset($_GET['supplier_id']) ? (int)$_GET['supplier_id'] : 0;
 $stockFilter = sanitize_input($_GET['stock_filter'] ?? ''); // 'low', 'out', 'available'
 $search      = sanitize_input($_GET['q'] ?? '');
+$dtSearch    = sanitize_input($_GET['dt_search'] ?? '');
+$combinedSearch = trim($search . ' ' . $dtSearch);
+
+$allowedLengths = [25, 50, 100, 250];
+$perPage = (int)($_GET['dt_len'] ?? 25);
+if (!in_array($perPage, $allowedLengths, true)) {
+    $perPage = 25;
+}
+$page = max(1, (int)($_GET['dt_page'] ?? 1));
+
+$sortMap = [
+    'code'      => 'p.product_code',
+    'name'      => 'p.product_name',
+    'category'  => 'c.category_name',
+    'stock'     => 'COALESCE(sb.saleable_qty, 0)',
+    'cost'      => 'p.purchase_rate',
+    'wholesale' => 'p.wholesale_rate',
+    'valuation' => 'COALESCE(sb.total_value, 0)',
+    'status'    => '(CASE WHEN COALESCE(sb.saleable_qty, 0) <= 0 THEN 0 WHEN COALESCE(sb.saleable_qty, 0) <= p.min_stock_level THEN 1 ELSE 2 END)',
+];
+$sortKey = sanitize_input($_GET['dt_sort'] ?? '');
+$sortDir = strtolower(sanitize_input($_GET['dt_dir'] ?? 'asc')) === 'desc' ? 'DESC' : 'ASC';
+$orderBy = isset($sortMap[$sortKey])
+    ? ($sortMap[$sortKey] . ' ' . $sortDir . ', p.id ASC')
+    : 'c.category_name ASC, p.product_name ASC';
 
 $where = ["p.is_active = 1", "p.is_deleted = 0"];
 $params = [$warehouseId];
@@ -38,71 +63,76 @@ if ($supplierId > 0) {
     $where[] = "p.supplier_id = ?";
     $params[] = $supplierId;
 }
-if (!empty($search)) {
-    $rawTokens = preg_split('/\s+/', trim($search));
+if ($combinedSearch !== '') {
+    $rawTokens = preg_split('/\s+/', $combinedSearch);
     $tokens = array_filter(array_unique($rawTokens));
     foreach ($tokens as $token) {
         $cleanToken = trim($token, "()[]{}.,-_#");
         if ($cleanToken === '') {
             $cleanToken = $token;
         }
-        $where[] = "(p.product_name LIKE ? OR p.product_code LIKE ? OR p.barcode LIKE ? OR p.packing_description LIKE ?)";
+        $where[] = "(p.product_name LIKE ? OR COALESCE(p.generic_name, '') LIKE ? OR p.product_code LIKE ? OR p.barcode LIKE ? OR p.packing_description LIKE ?)";
         $like = "%{$cleanToken}%";
-        $params[] = $like;
-        $params[] = $like;
-        $params[] = $like;
-        $params[] = $like;
+        array_push($params, $like, $like, $like, $like, $like);
     }
 }
 
 $whereClause = implode(" AND ", $where);
 
-// Summary metrics across inventory
-$statsSql = "
-    SELECT 
-        COUNT(p.id) as total_products,
-        SUM(sb.total_value) as total_inventory_valuation,
-        SUM(sb.saleable_qty) as total_units_in_stock,
-        SUM(CASE WHEN sb.saleable_qty <= p.min_stock_level THEN 1 ELSE 0 END) as low_stock_count,
-        SUM(sb.damaged_qty * (CASE WHEN p.purchase_piece_rate > 0 THEN p.purchase_piece_rate ELSE (p.purchase_rate / GREATEST(p.carton_qty * p.pack_qty, 1)) END)) as damaged_stock_valuation
-    FROM products p
-    LEFT JOIN stock_balances sb ON p.id = sb.product_id AND sb.warehouse_id = ?
-    WHERE {$whereClause}
-";
-$stats = db_fetch_one($statsSql, $params) ?: [
+// Summary metrics across inventory (skip during lightweight AJAX table refreshes)
+$stats = [
     'total_products' => 0,
     'total_inventory_valuation' => 0.0,
     'total_units_in_stock' => 0.0,
     'low_stock_count' => 0,
     'damaged_stock_valuation' => 0.0
 ];
+if (!isset($_GET['ajax']) || $_GET['ajax'] !== '1') {
+    $statsSql = "
+        SELECT 
+            COUNT(p.id) as total_products,
+            SUM(sb.total_value) as total_inventory_valuation,
+            SUM(sb.saleable_qty) as total_units_in_stock,
+            SUM(CASE WHEN sb.saleable_qty <= p.min_stock_level THEN 1 ELSE 0 END) as low_stock_count,
+            SUM(sb.damaged_qty * (CASE WHEN p.purchase_piece_rate > 0 THEN p.purchase_piece_rate ELSE (p.purchase_rate / GREATEST(p.carton_qty * p.pack_qty, 1)) END)) as damaged_stock_valuation
+        FROM products p
+        LEFT JOIN stock_balances sb ON p.id = sb.product_id AND sb.warehouse_id = ?
+        WHERE {$whereClause}
+    ";
+    $stats = db_fetch_one($statsSql, $params) ?: $stats;
+}
 
-// Fetch Paginated Products Stock
-$page = max(1, (int)($_GET['page'] ?? 1));
-$perPage = 25;
-$offset = ($page - 1) * $perPage;
-
+// Fetch Products Stock with Server-Side Pagination
 $totalRows = (int)db_fetch_val("
     SELECT COUNT(p.id)
     FROM products p
     LEFT JOIN stock_balances sb ON p.id = sb.product_id AND sb.warehouse_id = ?
     WHERE {$whereClause}
 ", $params);
-$totalPages = ceil($totalRows / $perPage);
+$totalPages = max(1, (int)ceil($totalRows / $perPage));
+if ($page > $totalPages) {
+    $page = $totalPages;
+}
+$offset = ($page - 1) * $perPage;
 
 $products = db_fetch_all("
     SELECT 
         p.id,
         p.product_code,
         p.product_name,
+        p.generic_name,
+        p.rack_location,
         p.carton_qty,
         p.pack_qty,
+        p.packing_description,
         p.carton_qty as ctn_ratio,
         p.purchase_rate as cost_price,
         p.wholesale_rate,
         p.min_stock_level,
         c.category_name,
         u.unit_code as base_unit_code,
+        u.unit_name as unit_name,
+        u.symbol as unit_symbol,
         COALESCE(u.symbol, 'Ctn') as major_unit_symbol,
         COALESCE(sb.saleable_qty, 0) as saleable_qty,
         COALESCE(sb.damaged_qty, 0) as damaged_qty,
@@ -115,9 +145,100 @@ $products = db_fetch_all("
     LEFT JOIN product_categories c ON p.category_id = c.id
     LEFT JOIN units u ON p.base_unit_id = u.id
     WHERE {$whereClause}
-    ORDER BY c.category_name ASC, p.product_name ASC
+    ORDER BY {$orderBy}
     LIMIT {$perPage} OFFSET {$offset}
 ", $params);
+
+$canAdjustInv = has_permission('inventory_adjust');
+$pharmaOn = function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled();
+
+$renderInventoryRows = static function (array $rows) use ($canAdjustInv, $pharmaOn): string {
+    ob_start();
+    if (empty($rows)): ?>
+        <tr>
+            <td colspan="10" class="text-center py-5 text-muted">
+                <i class="bi bi-inbox fs-2 d-block mb-2 text-secondary"></i>
+                No stock records found for the selected criteria.
+            </td>
+        </tr>
+    <?php else:
+        foreach ($rows as $p):
+            $saleable = (float)$p['saleable_qty'];
+            $packsPerCtn = (float)$p['carton_qty'] > 0 ? (float)$p['carton_qty'] : 1;
+            $pcsPerPack  = (float)$p['pack_qty'] > 0 ? (float)$p['pack_qty'] : 1;
+            $breakdown = $pharmaOn
+                ? pharma_breakdown_product_stock($saleable, $p)
+                : breakdown_base_pieces($saleable, $packsPerCtn, $pcsPerPack, $p['major_unit_symbol'] ?? 'Ctn');
+            $isLow = ($saleable <= (float)$p['min_stock_level']);
+            $pcsPerCtn = ($packsPerCtn * $pcsPerPack) > 0 ? ($packsPerCtn * $pcsPerPack) : 1;
+            $itemVal = (float)$p['total_value'];
+            if ($itemVal > ($saleable * (float)$p['cost_price'] * 0.9) && $pcsPerCtn > 1) {
+                $itemVal = round(($saleable / $pcsPerCtn) * (float)$p['cost_price'], 2);
+            } elseif ($itemVal <= 0 && $saleable > 0) {
+                $itemVal = round(($saleable / $pcsPerCtn) * (float)$p['cost_price'], 2);
+            }
+    ?>
+        <tr>
+            <td class="ps-3 fw-bold text-navy small"><?= htmlspecialchars($p['product_code']) ?></td>
+            <td>
+                <div class="fw-bold text-dark"><?= htmlspecialchars($p['product_name']) ?></div>
+                <?php if ($pharmaOn && (!empty($p['generic_name']) || !empty($p['rack_location']))): ?>
+                    <div class="text-muted" style="font-size: 0.72rem;">
+                        <?= !empty($p['generic_name']) ? htmlspecialchars($p['generic_name']) : '' ?>
+                        <?= (!empty($p['generic_name']) && !empty($p['rack_location'])) ? ' &bull; ' : '' ?>
+                        <?= !empty($p['rack_location']) ? 'Rack: ' . htmlspecialchars($p['rack_location']) : '' ?>
+                    </div>
+                <?php endif; ?>
+                <?php if ($pcsPerPack > 1): ?>
+                    <small class="text-muted">Pack: 1*<?= (int)$packsPerCtn ?>*<?= (int)$pcsPerPack ?></small>
+                <?php else: ?>
+                    <small class="text-muted">Pack: 1*<?= (int)$packsPerCtn ?></small>
+                <?php endif; ?>
+            </td>
+            <td><span class="badge bg-light text-dark border"><?= htmlspecialchars((string)$p['category_name']) ?></span></td>
+            <td class="text-center fw-bold text-dark"><?= $breakdown['formatted'] ?></td>
+            <td class="text-center fw-bold fs-6 <?= $saleable <= 0 ? 'text-danger' : 'text-success' ?>"><?= number_format($saleable) ?></td>
+            <td class="text-end"><?= format_currency((float)$p['cost_price']) ?></td>
+            <td class="text-end fw-semibold"><?= format_currency((float)$p['wholesale_rate']) ?></td>
+            <td class="text-end fw-bold text-navy"><?= format_currency($itemVal) ?></td>
+            <td class="text-center">
+                <?php if ($saleable <= 0): ?>
+                    <span class="badge bg-danger">Out of Stock</span>
+                <?php elseif ($isLow): ?>
+                    <span class="badge bg-warning text-dark"><i class="bi bi-exclamation-triangle me-1"></i>Low Stock</span>
+                <?php else: ?>
+                    <span class="badge bg-success-subtle text-success border border-success">In Stock</span>
+                <?php endif; ?>
+            </td>
+            <td class="text-end pe-3">
+                <div class="btn-group btn-group-sm">
+                    <a href="ledger.php?product_id=<?= $p['id'] ?>" class="btn btn-outline-primary" title="View Stock Movement Audit Trail">
+                        <i class="bi bi-journal-text"></i> Ledger
+                    </a>
+                    <?php if ($canAdjustInv): ?>
+                        <a href="adjust.php?product_id=<?= $p['id'] ?>" class="btn btn-outline-warning" title="Perform Stock Adjustment">
+                            <i class="bi bi-sliders"></i>
+                        </a>
+                    <?php endif; ?>
+                </div>
+            </td>
+        </tr>
+    <?php endforeach;
+    endif;
+    return ob_get_clean();
+};
+
+if (isset($_GET['ajax']) && $_GET['ajax'] === '1') {
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode([
+        'rows_html'   => $renderInventoryRows($products),
+        'total_rows'  => $totalRows,
+        'page'        => $page,
+        'per_page'    => $perPage,
+        'total_pages' => $totalPages,
+    ]);
+    exit;
+}
 
 $warehouses = db_fetch_all("SELECT id, warehouse_name FROM warehouses WHERE is_active = 1 ORDER BY id ASC");
 $categories = db_fetch_all("SELECT id, category_name FROM product_categories ORDER BY category_name ASC");
@@ -206,7 +327,7 @@ require_once INCLUDES_PATH . '/topbar.php';
         <!-- Filter Card -->
         <div class="card border-0 shadow-sm mb-4">
             <div class="card-body">
-                <form method="GET" action="index.php" class="row g-2 align-items-end">
+                <form method="GET" action="index.php" id="inventoryFilterForm" class="row g-2 align-items-end">
                     <div class="col-md-2">
                         <label class="form-label small fw-bold">Warehouse</label>
                         <select name="warehouse_id" class="form-select form-select-sm">
@@ -255,124 +376,44 @@ require_once INCLUDES_PATH . '/topbar.php';
             </div>
         </div>
 
-        <!-- Stock Balances Table -->
+        <!-- Stock Balances Table (Server-Side Paginated DataTable) -->
         <div class="card border-0 shadow-sm">
             <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                 <span class="fw-bold text-navy">
-                    <i class="bi bi-box-seam me-1"></i> Stock Ledger Register (<?= number_format($totalRows) ?> Items)
+                    <i class="bi bi-box-seam me-1"></i> Stock Ledger Register (<span id="inventoryTotalBadge"><?= number_format($totalRows) ?></span> Items)
                 </span>
             </div>
             <div class="card-body p-0">
                 <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0">
+                    <table class="table table-hover align-middle mb-0 dms-server-datatable"
+                           data-dt-total="<?= $totalRows ?>"
+                           data-dt-page="<?= $page ?>"
+                           data-dt-page-length="<?= $perPage ?>"
+                           data-dt-sort="<?= htmlspecialchars($sortKey) ?>"
+                           data-dt-dir="<?= strtolower($sortDir) ?>"
+                           data-dt-search="<?= htmlspecialchars($dtSearch) ?>"
+                           data-dt-filter-form="#inventoryFilterForm"
+                           data-dt-total-target="#inventoryTotalBadge">
                         <thead class="table-light text-muted small text-uppercase">
                             <tr>
-                                <th class="ps-3">SKU</th>
-                                <th>Product Description</th>
-                                <th>Category</th>
-                                <th class="text-center">Cartons / Packs / Pcs</th>
-                                <th class="text-center">Total Units</th>
-                                <th class="text-end">Cost (Ctn)</th>
-                                <th class="text-end">Wholesale (Ctn)</th>
-                                <th class="text-end">Valuation</th>
-                                <th class="text-center">Status</th>
+                                <th class="ps-3" data-sort-key="code">SKU</th>
+                                <th data-sort-key="name">Product Description</th>
+                                <th data-sort-key="category">Category</th>
+                                <th class="text-center" data-sort-key="stock">Cartons / Packs / Pcs</th>
+                                <th class="text-center" data-sort-key="stock">Total Units</th>
+                                <th class="text-end" data-sort-key="cost">Cost (Ctn)</th>
+                                <th class="text-end" data-sort-key="wholesale">Wholesale (Ctn)</th>
+                                <th class="text-end" data-sort-key="valuation">Valuation</th>
+                                <th class="text-center" data-sort-key="status">Status</th>
                                 <th class="text-end pe-3">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
-                            <?php if (empty($products)): ?>
-                                <tr>
-                                    <td colspan="10" class="text-center py-5 text-muted">
-                                        <i class="bi bi-inbox fs-2 d-block mb-2 text-secondary"></i>
-                                        No stock records found for the selected criteria.
-                                    </td>
-                                </tr>
-                            <?php else: ?>
-                                <?php foreach ($products as $p): 
-                                    $saleable = (float)$p['saleable_qty'];
-                                    $packsPerCtn = (float)$p['carton_qty'] > 0 ? (float)$p['carton_qty'] : 1;
-                                    $pcsPerPack  = (float)$p['pack_qty'] > 0 ? (float)$p['pack_qty'] : 1;
-                                    $breakdown = breakdown_base_pieces($saleable, $packsPerCtn, $pcsPerPack, $p['major_unit_symbol'] ?? 'Ctn');
-                                    $isLow = ($saleable <= (float)$p['min_stock_level']);
-                                ?>
-                                    <tr>
-                                        <td class="ps-3 fw-bold text-navy small">
-                                            <?= htmlspecialchars($p['product_code']) ?>
-                                        </td>
-                                        <td>
-                                            <div class="fw-bold text-dark"><?= htmlspecialchars($p['product_name']) ?></div>
-                                            <?php if ($pcsPerPack > 1): ?>
-                                                <small class="text-muted">Pack: 1*<?= (int)$packsPerCtn ?>*<?= (int)$pcsPerPack ?></small>
-                                            <?php else: ?>
-                                                <small class="text-muted">Pack: 1*<?= (int)$packsPerCtn ?></small>
-                                            <?php endif; ?>
-                                        </td>
-                                        <td><span class="badge bg-light text-dark border"><?= htmlspecialchars($p['category_name']) ?></span></td>
-                                        <td class="text-center fw-bold text-dark">
-                                            <?= $breakdown['formatted'] ?>
-                                        </td>
-                                        <td class="text-center fw-bold fs-6 <?= $saleable <= 0 ? 'text-danger' : 'text-success' ?>">
-                                            <?= number_format($saleable) ?>
-                                        </td>
-                                        <td class="text-end"><?= format_currency((float)$p['cost_price']) ?></td>
-                                        <td class="text-end fw-semibold"><?= format_currency((float)$p['wholesale_rate']) ?></td>
-                                        <?php 
-                                            $pcsPerCtn = ($packsPerCtn * $pcsPerPack) > 0 ? ($packsPerCtn * $pcsPerPack) : 1;
-                                            $itemVal = (float)$p['total_value'];
-                                            // Fallback or self-heal check: if valuation exceeds reasonable piece valuation (e.g. multiplied by carton rate)
-                                            if ($itemVal > ($saleable * (float)$p['cost_price'] * 0.9) && $pcsPerCtn > 1) {
-                                                $itemVal = round(($saleable / $pcsPerCtn) * (float)$p['cost_price'], 2);
-                                            } elseif ($itemVal <= 0 && $saleable > 0) {
-                                                $itemVal = round(($saleable / $pcsPerCtn) * (float)$p['cost_price'], 2);
-                                            }
-                                        ?>
-                                        <td class="text-end fw-bold text-navy"><?= format_currency($itemVal) ?></td>
-                                        <td class="text-center">
-                                            <?php if ($saleable <= 0): ?>
-                                                <span class="badge bg-danger">Out of Stock</span>
-                                            <?php elseif ($isLow): ?>
-                                                <span class="badge bg-warning text-dark"><i class="bi bi-exclamation-triangle me-1"></i>Low Stock</span>
-                                            <?php else: ?>
-                                                <span class="badge bg-success-subtle text-success border border-success">In Stock</span>
-                                            <?php endif; ?>
-                                        </td>
-                                        <td class="text-end pe-3">
-                                            <div class="btn-group btn-group-sm">
-                                                <a href="ledger.php?product_id=<?= $p['id'] ?>" class="btn btn-outline-primary" title="View Stock Movement Audit Trail">
-                                                    <i class="bi bi-journal-text"></i> Ledger
-                                                </a>
-                                                <?php if (has_permission('inventory_adjust')): ?>
-                                                    <a href="adjust.php?product_id=<?= $p['id'] ?>" class="btn btn-outline-warning" title="Perform Stock Adjustment">
-                                                        <i class="bi bi-sliders"></i>
-                                                    </a>
-                                                <?php endif; ?>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                <?php endforeach; ?>
-                            <?php endif; ?>
+                            <?= $renderInventoryRows($products) ?>
                         </tbody>
                     </table>
                 </div>
             </div>
-
-            <!-- Pagination -->
-            <?php if ($totalPages > 1): ?>
-                <div class="card-footer bg-white d-flex justify-content-between align-items-center py-2">
-                    <span class="small text-muted">Showing page <?= $page ?> of <?= $totalPages ?></span>
-                    <nav>
-                        <ul class="pagination pagination-sm mb-0">
-                            <?php for ($i = 1; $i <= $totalPages; $i++): ?>
-                                <li class="page-item <?= $i === $page ? 'active' : '' ?>">
-                                    <a class="page-link" href="?page=<?= $i ?>&warehouse_id=<?= $warehouseId ?>&supplier_id=<?= $supplierId ?>&category_id=<?= $categoryId ?>&q=<?= urlencode($search) ?>">
-                                        <?= $i ?>
-                                    </a>
-                                </li>
-                            <?php endfor; ?>
-                        </ul>
-                    </nav>
-                </div>
-            <?php endif; ?>
         </div>
     </div>
 </div>

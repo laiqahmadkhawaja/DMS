@@ -734,7 +734,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                 </div>
 
                 <div class="table-responsive">
-                    <table class="table table-bordered align-middle text-nowrap mb-0 aging-table">
+                    <table class="table table-bordered align-middle text-nowrap mb-0 aging-table dms-datatable" data-dt-page-length="-1">
                         <thead class="table-secondary border-dark text-dark fw-bold">
                             <tr>
                                 <th style="width: 36px;" class="text-center">Sr.</th>

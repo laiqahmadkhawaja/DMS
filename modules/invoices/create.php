@@ -80,6 +80,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $pcsQty    = (float)($line['pcs_qty'] ?? 0);
         $unitCode  = strtolower(trim((string)($line['unit'] ?? 'ctn')));
         $rate      = (float)($line['rate'] ?? 0);
+        $batchId   = !empty($line['batch_id']) ? (int)$line['batch_id'] : null;
         $hasDiscVal = array_key_exists('discount_value', $line);
         $discInput  = (float)($hasDiscVal ? $line['discount_value'] : ($line['discount_percent'] ?? 0));
 
@@ -135,6 +136,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $grossTotal += $lineGross;
 
+        $lineBatchNo  = null;
+        $lineExpDate  = null;
+        if ($batchId && function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled()) {
+            try {
+                $bCheck = pharma_validate_batch_for_sale($batchId, $totalBaseUnits);
+                $lineBatchNo = (string)$bCheck['batch']['batch_no'];
+                $lineExpDate = (string)$bCheck['batch']['expiry_date'];
+            } catch (Throwable $bEx) {
+                $errors[] = $bEx->getMessage();
+            }
+        }
+
         $validItems[] = [
             'product_id'       => $productId,
             'unit_id'          => $unitId,
@@ -145,7 +158,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'rate'             => $rate,
             'discount_percent' => $itemDiscPct,
             'discount_amount'  => $lineDisc,
-            'line_total'       => $lineNet
+            'line_total'       => $lineNet,
+            'batch_id'         => $batchId,
+            'batch_no'         => $lineBatchNo,
+            'expiry_date'      => $lineExpDate,
         ];
     }
 
@@ -218,41 +234,81 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $invoiceId = (int)db()->lastInsertId();
 
             // 3. Insert Invoice Items & Record Immediate Stock Deductions
-            $stmtItem = db()->prepare("
-                INSERT INTO sales_invoice_items (
-                    invoice_id, product_id, unit_id, carton_qty, pack_qty, pcs_qty,
-                    quantity, rate, discount_percent, discount_amount, line_total, created_at
-                ) VALUES (
-                    ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?, NOW()
-                )
-            ");
+            $pharmaActive = function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled();
+            if ($pharmaActive) {
+                $stmtItem = db()->prepare("
+                    INSERT INTO sales_invoice_items (
+                        invoice_id, product_id, unit_id, carton_qty, pack_qty, pcs_qty,
+                        quantity, rate, discount_percent, discount_amount, line_total,
+                        batch_id, batch_no, expiry_date, created_at
+                    ) VALUES (
+                        ?, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?,
+                        ?, ?, ?, NOW()
+                    )
+                ");
+            } else {
+                $stmtItem = db()->prepare("
+                    INSERT INTO sales_invoice_items (
+                        invoice_id, product_id, unit_id, carton_qty, pack_qty, pcs_qty,
+                        quantity, rate, discount_percent, discount_amount, line_total, created_at
+                    ) VALUES (
+                        ?, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?, NOW()
+                    )
+                ");
+            }
 
             foreach ($validItems as $vi) {
-                $stmtItem->execute([
-                    $invoiceId, $vi['product_id'], $vi['unit_id'],
-                    $vi['carton_qty'], $vi['pack_qty'], $vi['pcs_qty'],
-                    $vi['quantity'], $vi['rate'], $vi['discount_percent'],
-                    $vi['discount_amount'], $vi['line_total']
-                ]);
-
-                // Record stock movement (Direct spot sale dispatch)
+                // Record stock movement first so FEFO auto-allocation resolves primary batch if batch_id wasn't manually pinned
                 $qtyOut = (float)$vi['quantity'];
                 $lineTot = (float)$vi['line_total'];
                 $pieceCost = $qtyOut > 0 ? round($lineTot / $qtyOut, 6) : 0;
-                record_stock_movement([
-                    'product_id'     => $vi['product_id'],
-                    'warehouse_id'   => 1, // Default Central Warehouse
-                    'movement_type'  => 'sales_dispatch',
-                    'reference_type' => 'invoice',
-                    'reference_id'   => $invoiceId,
-                    'qty_in'         => 0,
-                    'qty_out'        => $qtyOut,
-                    'unit_cost'      => $pieceCost,
-                    'total_cost'     => $lineTot,
-                    'remarks'        => "Stock dispatch for Direct Invoice #{$invoiceNumber}",
-                    'condition_type' => 'saleable'
+                $movId = record_stock_movement([
+                    'product_id'          => $vi['product_id'],
+                    'warehouse_id'        => 1, // Default Central Warehouse
+                    'movement_type'       => 'sales_dispatch',
+                    'reference_type'      => 'invoice',
+                    'reference_id'        => $invoiceId,
+                    'qty_in'              => 0,
+                    'qty_out'             => $qtyOut,
+                    'unit_cost'           => $pieceCost,
+                    'total_cost'          => $lineTot,
+                    'remarks'             => "Stock dispatch for Direct Invoice #{$invoiceNumber}",
+                    'condition_type'      => 'saleable',
+                    'batch_id'            => $vi['batch_id'] ?? null,
+                    'batch_no'            => $vi['batch_no'] ?? null,
+                    'expiry_date'         => $vi['expiry_date'] ?? null,
+                    'allow_expired_batch' => ($pharmaActive && pharma_expired_sale_policy() === 'warn'),
                 ]);
+
+                if ($pharmaActive) {
+                    $bId  = $vi['batch_id'];
+                    $bNo  = $vi['batch_no'];
+                    $eDt  = $vi['expiry_date'];
+                    if (empty($bId) && $movId > 0) {
+                        $mRow = db_fetch_one("SELECT batch_id, batch_no, expiry_date FROM stock_movements WHERE id = ?", [$movId]);
+                        if ($mRow) {
+                            $bId = $mRow['batch_id'] ? (int)$mRow['batch_id'] : null;
+                            $bNo = $mRow['batch_no'] ?: null;
+                            $eDt = $mRow['expiry_date'] ?: null;
+                        }
+                    }
+                    $stmtItem->execute([
+                        $invoiceId, $vi['product_id'], $vi['unit_id'],
+                        $vi['carton_qty'], $vi['pack_qty'], $vi['pcs_qty'],
+                        $vi['quantity'], $vi['rate'], $vi['discount_percent'],
+                        $vi['discount_amount'], $vi['line_total'],
+                        $bId, $bNo, $eDt
+                    ]);
+                } else {
+                    $stmtItem->execute([
+                        $invoiceId, $vi['product_id'], $vi['unit_id'],
+                        $vi['carton_qty'], $vi['pack_qty'], $vi['pcs_qty'],
+                        $vi['quantity'], $vi['rate'], $vi['discount_percent'],
+                        $vi['discount_amount'], $vi['line_total']
+                    ]);
+                }
             }
 
             // 4. Update Financial Balances & General Ledger
@@ -387,18 +443,38 @@ $liquidAccounts = db_fetch_all("
 ");
 
 $products   = db_fetch_all("
-    SELECT p.id, p.product_code, p.barcode, p.product_name, p.category_id, p.supplier_id, p.brand_id,
+    SELECT p.id, p.product_code, p.barcode, p.product_name, p.generic_name, p.rack_location, p.category_id, p.supplier_id, p.brand_id,
            cat.category_name, b.brand_name,
            p.purchase_rate, p.purchase_carton_rate, p.purchase_piece_rate, p.default_sale_rate, p.wholesale_rate, p.carton_rate, p.piece_rate, p.retail_rate, p.retail_carton_rate, p.retail_piece_rate,
-           p.carton_qty, p.pack_qty, p.packing_description, p.base_unit_id,
+           p.carton_qty, p.pack_qty, p.packing_description, p.base_unit_id, u.symbol as unit_symbol, u.unit_name,
            COALESCE(sb.saleable_qty, 0) as saleable_qty
     FROM products p
+    LEFT JOIN units u ON u.id = p.base_unit_id
     LEFT JOIN product_categories cat ON cat.id = p.category_id
     LEFT JOIN brands b ON b.id = p.brand_id AND b.is_deleted = 0
     LEFT JOIN stock_balances sb ON p.id = sb.product_id AND sb.warehouse_id = 1
     WHERE p.is_active = 1 AND p.is_deleted = 0 
     ORDER BY p.product_name ASC
 ");
+
+$isPharmaOn = function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled();
+$pharmaExpiredPolicy = $isPharmaOn ? pharma_expired_sale_policy() : 'warn';
+$pharmaBatchesByProd = [];
+if ($isPharmaOn) {
+    $bRows = db_fetch_all("
+        SELECT id, product_id, batch_no, expiry_date, saleable_qty
+        FROM product_batches
+        WHERE warehouse_id = 1 AND is_active = 1 AND saleable_qty > 0.001
+        ORDER BY product_id ASC, expiry_date ASC, id ASC
+    ");
+    foreach ($bRows as $br) {
+        $cls = pharma_classify_expiry((string)$br['expiry_date']);
+        $br['expiry_status'] = $cls['status'];
+        $br['days_left']     = $cls['days_left'];
+        $br['expiry_label']  = pharma_format_expiry((string)$br['expiry_date'], 'd-M-y');
+        $pharmaBatchesByProd[(int)$br['product_id']][] = $br;
+    }
+}
 
 require_once INCLUDES_PATH . '/header.php';
 require_once INCLUDES_PATH . '/sidebar.php';
@@ -583,68 +659,8 @@ require_once INCLUDES_PATH . '/topbar.php';
                             </div>
                         </div>
 
-                        <!-- Product Cards Grid -->
-                        <div class="pos-product-grid" id="productCardsGrid">
-                            <?php foreach ($products as $p): 
-                                $ratios = get_product_packaging_ratios($p);
-                                $packsPerCtn = $ratios['packs_per_ctn'];
-                                $pcsPerPack  = $ratios['pcs_per_pack'];
-                                $pcsPerCtn   = $ratios['pcs_per_ctn'];
-                                $stockBreakdown = breakdown_base_pieces((float)$p['saleable_qty'], $packsPerCtn, $pcsPerPack);
-                                $isOutOfStock = (float)$p['saleable_qty'] <= 0;
-                                $ratioText = $pcsPerPack > 1 ? "1*{$packsPerCtn}*{$pcsPerPack}" : "1*{$packsPerCtn}";
-                            ?>
-                                <div class="pos-product-card <?= $isOutOfStock ? 'out-of-stock' : '' ?>" 
-                                     id="card_prod_<?= $p['id'] ?>"
-                                     data-id="<?= $p['id'] ?>"
-                                     data-name="<?= htmlspecialchars($p['product_name']) ?>"
-                                     data-code="<?= htmlspecialchars($p['product_code']) ?>"
-                                     data-cat="<?= $p['category_id'] ?>"
-                                     data-supplier-id="<?= (int)($p['supplier_id'] ?? 0) ?>"
-                                     data-search="<?= htmlspecialchars(strtolower($p['product_name'] . ' ' . $p['product_code'] . ' ' . ($p['barcode'] ?? '') . ' ' . ($p['packing_description'] ?? '') . ' ' . ($p['brand_name'] ?? '') . ' ' . ($p['category_name'] ?? ''))) ?>"
-                                     data-rate="<?= (float)$p['carton_rate'] ?>"
-                                     data-carton-rate="<?= (float)$p['carton_rate'] ?>"
-                                     data-piece-rate="<?= (float)$p['piece_rate'] ?>"
-                                     data-packs-per-ctn="<?= $packsPerCtn ?>"
-                                     data-pcs-per-pack="<?= $pcsPerPack ?>"
-                                     data-pcs-per-ctn="<?= $pcsPerCtn ?>"
-                                     onclick="addProductToInvoice(<?= $p['id'] ?>)">
-                                    
-                                    <span class="card-badge-cart d-none" id="badge_cart_<?= $p['id'] ?>">0 in bill</span>
-                                    <button type="button" class="btn-card-info" title="View Product Rates & Prices" onclick="showProductPriceModal(event, <?= $p['id'] ?>)">
-                                        <i class="bi bi-info-circle"></i>
-                                    </button>
-                                    
-                                    <div>
-                                        <div class="prod-name"><?= htmlspecialchars($p['product_name']) ?></div>
-                                        <div class="prod-meta">
-                                            <span>Pack: <strong><?= htmlspecialchars(!empty($p['packing_description']) ? $p['packing_description'] : $ratioText) ?></strong></span> &bull; 
-                                            <span><?= htmlspecialchars($p['product_code']) ?></span>
-                                        </div>
-                                    </div>
-
-                                    <div class="prod-rates-row">
-                                        <span class="rate-item rate-ctn" id="card_c_rate_<?= $p['id'] ?>">
-                                            <?= DEFAULT_CURRENCY ?> <?= number_format((float)$p['carton_rate'], 0) ?> <span class="rate-unit">/ Ctn</span>
-                                        </span>
-                                        <span class="rate-sep">|</span>
-                                        <span class="rate-item rate-pack" id="card_pk_rate_<?= $p['id'] ?>">
-                                            <?= DEFAULT_CURRENCY ?> <?= number_format($packsPerCtn > 0 ? ((float)$p['carton_rate'] / $packsPerCtn) : (float)$p['carton_rate'], 2) ?> <span class="rate-unit">/ Pack</span>
-                                        </span>
-                                        <span class="rate-sep">|</span>
-                                        <span class="rate-item rate-pc" id="card_pc_rate_<?= $p['id'] ?>">
-                                            <?= DEFAULT_CURRENCY ?> <?= number_format((float)$p['piece_rate'], 2) ?> <span class="rate-unit">/ Pc</span>
-                                        </span>
-                                    </div>
-
-                                    <div class="prod-stock-row">
-                                        <div class="prod-stock <?= $isOutOfStock ? 'text-danger' : 'text-success' ?>">
-                                            <?= $isOutOfStock ? '<i class="bi bi-x-circle me-1"></i>Out of stock' : '<i class="bi bi-box-seam me-1"></i>' . htmlspecialchars($stockBreakdown['formatted']) . ' avail' ?>
-                                        </div>
-                                    </div>
-                                </div>
-                            <?php endforeach; ?>
-                        </div>
+                        <!-- Product Cards Grid (Lazy-rendered top 60 cards for fast 3000+ catalog performance) -->
+                        <div class="pos-product-grid" id="productCardsGrid"></div>
                     </div>
                 </div>
 
@@ -731,9 +747,9 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     <tr>
                                         <th style="width: 25%;">Product Description</th>
                                         <th style="width: 9%;" class="text-center">Unit</th>
-                                        <th style="width: 10%;" class="text-center">Ctn Qty</th>
-                                        <th style="width: 9%;" class="text-center">Packs</th>
-                                        <th style="width: 9%;" class="text-center">Extra Pcs</th>
+                                        <th style="width: 10%;" class="text-center"><?= $isPharmaOn ? 'Box / Ctn' : 'Ctn Qty' ?></th>
+                                        <th style="width: 9%;" class="text-center"><?= $isPharmaOn ? 'Strip / Pck' : 'Packs' ?></th>
+                                        <th style="width: 9%;" class="text-center"><?= $isPharmaOn ? 'Extra Unit' : 'Extra Pcs' ?></th>
                                         <th style="width: 14%;" class="text-end">Rate</th>
                                         <th style="width: 9%;" class="text-end" id="discColHeader">Disc (<?= DEFAULT_CURRENCY ?>)</th>
                                         <th style="width: 12%;" class="text-end">Line Total</th>
@@ -756,11 +772,11 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <div class="pos-cart-footer">
                             <div class="row g-2 align-items-center mb-3">
                                 <div class="col-6 col-md-2 text-center border-end">
-                                    <div class="text-muted small">Total Cartons</div>
+                                    <div class="text-muted small"><?= $isPharmaOn ? 'Total Box / Ctn' : 'Total Cartons' ?></div>
                                     <div class="fw-bold fs-6 text-dark" id="summaryTotalCartons">0 Ctns</div>
                                 </div>
                                 <div class="col-6 col-md-2 text-center border-end">
-                                    <div class="text-muted small">Total Pieces</div>
+                                    <div class="text-muted small"><?= $isPharmaOn ? 'Total Units' : 'Total Pieces' ?></div>
                                     <div class="fw-bold fs-6 text-dark" id="summaryTotalPieces">0 Pcs</div>
                                 </div>
                                 <div class="col-6 col-md-2 text-center border-end">
@@ -804,6 +820,9 @@ require_once INCLUDES_PATH . '/topbar.php';
     const DMS_PRODUCTS = <?= json_encode($products) ?>;
     const productMap = {};
     DMS_PRODUCTS.forEach(p => { productMap[p.id] = p; });
+    const PHARMA_MODE_ON = <?= $isPharmaOn ? 'true' : 'false' ?>;
+    const PHARMA_EXPIRED_POLICY = <?= json_encode($pharmaExpiredPolicy) ?>;
+    const DMS_PRODUCT_BATCHES = <?= json_encode($pharmaBatchesByProd) ?>;
 </script>
 
 <script>
@@ -821,7 +840,7 @@ document.addEventListener('DOMContentLoaded', function () {
         if (!opt || !opt.value) {
             creditAlert.style.display = 'none';
             window.currentCustomerBalance = 0;
-            recalculateAll();
+            recalculateAllRows();
             return;
         }
 
@@ -838,7 +857,7 @@ document.addEventListener('DOMContentLoaded', function () {
         creditAlert.style.display = 'block';
         creditText.innerHTML = `<i class="bi bi-wallet2 me-1"></i> Customer Balance: <strong><?= DEFAULT_CURRENCY ?> ${balance.toLocaleString('en-US', {minimumFractionDigits:2})}</strong> | Credit Limit: <?= DEFAULT_CURRENCY ?> ${limit.toLocaleString('en-US', {minimumFractionDigits:2})} ${balance > limit && limit > 0 ? '<span class="badge bg-danger ms-2">Limit Exceeded</span>' : ''}`;
 
-        recalculateAll();
+        recalculateAllRows();
     });
 
     if (customerSelect.value) {
@@ -872,35 +891,38 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     });
 
-    function filterProductCards() {
+    let posGridLimit = 60;
+    function filterProductCards(resetLimit = true) {
+        if (resetLimit !== false) posGridLimit = 60;
         const query = (productSearch.value || '').trim();
         const activeCatEl = document.querySelector('.pos-category-pill.active');
         const activeCat = activeCatEl ? activeCatEl.getAttribute('data-cat') : '';
         const companyFilter = document.getElementById('companyFilter');
         const activeSup = companyFilter ? companyFilter.value : '';
+        const pricingMode = typeof getPricingMode === 'function' ? getPricingMode() : 'wholesale';
 
-        document.querySelectorAll('.pos-product-card').forEach(card => {
-            const searchTarget = (card.getAttribute('data-search') || 
-                (card.getAttribute('data-name') || '') + ' ' + 
-                (card.getAttribute('data-code') || '')).toLowerCase();
-
-            const matchQuery = typeof window.dmsMatchSearchTokens === 'function' 
-                ? window.dmsMatchSearchTokens(searchTarget, query)
-                : (!query || searchTarget.includes(query.toLowerCase()));
-
-            const cat = card.getAttribute('data-cat');
-            const sup = card.getAttribute('data-supplier-id');
-
-            const matchCat = !activeCat || cat === activeCat;
-            const matchSup = !activeSup || sup === activeSup;
-
-            if (matchQuery && matchCat && matchSup) {
-                card.classList.remove('d-none');
-            } else {
-                card.classList.add('d-none');
-            }
-        });
+        if (typeof window.dmsRenderLazyPosGrid === 'function') {
+            window.dmsRenderLazyPosGrid({
+                gridId: 'productCardsGrid',
+                products: DMS_PRODUCTS,
+                query,
+                categoryId: activeCat,
+                supplierId: activeSup,
+                limit: posGridLimit,
+                currency: '<?= DEFAULT_CURRENCY ?>',
+                isPurchase: false,
+                pharmaMode: <?= $isPharmaOn ? 'true' : 'false' ?>,
+                clickFn: 'addProductToInvoice',
+                badgeDefault: '0 in bill',
+                getRates: (p) => typeof getProductRates === 'function' ? getProductRates(p, pricingMode) : null,
+                onLoadMore: () => { posGridLimit += 60; filterProductCards(false); },
+                afterRender: (slice) => {
+                    slice.forEach(p => { if (invoiceItems[p.id]) updateCardBadge(p.id); });
+                }
+            });
+        }
     }
+    filterProductCards(true);
 
     // Keyboard Shortcuts: '/' or F2 to search, F9 to submit
     document.addEventListener('keydown', function(e) {
@@ -937,6 +959,24 @@ document.addEventListener('DOMContentLoaded', function () {
             if (typeof window.dmsConfirmInvoiceStock === 'function' && !window.dmsConfirmInvoiceStock(invoiceItems, productMap)) {
                 e.preventDefault();
                 e.stopImmediatePropagation();
+                return;
+            }
+            if (PHARMA_MODE_ON && PHARMA_EXPIRED_POLICY === 'block') {
+                for (const pid of Object.keys(invoiceItems)) {
+                    const it = invoiceItems[pid];
+                    const sel = document.getElementById('inv_batch_' + pid);
+                    const bId = sel ? parseInt(sel.value || '0', 10) : 0;
+                    const batches = DMS_PRODUCT_BATCHES[pid] || [];
+                    if (bId > 0) {
+                        const bObj = batches.find(b => parseInt(b.id, 10) === bId);
+                        if (bObj && bObj.expiry_status === 'expired') {
+                            alert(`Cannot bill expired medicine: ${it.product_name} (Batch ${bObj.batch_no}, Expired ${bObj.expiry_label}). Select a valid batch or adjust Pharma Settings.`);
+                            e.preventDefault();
+                            e.stopImmediatePropagation();
+                            return;
+                        }
+                    }
+                }
             }
         });
     }
@@ -1347,7 +1387,7 @@ function onInvoiceUnitChange(productId, unit) {
     if (inputRate) inputRate.value = Number(item.rate || 0).toFixed(2);
 
     const lblRateUnit = document.getElementById('inv_lbl_rate_unit_' + productId);
-    if (lblRateUnit) lblRateUnit.innerText = '/ ' + (unit === 'pcs' ? 'Piece' : (unit === 'pack' ? 'Pack' : 'Carton'));
+    if (lblRateUnit) lblRateUnit.innerText = '/ ' + window.dmsFormatCartUnitLabel(productMap[productId], unit);
 
     updateInvoiceRow(productId);
     updateCardBadge(productId);
@@ -1374,6 +1414,33 @@ function renderNewInvoiceRow(productId) {
         ? `1*${item.packs_per_ctn}*${item.pcs_per_pack}` 
         : `1*${item.packs_per_ctn}`;
 
+    let pharmaBatchHtml = '';
+    if (PHARMA_MODE_ON) {
+        const batches = DMS_PRODUCT_BATCHES[productId] || [];
+        if (batches.length > 0) {
+            const fefoValid = batches.find(b => b.expiry_status !== 'expired');
+            const defaultBatchId = fefoValid ? parseInt(fefoValid.id, 10) : parseInt(batches[0].id, 10);
+            item.batch_id = defaultBatchId;
+            const optsHtml = ['<option value="0">FEFO Auto (Nearest Valid Expiry)</option>']
+                .concat(batches.map(b => {
+                    const stTag = b.expiry_status === 'expired'
+                        ? '[EXPIRED]'
+                        : (b.expiry_status === 'critical' || b.expiry_status === 'near_expiry' ? `[${b.days_left}d]` : '[OK]');
+                    return `<option value="${b.id}" ${parseInt(b.id, 10) === defaultBatchId ? 'selected' : ''}>${b.batch_no} | Exp ${b.expiry_label} | Qty:${Number(b.saleable_qty)} ${stTag}</option>`;
+                })).join('');
+            pharmaBatchHtml = `
+                <div class="mt-1">
+                    <select name="items[${idx}][batch_id]" id="inv_batch_${productId}" class="form-select form-select-sm py-0 px-1" style="font-size:11px;" onchange="onInvoiceBatchChange(${productId}, this.value)">
+                        ${optsHtml}
+                    </select>
+                    <div id="inv_batch_warn_${productId}" class="mt-1" style="font-size:10px;"></div>
+                </div>
+            `;
+        } else {
+            pharmaBatchHtml = `<div class="mt-1"><span class="badge bg-light text-secondary border" style="font-size:10px;">No tracked batch</span></div>`;
+        }
+    }
+
     const tr = document.createElement('tr');
     tr.id = 'inv_row_' + productId;
     tr.innerHTML = `
@@ -1381,12 +1448,11 @@ function renderNewInvoiceRow(productId) {
             <input type="hidden" name="items[${idx}][product_id]" value="${item.product_id}">
             <div class="fw-bold text-navy" style="font-size: 13px;">${item.product_name}</div>
             <small class="text-muted">Pack: ${ratioText} &bull; ${item.product_code}</small>
+            ${pharmaBatchHtml}
         </td>
         <td class="text-center">
             <select name="items[${idx}][unit]" id="inv_unit_${productId}" class="form-select form-select-sm text-center py-0 px-1" onchange="onInvoiceUnitChange(${productId}, this.value)">
-                <option value="ctn" ${item.unit === 'ctn' ? 'selected' : ''}>Ctn</option>
-                <option value="pack" ${item.unit === 'pack' ? 'selected' : ''}>Pack</option>
-                <option value="pcs" ${item.unit === 'pcs' ? 'selected' : ''}>Pcs</option>
+                ${window.dmsRenderCartUnitOptions(productMap[productId], item.unit)}
             </select>
         </td>
         <td class="text-center">
@@ -1412,7 +1478,7 @@ function renderNewInvoiceRow(productId) {
                    class="form-control form-control-sm text-end fw-semibold pos-cart-input" 
                    value="${item.rate.toFixed(2)}" 
                    oninput="onInvoiceRowChange(${productId})" required>
-            <span class="small text-muted" id="inv_lbl_rate_unit_${productId}" style="font-size: 10px;">/ ${item.unit === 'pcs' ? 'Piece' : (item.unit === 'pack' ? 'Pack' : 'Carton')}</span>
+            <span class="small text-muted" id="inv_lbl_rate_unit_${productId}" style="font-size: 10px;">/ ${window.dmsFormatCartUnitLabel(productMap[productId], item.unit)}</span>
         </td>
         <td class="text-end">
             <input type="number" step="0.01" min="0" name="items[${idx}][discount_value]" id="inv_disc_${productId}" 
@@ -1439,6 +1505,35 @@ function renderNewInvoiceRow(productId) {
             discInp.title = 'Disabled in subtotal discount mode';
         }
     }
+    if (PHARMA_MODE_ON && item.batch_id) {
+        onInvoiceBatchChange(productId, item.batch_id);
+    }
+}
+
+function onInvoiceBatchChange(productId, batchId) {
+    const item = invoiceItems[productId];
+    if (!item) return;
+    const bid = parseInt(batchId || '0', 10);
+    item.batch_id = bid;
+    const warnEl = document.getElementById('inv_batch_warn_' + productId);
+    if (!warnEl) return;
+    if (bid <= 0) {
+        warnEl.innerHTML = '<span class="text-primary"><i class="bi bi-lightning-fill"></i> Auto-picks earliest valid expiry (FEFO)</span>';
+        return;
+    }
+    const batches = DMS_PRODUCT_BATCHES[productId] || [];
+    const b = batches.find(x => parseInt(x.id, 10) === bid);
+    if (!b) {
+        warnEl.innerHTML = '';
+        return;
+    }
+    if (b.expiry_status === 'expired') {
+        warnEl.innerHTML = `<span class="badge bg-danger">EXPIRED (${b.expiry_label}) — ${PHARMA_EXPIRED_POLICY === 'block' ? 'Blocked on Save' : 'Allowed with Warning'}</span>`;
+    } else if (b.expiry_status === 'critical' || b.expiry_status === 'near_expiry') {
+        warnEl.innerHTML = `<span class="badge bg-warning text-dark">Near Expiry (${b.days_left}d left)</span>`;
+    } else {
+        warnEl.innerHTML = `<span class="text-success">Valid Batch (${b.days_left}d left)</span>`;
+    }
 }
 
 function updateInvoiceRow(productId) {
@@ -1460,7 +1555,7 @@ function updateInvoiceRow(productId) {
     if (inputUnit) inputUnit.value = item.unit || 'ctn';
     if (inputRate) inputRate.value = item.rate.toFixed(2);
     if (inputDisc) inputDisc.value = getItemDiscountType() === 'percent' ? item.discount_percent : item.discount_amount;
-    if (lblRateUnit) lblRateUnit.innerText = '/ ' + (item.unit === 'pcs' ? 'Piece' : (item.unit === 'pack' ? 'Pack' : 'Carton'));
+    if (lblRateUnit) lblRateUnit.innerText = '/ ' + window.dmsFormatCartUnitLabel(productMap[productId], item.unit);
 
     const lineGross = calculateInvoiceLineGross(item);
     const mode = getDiscountMode();
@@ -1517,7 +1612,7 @@ function onInvoiceRowChange(productId) {
         const inputRate = document.getElementById('inv_rate_' + productId);
         if (inputRate) inputRate.value = item.rate.toFixed(2);
         const lblRateUnit = document.getElementById('inv_lbl_rate_unit_' + productId);
-        if (lblRateUnit) lblRateUnit.innerText = '/ Pack';
+        if (lblRateUnit) lblRateUnit.innerText = '/ ' + window.dmsFormatCartUnitLabel(productMap[productId], 'pack');
     } else if (item.unit === 'ctn' && ctnVal === 0 && packVal === 0 && pcsVal > 0) {
         item.unit = 'pcs';
         item.rate = item.piece_rate;
@@ -1526,7 +1621,7 @@ function onInvoiceRowChange(productId) {
         const inputRate = document.getElementById('inv_rate_' + productId);
         if (inputRate) inputRate.value = item.rate.toFixed(2);
         const lblRateUnit = document.getElementById('inv_lbl_rate_unit_' + productId);
-        if (lblRateUnit) lblRateUnit.innerText = '/ Piece';
+        if (lblRateUnit) lblRateUnit.innerText = '/ ' + window.dmsFormatCartUnitLabel(productMap[productId], 'pcs');
     } else if ((item.unit === 'pcs' || item.unit === 'pack') && ctnVal > 0 && packVal === 0 && pcsVal === 0) {
         item.unit = 'ctn';
         item.rate = item.carton_rate;
@@ -1535,7 +1630,7 @@ function onInvoiceRowChange(productId) {
         const inputRate = document.getElementById('inv_rate_' + productId);
         if (inputRate) inputRate.value = item.rate.toFixed(2);
         const lblRateUnit = document.getElementById('inv_lbl_rate_unit_' + productId);
-        if (lblRateUnit) lblRateUnit.innerText = '/ Carton';
+        if (lblRateUnit) lblRateUnit.innerText = '/ ' + window.dmsFormatCartUnitLabel(productMap[productId], 'ctn');
     }
 
     const lineGross = calculateInvoiceLineGross(item);

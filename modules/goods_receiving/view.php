@@ -167,6 +167,16 @@ require_once INCLUDES_PATH . '/topbar.php';
                                                 1*<?= (int)$item['packs_per_ctn'] ?>*<?= (int)$item['pcs_per_pack'] ?>
                                             </span>
                                         <?php endif; ?>
+                                        <?php if (function_exists('is_pharma_feature_enabled') && is_pharma_feature_enabled() && (!empty($item['batch_no']) || !empty($item['expiry_date']))): ?>
+                                            <div class="mt-1">
+                                                <span class="badge bg-info-subtle text-dark border" style="font-size: 0.7rem;">
+                                                    <i class="bi bi-capsule me-1"></i>Batch: <?= htmlspecialchars((string)($item['batch_no'] ?: '-')) ?>
+                                                    <?php if (!empty($item['expiry_date'])): ?>
+                                                        | Exp: <?= format_date((string)$item['expiry_date']) ?>
+                                                    <?php endif; ?>
+                                                </span>
+                                            </div>
+                                        <?php endif; ?>
                                     </td>
                                     <td class="text-center text-muted"><?= (float)$item['ordered_qty'] > 0 ? (float)$item['ordered_qty'] : '-' ?></td>
                                     <td class="text-center fw-bold text-dark"><?= $cQty > 0 ? number_format($cQty) : '-' ?></td>
