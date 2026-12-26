@@ -14,6 +14,7 @@ require_once INCLUDES_PATH . '/accounting_functions.php';
 
 require_login();
 require_permission('returns_edit');
+ensure_sales_return_discount_amount_column();
 
 $id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 if ($id <= 0) {
@@ -164,6 +165,15 @@ if (!empty($ret['invoice_id'])) {
         $curReturn = $existingByProd[$prodId] ?? null;
         $rowUnitCode = $curReturn ? strtolower($curReturn['unit_code'] ?? 'ctn') : strtolower($row['unit_code'] ?? 'ctn');
 
+        $curDiscAmt = 0.0;
+        if ($curReturn) {
+            if (isset($curReturn['discount_amount']) && (float)$curReturn['discount_amount'] > 0) {
+                $curDiscAmt = (float)$curReturn['discount_amount'];
+            } elseif ((float)($curReturn['discount_percent'] ?? 0) > 0) {
+                $cGross = (float)$curReturn['quantity'] * (float)$curReturn['rate'];
+                $curDiscAmt = round(($cGross * (float)$curReturn['discount_percent']) / 100.0, 2);
+            }
+        }
         $invoiceItems[] = [
             'product_id'        => $prodId,
             'product_name'      => $row['product_name'],
@@ -187,6 +197,7 @@ if (!empty($ret['invoice_id'])) {
             'current_pcs'       => $curReturn ? (float)$curReturn['pcs_qty'] : 0,
             'current_rate'      => $curReturn ? (float)$curReturn['rate'] : $effectiveRate,
             'current_disc_pct'  => $curReturn ? (float)$curReturn['discount_percent'] : 0,
+            'current_disc_amt'  => round($curDiscAmt, 2),
             'current_condition' => $curReturn ? $curReturn['condition_type'] : $ret['condition_type'],
             'current_reason'    => $curReturn ? $curReturn['reason'] : $ret['reason'],
             'current_amount'    => $curReturn ? (float)$curReturn['amount'] : 0.0
@@ -208,9 +219,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $itemPackQtys   = $_POST['item_pack_qty'] ?? [];
     $itemPcsQtys    = $_POST['item_pcs_qty'] ?? [];
     $itemUnits      = $_POST['item_unit'] ?? [];
-    $itemRates      = $_POST['item_rate'] ?? [];
-    $itemDiscounts  = $_POST['item_discount_percent'] ?? [];
-    $itemConditions = $_POST['item_condition'] ?? [];
+    $itemRates           = $_POST['item_rate'] ?? [];
+    $itemDiscountAmounts = $_POST['item_discount_amount'] ?? [];
+    $itemDiscounts       = $_POST['item_discount_percent'] ?? [];
+    $itemConditions      = $_POST['item_condition'] ?? [];
     $itemReasons    = $_POST['item_reason'] ?? [];
 
     $validItems = [];
@@ -225,7 +237,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $pcsQty    = (float)($itemPcsQtys[$idx] ?? 0);
         $unitCode  = strtolower(trim((string)($itemUnits[$idx] ?? 'ctn')));
         $rate      = (float)($itemRates[$idx] ?? 0);
-        $discPct   = (float)($itemDiscounts[$idx] ?? 0);
+        $hasDiscAmt = array_key_exists($idx, $itemDiscountAmounts);
+        $discAmtIn  = $hasDiscAmt ? (float)$itemDiscountAmounts[$idx] : 0.0;
+        $discPctIn  = (float)($itemDiscounts[$idx] ?? 0);
         $lineCond  = sanitize_input($itemConditions[$idx] ?? $conditionType);
         $lineReas  = sanitize_input($itemReasons[$idx] ?? $reason);
 
@@ -262,8 +276,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $itemQty = $billableCartons;
         }
 
-        $lineDiscount = ($lineGross * $discPct) / 100.0;
-        $lineNet      = max(0, round($lineGross - $lineDiscount, 2));
+        if ($hasDiscAmt) {
+            $lineDiscount = min($lineGross, max(0.0, round($discAmtIn, 2)));
+            $discPct      = $lineGross > 0 ? round(($lineDiscount / $lineGross) * 100.0, 2) : 0.0;
+        } else {
+            $discPct      = max(0.0, min(100.0, $discPctIn));
+            $lineDiscount = round(($lineGross * $discPct) / 100.0, 2);
+        }
+        $lineNet = max(0, round($lineGross - $lineDiscount, 2));
 
         $totalAmount  += $lineNet;
         $totalCartons += $cartonQty;
@@ -279,6 +299,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'base_pieces'      => $basePieces,
             'rate'             => $rate,
             'discount_percent' => $discPct,
+            'discount_amount'  => $lineDiscount,
             'amount'           => $lineNet,
             'reason'           => $lineReas,
             'condition_type'   => $lineCond
@@ -397,10 +418,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmtItem = db()->prepare("
                 INSERT INTO sales_return_items (
                     sales_return_id, product_id, unit_id, carton_qty, pack_qty, pcs_qty, 
-                    quantity, rate, discount_percent, amount, reason, condition_type, created_at
+                    quantity, rate, discount_percent, discount_amount, amount, reason, condition_type, created_at
                 ) VALUES (
                     ?, ?, ?, ?, ?, ?, 
-                    ?, ?, ?, ?, ?, ?, NOW()
+                    ?, ?, ?, ?, ?, ?, ?, NOW()
                 )
             ");
 
@@ -408,7 +429,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmtItem->execute([
                     $id, $vi['product_id'], $vi['unit_id'],
                     $vi['carton_qty'], $vi['pack_qty'], $vi['pcs_qty'],
-                    $vi['quantity'], $vi['rate'], $vi['discount_percent'],
+                    $vi['quantity'], $vi['rate'], $vi['discount_percent'], $vi['discount_amount'],
                     $vi['amount'], $vi['reason'], $vi['condition_type']
                 ]);
 
@@ -654,7 +675,7 @@ require_once INCLUDES_PATH . '/topbar.php';
                         <th style="width: 100px;">Return Packs</th>
                         <th style="width: 100px;">Return Pcs</th>
                         <th style="width: 110px;">Return Rate</th>
-                        <th style="width: 90px;">Disc %</th>
+                        <th style="width: 100px;">Disc (Rs.)</th>
                         <th style="width: 130px;">Condition</th>
                         <th class="text-end" style="width: 120px;">Credit Total</th>
                         <?php if (empty($ret['invoice_id'])): ?>
@@ -698,7 +719,10 @@ require_once INCLUDES_PATH . '/topbar.php';
                                     <input type="number" step="any" min="0" name="item_rate[]" id="rate_<?= $idx ?>" class="form-control form-control-sm text-end fw-bold" value="<?= $it['current_rate'] ?>" oninput="recalcRow(<?= $idx ?>)">
                                 </td>
                                 <td>
-                                    <input type="number" step="any" min="0" max="100" name="item_discount_percent[]" id="disc_<?= $idx ?>" class="form-control form-control-sm text-center" value="<?= $it['current_disc_pct'] ?>" oninput="recalcRow(<?= $idx ?>)">
+                                    <div class="input-group input-group-sm">
+                                        <span class="input-group-text px-1" style="font-size:10px;">Rs</span>
+                                        <input type="number" step="0.01" min="0" name="item_discount_amount[]" id="disc_<?= $idx ?>" class="form-control form-control-sm text-end" value="<?= number_format((float)$it['current_disc_amt'], 2, '.', '') ?>" oninput="recalcRow(<?= $idx ?>)">
+                                    </div>
                                 </td>
                                 <td>
                                     <select name="item_condition[]" id="cond_<?= $idx ?>" class="form-select form-select-sm">
@@ -739,8 +763,16 @@ require_once INCLUDES_PATH . '/topbar.php';
                                 <td>
                                     <input type="number" step="any" min="0" name="item_rate[]" id="rate_<?= $idx ?>" class="form-control form-control-sm text-end fw-bold" value="<?= (float)$ei['rate'] ?>" oninput="recalcRow(<?= $idx ?>)">
                                 </td>
+                                <?php
+                                    $eiDiscAmt = isset($ei['discount_amount']) && (float)$ei['discount_amount'] > 0
+                                        ? (float)$ei['discount_amount']
+                                        : ((float)($ei['discount_percent'] ?? 0) > 0 ? round(((float)$ei['quantity'] * (float)$ei['rate']) * ((float)$ei['discount_percent'] / 100.0), 2) : 0.0);
+                                ?>
                                 <td>
-                                    <input type="number" step="any" min="0" max="100" name="item_discount_percent[]" id="disc_<?= $idx ?>" class="form-control form-control-sm text-center" value="<?= (float)$ei['discount_percent'] ?>" oninput="recalcRow(<?= $idx ?>)">
+                                    <div class="input-group input-group-sm">
+                                        <span class="input-group-text px-1" style="font-size:10px;">Rs</span>
+                                        <input type="number" step="0.01" min="0" name="item_discount_amount[]" id="disc_<?= $idx ?>" class="form-control form-control-sm text-end" value="<?= number_format($eiDiscAmt, 2, '.', '') ?>" oninput="recalcRow(<?= $idx ?>)">
+                                    </div>
                                 </td>
                                 <td>
                                     <select name="item_condition[]" id="cond_<?= $idx ?>" class="form-select form-select-sm">
@@ -820,7 +852,7 @@ function calcRowNetAmount(idx) {
     }
 
     const gross = billableUnits * rate;
-    const discountAmt = (gross * disc) / 100.0;
+    const discountAmt = Math.min(gross, Math.max(0, disc));
     const net = Math.max(0, Math.round((gross - discountAmt) * 100) / 100);
     return { ctn, pack, pcs, net };
 }
@@ -891,10 +923,20 @@ function applyBillDiscount(discPct) {
         const rateInput = document.getElementById('rate_' + i);
         const grossRate = parseFloat(document.getElementById('gross_rate_' + i)?.value) || 0;
         if (rateInput && grossRate > 0) {
-            const discountedRate = Math.round(grossRate * (1 - (discPct / 100)) * 100) / 100;
-            rateInput.value = discountedRate;
+            rateInput.value = grossRate;
+            const ctn  = parseFloat(document.getElementById('carton_' + i)?.value) || 0;
+            const pack = parseFloat(document.getElementById('pack_' + i)?.value) || 0;
+            const pcs  = parseFloat(document.getElementById('pcs_' + i)?.value) || 0;
+            const pPerC = parseFloat(document.getElementById('packs_per_ctn_' + i)?.value) || 1;
+            const pcPerP = parseFloat(document.getElementById('pcs_per_pack_' + i)?.value) || 1;
+            const pcsPerCtn = (pPerC * pcPerP) > 0 ? (pPerC * pcPerP) : 1;
+            const unitCode = (document.getElementById('unit_' + i)?.value || 'ctn').toLowerCase();
+            let billableUnits = ctn + (pack / pPerC) + (pcs / pcsPerCtn);
+            if (unitCode === 'pcs') billableUnits = (ctn * pcsPerCtn) + (pack * pcPerP) + pcs;
+            else if (unitCode === 'pack' || unitCode === 'pck') billableUnits = (ctn * pPerC) + pack + (pcPerP > 0 ? (pcs / pcPerP) : 0);
+            const rowDiscAmt = Math.round((billableUnits * grossRate * (discPct / 100.0)) * 100) / 100;
             const discInput = document.getElementById('disc_' + i);
-            if (discInput) discInput.value = 0;
+            if (discInput) discInput.value = rowDiscAmt.toFixed(2);
             recalcRow(i);
         }
     }
@@ -907,7 +949,7 @@ function resetToGrossRates() {
         if (rateInput && grossRate > 0) {
             rateInput.value = grossRate;
             const discInput = document.getElementById('disc_' + i);
-            if (discInput) discInput.value = 0;
+            if (discInput) discInput.value = '0.00';
             recalcRow(i);
         }
     }

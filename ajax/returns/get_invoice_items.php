@@ -154,9 +154,18 @@ try {
     $itemDiscTotal = (float)($invoice['item_discount_amount'] ?? 0);
     $grossTotal = (float)($invoice['gross_amount'] ?? 0);
     $subtotalDiscPercent = (float)($invoice['subtotal_discount_percent'] ?? 0);
-    if ($subtotalDiscPercent <= 0 && $grossTotal > 0 && $extraDisc > 0) {
+    $sumLineTotals = 0.0;
+    foreach ($items as $tmpIt) {
+        $sumLineTotals += (float)($tmpIt['line_total'] ?? 0);
+    }
+    if ($subtotalDiscPercent <= 0 && $sumLineTotals > 0 && $extraDisc > 0) {
+        $subtotalDiscPercent = round(($extraDisc / $sumLineTotals) * 100, 2);
+    } elseif ($subtotalDiscPercent <= 0 && $grossTotal > 0 && $extraDisc > 0) {
         $subtotalDiscPercent = round(($extraDisc / $grossTotal) * 100, 2);
     }
+    $subtotalNetRatio = ($extraDisc > 0 && $sumLineTotals > 0)
+        ? max(0.0, ($sumLineTotals - $extraDisc) / $sumLineTotals)
+        : (($subtotalDiscPercent > 0) ? max(0.0, 1.0 - ($subtotalDiscPercent / 100.0)) : 1.0);
     $totalDiscAmount = $extraDisc + $itemDiscTotal;
     $overallDiscPercent = $grossTotal > 0 ? round(($totalDiscAmount / $grossTotal) * 100, 2) : 0.0;
 
@@ -173,6 +182,7 @@ try {
         $billedPcs     = (float)$it['pcs_qty'];
         $billedRate    = (float)$it['rate'];
         $discPct       = (float)$it['discount_percent'];
+        $lineDiscAmt   = (float)($it['discount_amount'] ?? 0);
         $lineTotal     = (float)$it['line_total'];
 
         $prev = $prevReturnsMap[$pid] ?? [
@@ -249,15 +259,23 @@ try {
             $remPcs = $remBasePieces;
         }
 
-        // Proportional discount and rate calculation
-        $itemDiscPct = (float)$it['discount_percent'];
-        $effectiveDiscPct = $itemDiscPct > 0 ? $itemDiscPct : $subtotalDiscPercent;
-        if ($itemDiscPct > 0 && $subtotalDiscPercent > 0) {
-            $effectiveRate = round($cartonRate * (1 - ($itemDiscPct / 100)) * (1 - ($subtotalDiscPercent / 100)), 2);
-            $effectiveDiscPct = $cartonRate > 0 ? round((($cartonRate - $effectiveRate) / $cartonRate) * 100, 2) : 0;
-        } else {
-            $effectiveRate = round($cartonRate * (1 - ($effectiveDiscPct / 100)), 2);
+        // Proportional discount and rate calculation in the item's billed unit
+        $billedQtyInUnit = $pcsPerCtn > 0 ? ($billedBasePieces / $pcsPerCtn) : 0.0;
+        if ($unitCode === 'pcs') {
+            $billedQtyInUnit = $billedBasePieces;
+        } elseif ($unitCode === 'pack') {
+            $billedQtyInUnit = $pcsPerPack > 0 ? ($billedBasePieces / $pcsPerPack) : $billedBasePieces;
         }
+        $lineGross = round($billedQtyInUnit * $billedRate, 4);
+        $lineNetAfterItem = ($lineTotal > 0 || $lineGross <= 0)
+            ? $lineTotal
+            : max(0.0, $lineGross - ($lineDiscAmt > 0 ? $lineDiscAmt : (($lineGross * $discPct) / 100.0)));
+        $effectiveLineNet = round($lineNetAfterItem * $subtotalNetRatio, 2);
+        $effectiveLineDiscAmt = max(0.0, round($lineGross - $effectiveLineNet, 2));
+        $effectiveUnitDiscAmt = $billedQtyInUnit > 0 ? ($effectiveLineDiscAmt / $billedQtyInUnit) : 0.0;
+        $effectiveDiscPerPiece = $billedBasePieces > 0 ? ($effectiveLineDiscAmt / $billedBasePieces) : 0.0;
+        $effectiveRate = $billedQtyInUnit > 0 ? round($effectiveLineNet / $billedQtyInUnit, 2) : $billedRate;
+        $effectiveDiscPct = $lineGross > 0 ? round(($effectiveLineDiscAmt / $lineGross) * 100, 2) : 0.0;
 
         $enrichedItems[] = [
             'line_id'                           => (int)$it['line_id'],
@@ -274,14 +292,20 @@ try {
             'billed_carton_qty'                 => $billedCartons,
             'billed_pack_qty'                   => $billedPacks,
             'billed_pcs_qty'                    => $billedPcs,
+            'billed_qty_in_unit'                => round($billedQtyInUnit, 4),
+            'billed_base_pieces'                => round($billedBasePieces, 4),
             'rate'                              => $billedRate,
             'carton_rate'                       => $cartonRate,
             'pack_rate'                         => $packRate,
             'piece_rate'                        => $pieceRate,
             'discount_percent'                  => $discPct,
+            'discount_amount'                   => round($lineDiscAmt, 2),
             'invoice_subtotal_discount_percent' => $subtotalDiscPercent,
             'invoice_extra_discount_amount'     => $extraDisc,
             'effective_discount_percent'        => $effectiveDiscPct,
+            'effective_line_discount_amount'    => $effectiveLineDiscAmt,
+            'effective_unit_discount_amount'    => round($effectiveUnitDiscAmt, 4),
+            'effective_disc_per_piece'          => round($effectiveDiscPerPiece, 6),
             'effective_rate'                    => $effectiveRate,
             'line_total'                        => $lineTotal,
             'returned_cartons'                  => $prev['returned_cartons'],

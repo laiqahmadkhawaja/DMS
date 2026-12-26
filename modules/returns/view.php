@@ -218,7 +218,18 @@ require_once INCLUDES_PATH . '/topbar.php';
                                         <?= format_currency((float)$item['rate']) ?>
                                         <small class="text-muted d-block" style="font-size: 0.72rem;"><?= ($item['unit_code'] === 'PCS' || (int)$item['unit_id'] === 4) ? '/ Piece' : (((int)$item['unit_id'] === 3 || (int)$item['unit_id'] === 2 || in_array(strtolower($item['unit_code'] ?? ''), ['pck', 'pack', 'box'])) ? '/ Pack' : '/ Carton') ?></small>
                                     </td>
-                                    <td class="text-end pe-3 fw-bold text-navy"><?= format_currency((float)$item['amount']) ?></td>
+                                    <td class="text-end pe-3 fw-bold text-navy">
+                                        <?= format_currency((float)$item['amount']) ?>
+                                        <?php
+                                            $itemDiscShown = (float)($item['discount_amount'] ?? 0);
+                                            if ($itemDiscShown <= 0 && (float)($item['discount_percent'] ?? 0) > 0) {
+                                                $itemDiscShown = round(((float)$item['quantity'] * (float)$item['rate']) * ((float)$item['discount_percent'] / 100.0), 2);
+                                            }
+                                        ?>
+                                        <?php if ($itemDiscShown > 0): ?>
+                                            <small class="d-block text-muted fw-normal" style="font-size: 0.72rem;">Disc: -<?= format_currency($itemDiscShown) ?></small>
+                                        <?php endif; ?>
+                                    </td>
                                 </tr>
                             <?php endforeach; ?>
                         </tbody>

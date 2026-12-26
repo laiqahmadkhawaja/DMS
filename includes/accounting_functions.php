@@ -2175,6 +2175,26 @@ function ensure_settlement_discount_columns(): void {
 }
 
 /**
+ * Idempotently ensure `discount_amount` column exists on `sales_return_items`.
+ */
+function ensure_sales_return_discount_amount_column(): void {
+    static $checked = false;
+    if ($checked) {
+        return;
+    }
+    $checked = true;
+
+    try {
+        $col = db_fetch_all("SHOW COLUMNS FROM `sales_return_items` LIKE 'discount_amount'");
+        if (empty($col)) {
+            db()->exec("ALTER TABLE `sales_return_items` ADD COLUMN `discount_amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER `discount_percent`");
+        }
+    } catch (\Throwable $e) {
+        // Ignore if permissions prevent DDL
+    }
+}
+
+/**
  * Evaluate whether a sales invoice is currently editable and return a structured lock status.
  *
  * Rules:

@@ -261,6 +261,15 @@ $padRows = max(8, count($items));
                             </td>
                             <td class="text-end pe-1 fw-bold" style="border: 1px solid #000 !important; padding: 1px 5px; text-align: right;">
                                 <?= number_format((float)$item['amount'], 0) ?>
+                                <?php
+                                    $itemDiscPrint = (float)($item['discount_amount'] ?? 0);
+                                    if ($itemDiscPrint <= 0 && (float)($item['discount_percent'] ?? 0) > 0) {
+                                        $itemDiscPrint = round(((float)$item['quantity'] * (float)$item['rate']) * ((float)$item['discount_percent'] / 100.0), 2);
+                                    }
+                                ?>
+                                <?php if ($itemDiscPrint > 0): ?>
+                                    <span style="font-size:8px; font-weight:normal;">(Disc: -<?= number_format($itemDiscPrint, 0) ?>)</span>
+                                <?php endif; ?>
                             </td>
                         </tr>
                     <?php endforeach; ?>
